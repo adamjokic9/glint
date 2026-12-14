@@ -12,16 +12,16 @@ jobs:
   build:
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Build Glint.app
         env:
           VERSION: 0.1.${{ github.run_number }}
           BUILD: ${{ github.run_number }}
-        run: ./scripts/bundle.sh
+        run: bash scripts/bundle.sh
 
       - name: Upload build
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: Glint-mac
           path: dist/Glint.zip
