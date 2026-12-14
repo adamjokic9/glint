@@ -53,7 +53,7 @@ struct MainView: View {
 
     private var rail: some View {
         VStack(spacing: 6) {
-            Image(systemName: "sparkles.tv").font(.title2).foregroundStyle(Theme.accent)
+            Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 44, height: 44)
                 .padding(.top, 34).padding(.bottom, 18)
             ForEach(AppSection.allCases) { s in
                 Button { section = s } label: {

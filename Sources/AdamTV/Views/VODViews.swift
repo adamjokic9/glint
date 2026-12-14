@@ -259,10 +259,17 @@ struct SeriesDetail: View {
                         Text(series.name).font(.largeTitle.weight(.semibold))
                         if !series.plot.isEmpty { Text(series.plot).foregroundStyle(Theme.textDim).lineLimit(6) }
                         if seasons.count > 1 {
-                            Picker("Season", selection: $season) {
-                                ForEach(seasons, id: \.self) { Text("Season \($0)").tag($0) }
+                            Picker("", selection: $season) {
+                                ForEach(seasons, id: \.self) { n in
+                                    Text("Season \(n)  ·  \(info?.seasons[n]?.count ?? 0) episodes").tag(n)
+                                }
                             }
-                            .pickerStyle(.segmented).frame(maxWidth: 500)
+                            .pickerStyle(.menu)
+                            .labelsHidden()
+                            .fixedSize()
+                            .padding(.top, 6)
+                        } else if let only = seasons.first {
+                            Text("Season \(only)").font(.headline).foregroundStyle(Theme.textDim).padding(.top, 6)
                         }
                     }
                 }
@@ -275,7 +282,7 @@ struct SeriesDetail: View {
                         HStack(spacing: 14) {
                             Text("\(ep.episodeNum)").font(.title3.monospacedDigit()).foregroundStyle(Theme.textDim).frame(width: 34)
                             VStack(alignment: .leading, spacing: 3) {
-                                Text(ep.title).font(.headline).lineLimit(1)
+                                Text(ep.shortTitle).font(.headline).lineLimit(1)
                                 if !ep.plot.isEmpty { Text(ep.plot).font(.caption).foregroundStyle(Theme.textDim).lineLimit(2) }
                             }
                             Spacer()

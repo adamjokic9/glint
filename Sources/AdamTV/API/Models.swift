@@ -183,6 +183,17 @@ struct Episode: Decodable, Identifiable, Hashable {
     }
 }
 
+extension Episode {
+    /// Providers often name episodes "EN - Show (2005) - S01E01 - Title". Show just "Title".
+    var shortTitle: String {
+        if let r = title.range(of: #"S\d{1,2}E\d{1,3}\s*[-–:]\s*"#, options: .regularExpression) {
+            let rest = title[r.upperBound...].trimmingCharacters(in: .whitespaces)
+            if !rest.isEmpty { return rest }
+        }
+        return title.isEmpty ? "Episode \(episodeNum)" : title
+    }
+}
+
 struct SeriesInfo: Decodable {
     let seasons: [Int: [Episode]]
 

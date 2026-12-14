@@ -19,6 +19,16 @@ if otool -L "$APP/Contents/MacOS/AdamTV" | grep -q "@rpath"; then
   echo "Unexpected @rpath dependency:"; otool -L "$APP/Contents/MacOS/AdamTV" | grep "@rpath"; exit 1
 fi
 
+# App icon: build AppIcon.icns from the 1024px master.
+ICONSET="dist/AppIcon.iconset"
+mkdir -p "$ICONSET"
+for sz in 16 32 128 256 512; do
+  sips -z $sz $sz assets/AppIcon.png --out "$ICONSET/icon_${sz}x${sz}.png" >/dev/null
+  sips -z $((sz*2)) $((sz*2)) assets/AppIcon.png --out "$ICONSET/icon_${sz}x${sz}@2x.png" >/dev/null
+done
+iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
+rm -rf "$ICONSET"
+
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -29,6 +39,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <!-- Kept from the old name so the saved login and favorites carry over. -->
   <key>CFBundleIdentifier</key><string>app.glint.iptv</string>
   <key>CFBundleExecutable</key><string>AdamTV</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>${VERSION}</string>
   <key>CFBundleVersion</key><string>${BUILD}</string>

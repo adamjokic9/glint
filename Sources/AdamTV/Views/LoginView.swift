@@ -11,9 +11,8 @@ struct LoginView: View {
     var body: some View {
         VStack(spacing: 28) {
             VStack(spacing: 8) {
-                Image(systemName: "sparkles.tv")
-                    .font(.system(size: 44, weight: .light))
-                    .foregroundStyle(Theme.accent)
+                Image(nsImage: NSApp.applicationIconImage)
+                    .resizable().frame(width: 96, height: 96)
                 Text("AdamTV").font(.system(size: 34, weight: .semibold, design: .rounded))
                 Text("Sign in with your Xtream Codes details").foregroundStyle(Theme.textDim)
             }

@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<defs>
+<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#151B3D"/><stop offset="1" stop-color="#070A18"/></linearGradient>
+<linearGradient id="acc" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5EE7FF"/><stop offset="1" stop-color="#6D5BFF"/></linearGradient>
+<filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="22"/></filter>
+<linearGradient id="shine" x1="0" y1="0" x2="0" y2="1">
+<stop offset="0" stop-color="#fff" stop-opacity="0.10"/><stop offset="0.5" stop-color="#fff" stop-opacity="0"/></linearGradient>
+</defs>
+<rect x="100" y="100" width="824" height="824" rx="186" ry="186" fill="url(#bg)"/>
+<g stroke="#FFFFFF" stroke-width="78" stroke-linecap="round" stroke-linejoin="round" fill="none">
+<path d="M330 730 L512 300 L694 730"/>
+</g>
+<path d="M447.0,541.0 Q447.0,525.0 461.1,532.6 L571.0,592.4 Q585.0,600.0 571.0,607.6 L461.1,667.4 Q447.0,675.0 447.0,659.0 Z" fill="url(#acc)" filter="url(#glow)" opacity="0.9"/>
+<path d="M447.0,541.0 Q447.0,525.0 461.1,532.6 L571.0,592.4 Q585.0,600.0 571.0,607.6 L461.1,667.4 Q447.0,675.0 447.0,659.0 Z" fill="url(#acc)"/>
+<rect x="100" y="100" width="824" height="824" rx="186" ry="186" fill="url(#shine)"/>
+</svg>
