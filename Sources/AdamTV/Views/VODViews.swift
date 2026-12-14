@@ -209,7 +209,7 @@ struct MoviesView: View {
         }
         .overlay { if movies.isEmpty && error == nil { ProgressView() } }
         .overlay { if let error { Text(error).foregroundStyle(Theme.textDim) } }
-        .task { await load() }
+        .task(id: settings.lastPlaylistUpdate) { await load() }   // reloads after each playlist update
     }
 
     private func load() async {
@@ -273,7 +273,7 @@ struct SeriesView: View {
                 .overlay { if let error { Text(error).foregroundStyle(Theme.textDim) } }
             }
         }
-        .task { await load() }
+        .task(id: settings.lastPlaylistUpdate) { await load() }   // reloads after each playlist update
     }
 
     private func load() async {

@@ -14,7 +14,11 @@ final class AppSettings: ObservableObject {
     @Published var startupScreen: String { didSet { d.set(startupScreen, forKey: "startupScreen") } }
     @Published var autoplayLast: Bool { didSet { d.set(autoplayLast, forKey: "autoplayLast") } }
     @Published var refreshOnStart: Bool { didSet { d.set(refreshOnStart, forKey: "refreshOnStart") } }
-    @Published var refreshHours: Int { didSet { d.set(refreshHours, forKey: "refreshHours") } }
+    /// Automatic updates while the app is open, in minutes (0 = never).
+    @Published var playlistRefreshMinutes: Int { didSet { d.set(playlistRefreshMinutes, forKey: "playlistRefreshMinutes") } }
+    @Published var epgRefreshMinutes: Int { didSet { d.set(epgRefreshMinutes, forKey: "epgRefreshMinutes") } }
+    @Published var lastPlaylistUpdate: Date? { didSet { d.set(lastPlaylistUpdate, forKey: "lastPlaylistUpdate") } }
+    @Published var lastEPGUpdate: Date? { didSet { d.set(lastEPGUpdate, forKey: "lastEPGUpdate") } }
     @Published var timeFormat: String { didSet { d.set(timeFormat, forKey: "timeFormat"); Fmt.reset() } }
     @Published var autoUpdateCheck: Bool { didSet { d.set(autoUpdateCheck, forKey: "autoUpdateCheck") } }
 
@@ -59,7 +63,7 @@ final class AppSettings: ObservableObject {
 
     private init() {
         d.register(defaults: [
-            "startupScreen": "live", "autoplayLast": false, "refreshOnStart": true, "refreshHours": 0,
+            "startupScreen": "live", "autoplayLast": false, "refreshOnStart": true, "epgRefreshMinutes": 360,
             "timeFormat": "system", "streamFormat": "ts", "channelSort": "provider", "showNumbers": true,
             "showLogos": true, "showProgress": true, "showBadges": true, "zapDelay": 250,
             "epgShiftHours": 0.0, "guideHours": 3, "hwdec": true, "bufferSeconds": 10, "deinterlace": "auto",
@@ -70,7 +74,12 @@ final class AppSettings: ObservableObject {
         startupScreen = d.string(forKey: "startupScreen")!
         autoplayLast = d.bool(forKey: "autoplayLast")
         refreshOnStart = d.bool(forKey: "refreshOnStart")
-        refreshHours = d.integer(forKey: "refreshHours")
+        // Older builds stored the playlist interval in hours.
+        if d.object(forKey: "playlistRefreshMinutes") == nil { d.set(d.integer(forKey: "refreshHours") * 60, forKey: "playlistRefreshMinutes") }
+        playlistRefreshMinutes = d.integer(forKey: "playlistRefreshMinutes")
+        epgRefreshMinutes = d.integer(forKey: "epgRefreshMinutes")
+        lastPlaylistUpdate = d.object(forKey: "lastPlaylistUpdate") as? Date
+        lastEPGUpdate = d.object(forKey: "lastEPGUpdate") as? Date
         timeFormat = d.string(forKey: "timeFormat")!
         autoUpdateCheck = d.bool(forKey: "autoUpdateCheck")
         streamFormat = d.string(forKey: "streamFormat")!

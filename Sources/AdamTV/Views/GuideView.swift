@@ -9,7 +9,6 @@ struct GuideView: View {
     var onOpenLive: () -> Void
 
     @State private var windowStart = GuideView.roundedNow()
-    @State private var schedules: [String: [Programme]] = [:]
     @State private var selected: Programme?
 
     private var span: TimeInterval { Double(max(settings.guideHours, 1)) * 3600 }
@@ -233,10 +232,8 @@ struct GuideView: View {
         .background(Theme.surface)
     }
 
-    private func loadSchedule(_ ch: Channel) async {
-        guard schedules[ch.id] == nil else { return }
-        schedules[ch.id] = await store.guide(for: ch)
-    }
+    private var schedules: [String: [Programme]] { store.schedules }
+    private func loadSchedule(_ ch: Channel) async { await store.loadSchedule(ch) }
 }
 
 /// Buffering spinner, error and stream info over the guide preview.

@@ -10,6 +10,10 @@ final class LiveStore: ObservableObject {
     @Published var search = ""
     @Published var current: Channel?
     @Published var nowNext: [String: [Programme]] = [:]
+    /// Full schedules shown in the TV guide, kept here so a guide update refreshes them in place.
+    @Published var schedules: [String: [Programme]] = [:]
+    @Published var playlistUpdating = false
+    @Published var epgUpdating = false
     @Published var loading = false
     @Published var error: String?
 
@@ -35,6 +39,8 @@ final class LiveStore: ObservableObject {
 
     init(api: XtreamAPI) {
         self.api = api
+        // Guide data is fetched fresh as channels come into view, so a new launch starts up to date.
+        AppSettings.shared.lastEPGUpdate = Date()
         if let data = UserDefaults.standard.data(forKey: "quality"),
            let q = try? JSONDecoder().decode([String: StreamStats].self, from: data) { quality = q }
         // Remember what each channel actually delivers once playback settles.
@@ -69,6 +75,7 @@ final class LiveStore: ObservableObject {
                 categories = c
                 channels = s
                 await DiskCache.shared.write(cacheKey, CachedLive(categories: c, channels: s))
+                AppSettings.shared.lastPlaylistUpdate = Date()
                 error = nil
             } catch {
                 if channels.isEmpty { self.error = error.localizedDescription }
@@ -162,8 +169,56 @@ final class LiveStore: ObservableObject {
         }
     }
 
+    /// Updates the playlist from the server now (Settings button and the automatic schedule).
+    func updatePlaylist() async {
+        guard !playlistUpdating else { return }
+        playlistUpdating = true
+        await load(force: true)
+        playlistUpdating = false
+    }
+
     /// Re-reads guide data (after a time-shift change, for example).
-    func resetEPG() { nowNext = [:] ; if let c = current { loadEPG(c) } }
+    func resetEPG() { Task { await refreshEPG() } }
+
+    /// Downloads fresh guide data for every channel already shown, replacing it in place
+    /// so lists and the guide never go blank while it updates.
+    func refreshEPG() async {
+        guard !epgUpdating else { return }
+        epgUpdating = true
+        defer { epgUpdating = false }
+        let byId = Dictionary(channels.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        var short = Set(nowNext.keys)
+        if let c = current { short.insert(c.id) }
+        let full = Set(schedules.keys)
+        let jobs: [(String, Bool)] = short.map { ($0, false) } + full.map { ($0, true) }
+        var i = 0
+        while i < jobs.count {
+            let batch = jobs[i..<min(i + 6, jobs.count)]
+            await withTaskGroup(of: (String, Bool, [Programme]?).self) { group in
+                for (id, isFull) in batch {
+                    guard let ch = byId[id] else { continue }
+                    group.addTask { [api] in
+                        if isFull {
+                            if let f = try? await api.fullEPG(ch.id), !f.isEmpty { return (id, true, f) }
+                            return (id, true, try? await api.shortEPG(ch.id, limit: 20))
+                        }
+                        return (id, false, try? await api.shortEPG(ch.id, limit: 4))
+                    }
+                }
+                for await (id, isFull, list) in group {
+                    guard let list else { continue }   // keep the old data if the server didn't answer
+                    if isFull { schedules[id] = list } else { nowNext[id] = list }
+                }
+            }
+            i += 6
+        }
+        AppSettings.shared.lastEPGUpdate = Date()
+    }
+
+    func loadSchedule(_ ch: Channel) async {
+        guard schedules[ch.id] == nil else { return }
+        schedules[ch.id] = await guide(for: ch)
+    }
 
     func loadEPG(_ ch: Channel) {
         if let cached = nowNext[ch.id], let first = cached.first, first.end > Date() { return }
