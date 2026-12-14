@@ -20,7 +20,7 @@ struct HistoryView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
                 HStack {
-                    Text("History").font(.title2.weight(.semibold))
+                    Text("History").font(.system(size: 30, weight: .heavy)).tracking(-0.5)
                     Spacer()
                     if !history.isEmpty {
                         Button("Clear History") { confirmClear = true }
@@ -117,7 +117,7 @@ struct HistoryView: View {
                 .font(.caption).foregroundStyle(Theme.textDim).frame(width: 90, alignment: .trailing)
         }
         .padding(10)
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 10))
+        .card(radius: 14)
         .contentShape(Rectangle())
     }
 
@@ -151,7 +151,7 @@ struct ContinueCard: View {
             ZStack(alignment: .bottom) {
                 RemoteImage(url: item.image, maxPixel: 360, contentMode: .fill)
                     .frame(width: 150, height: 225)
-                ProgressView(value: item.progress).tint(Theme.accent)
+                GradientBar(value: item.progress, height: 4)
                     .padding(.horizontal, 8).padding(.bottom, 8)
             }
             .clipShape(RoundedRectangle(cornerRadius: 10))

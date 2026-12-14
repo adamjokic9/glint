@@ -6,18 +6,31 @@ struct LiveView: View {
     @State private var selection: String?
     @State private var zapTask: Task<Void, Never>?
     @State private var expanded = false
+    @FocusState private var listFocused: Bool
 
     var body: some View {
         let list = store.visible(favorites: library.favorites)
-        HStack(spacing: 0) {
+        VStack(alignment: .leading, spacing: 0) {
             if !expanded {
-                categoryPane.frame(width: 220)
-                Divider().opacity(0.15)
-                channelPane(list).frame(width: 340)
-                Divider().opacity(0.15)
+                header(list)
+                chips.padding(.top, 14).padding(.bottom, 16)
             }
-            playerPane(list)
+            HStack(alignment: .top, spacing: 20) {
+                if !expanded {
+                    channelList(list).frame(width: 400)
+                }
+                VStack(spacing: 16) {
+                    playerPane(list)
+                    if let ch = store.current, !expanded {
+                        ScheduleCards(epg: store.nowNext[ch.id] ?? [])
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
         }
+        .padding(expanded ? 0 : 20)
+        .padding(.top, expanded ? 0 : 12)
+        .background(expanded ? Color.black : .clear)
         .overlay { if store.loading { ProgressView("Loading channels…") } }
         .overlay {
             if let e = store.error {
@@ -47,98 +60,44 @@ struct LiveView: View {
         .onDisappear { store.suspend() }
     }
 
-    // MARK: Categories
+    // MARK: Header
 
-    private var categoryPane: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text("Live TV").font(.title2.weight(.semibold)).padding(.horizontal, 16).padding(.top, 36).padding(.bottom, 12)
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 2) {
-                    categoryRow(LiveStore.allId, "All channels", count: store.channels.count, icon: "square.grid.2x2")
-                    categoryRow(LiveStore.favId, "Favorites", count: library.favorites.count, icon: "star.fill")
-                    Divider().opacity(0.15).padding(.vertical, 6)
-                    ForEach(store.categories) { c in categoryRow(c.id, c.name, count: nil, icon: nil) }
-                }
-                .padding(.horizontal, 8)
-            }
-        }
-        .background(Theme.surface.opacity(0.6))
-    }
-
-    private func categoryRow(_ id: String, _ name: String, count: Int?, icon: String?) -> some View {
-        let on = store.selectedCategory == id
-        return Button { store.selectedCategory = id } label: {
-            HStack(spacing: 8) {
-                if let icon { Image(systemName: icon).font(.caption).frame(width: 16) }
-                Text(name).lineLimit(1)
-                Spacer()
-                if let count { Text("\(count)").font(.caption).foregroundStyle(Theme.textDim) }
-            }
-            .padding(.horizontal, 10).padding(.vertical, 7)
-            .foregroundStyle(on ? Theme.accent : .primary)
-            .background(on ? Theme.accentSoft : .clear, in: RoundedRectangle(cornerRadius: 8))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-
-    // MARK: Channels
-
-    private func channelPane(_ list: [Channel]) -> some View {
-        VStack(spacing: 0) {
-            HStack {
-                Image(systemName: "magnifyingglass").foregroundStyle(Theme.textDim)
-                TextField("Search channels", text: $store.search).textFieldStyle(.plain)
-            }
-            .padding(10)
-            .background(Theme.surfaceHigh, in: RoundedRectangle(cornerRadius: 10))
-            .padding(.horizontal, 12).padding(.top, 34).padding(.bottom, 6)
-
-            networkBar(list)
-                .padding(.horizontal, 14).padding(.bottom, 6)
-
-            List(list, selection: $selection) { ch in
-                ChannelRow(channel: ch, epg: store.nowNext[ch.id], playing: ch.id == store.current?.id,
-                           favorite: library.isFavorite(ch.id),
-                           ping: store.probes[ch.id], quality: store.quality[ch.id])
-                    .tag(ch.id)
-                    .onHover { inside in if inside { store.hoverProbe(ch) } else { store.endHover() } }
-                    .listRowInsets(EdgeInsets(top: 2, leading: 6, bottom: 2, trailing: 6))
-                    .onAppear { store.loadEPG(ch) }
-                    .contextMenu {
-                        Button(library.isFavorite(ch.id) ? "Remove from Favorites" : "Add to Favorites") {
-                            library.toggleFavorite(ch.id)
-                        }
-                    }
-            }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
-        }
-    }
-
-    private func networkBar(_ list: [Channel]) -> some View {
-        HStack(spacing: 8) {
-            Circle().fill(PingBadge.color(store.serverPing ?? -1)).frame(width: 7, height: 7)
-            Text("Server").font(.caption).foregroundStyle(Theme.textDim)
-            Text(store.serverPing.map { "\(Int($0)) ms" } ?? "–").font(.caption.monospacedDigit())
+    private func header(_ list: [Channel]) -> some View {
+        HStack(spacing: 18) {
+            Text("Live TV").font(.system(size: 30, weight: .heavy)).tracking(-0.5)
+            SearchField(placeholder: "Search channels", text: $store.search).frame(maxWidth: 460)
             Spacer()
             if store.scanning {
-                ProgressView(value: store.scanProgress).frame(width: 60).controlSize(.mini)
-                Button("Stop") { store.stopScan() }.buttonStyle(.plain).font(.caption).foregroundStyle(Theme.accent)
+                HStack(spacing: 8) {
+                    ProgressView(value: store.scanProgress).frame(width: 70)
+                    Button("Stop") { store.stopScan() }.buttonStyle(.plain).foregroundStyle(Theme.accent)
+                }
+                .font(.caption)
             } else {
-                Button {
-                    store.scan(list)
-                } label: {
-                    Label("Ping channels", systemImage: "antenna.radiowaves.left.and.right").font(.caption)
+                Button { store.scan(list) } label: {
+                    Label("Ping channels", systemImage: "antenna.radiowaves.left.and.right")
+                        .font(.system(size: 12, weight: .semibold))
+                        .padding(.horizontal, 12).frame(height: 36)
+                        .card(radius: 12)
                 }
                 .buttonStyle(.plain)
-                .foregroundStyle(store.canProbe ? Theme.accent : Theme.textDim)
+                .foregroundStyle(store.canProbe ? .white.opacity(0.85) : Theme.textDim)
                 .disabled(!store.canProbe)
                 .help(store.canProbe
                       ? "Measure how fast each channel in this list responds (first 60)."
                       : "Your account allows one connection, so channels can't be checked while one is playing.")
             }
+            HStack(spacing: 8) {
+                Circle().fill(PingBadge.color(store.serverPing ?? -1)).frame(width: 8, height: 8)
+                    .shadow(color: PingBadge.color(store.serverPing ?? -1), radius: 5)
+                Text("Server \(store.serverPing.map { "\(Int($0)) ms" } ?? "–")")
+                    .font(.system(size: 12, weight: .medium).monospacedDigit())
+                    .foregroundStyle(.white.opacity(0.75))
+            }
+            .padding(.horizontal, 14).frame(height: 36)
+            .card(radius: 12)
         }
+        .frame(height: 50)
         .task {
             while !Task.isCancelled {
                 await store.refreshPing()
@@ -147,40 +106,86 @@ struct LiveView: View {
         }
     }
 
+    private var chips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                Chip(title: "All channels", selected: store.selectedCategory == LiveStore.allId) { store.selectedCategory = LiveStore.allId }
+                Chip(title: "★ Favorites", selected: store.selectedCategory == LiveStore.favId) { store.selectedCategory = LiveStore.favId }
+                ForEach(store.categories) { c in
+                    Chip(title: c.name, selected: store.selectedCategory == c.id) { store.selectedCategory = c.id }
+                }
+            }
+        }
+    }
+
+    // MARK: Channels
+
+    private func channelList(_ list: [Channel]) -> some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(spacing: 6) {
+                    ForEach(list) { ch in
+                        ChannelRow(channel: ch, epg: store.nowNext[ch.id], playing: ch.id == store.current?.id,
+                                   favorite: library.isFavorite(ch.id),
+                                   ping: store.probes[ch.id], quality: store.quality[ch.id])
+                            .id(ch.id)
+                            .onTapGesture { selection = ch.id; listFocused = true }
+                            .onHover { inside in if inside { store.hoverProbe(ch) } else { store.endHover() } }
+                            .onAppear { store.loadEPG(ch) }
+                            .contextMenu {
+                                Button(library.isFavorite(ch.id) ? "Remove from Favorites" : "Add to Favorites") {
+                                    library.toggleFavorite(ch.id)
+                                }
+                            }
+                    }
+                }
+                .padding(.bottom, 20)
+            }
+            .scrollIndicators(.never)
+            .focusable()
+            .focusEffectDisabled()
+            .focused($listFocused)
+            .onKeyPress(.downArrow) { move(1, in: list, proxy); return .handled }
+            .onKeyPress(.upArrow) { move(-1, in: list, proxy); return .handled }
+            .onChange(of: store.current?.id) { _, id in
+                if let id { withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(id) } }
+            }
+        }
+    }
+
+    private func move(_ delta: Int, in list: [Channel], _ proxy: ScrollViewProxy) {
+        guard !list.isEmpty else { return }
+        let idx = list.firstIndex { $0.id == selection } ?? (delta > 0 ? -1 : list.count)
+        let next = min(max(idx + delta, 0), list.count - 1)
+        selection = list[next].id
+        withAnimation(.easeOut(duration: 0.12)) { proxy.scrollTo(list[next].id) }
+    }
+
     // MARK: Player
 
     private func playerPane(_ list: [Channel]) -> some View {
-        VStack(spacing: 0) {
-            ZStack {
-                Color.black
-                if store.current == nil {
-                    VStack(spacing: 8) {
-                        Image(systemName: "play.tv").font(.system(size: 40, weight: .light))
-                        Text("Pick a channel").foregroundStyle(Theme.textDim)
-                    }
-                    .foregroundStyle(Theme.textDim)
+        ZStack {
+            Color.black
+            if store.current == nil {
+                VStack(spacing: 10) {
+                    Image(systemName: "play.tv").font(.system(size: 44, weight: .light))
+                    Text("Pick a channel").font(.headline)
+                    Text("Use ↑ ↓ to browse").font(.caption)
                 }
-                VideoSurface(player: store.player).opacity(store.current == nil ? 0 : 1)
-                if store.current != nil {
-                    PlayerOverlay(player: store.player, isLive: true) {
-                        withAnimation(.snappy) { expanded.toggle() }
-                    }
+                .foregroundStyle(Theme.textDim)
+            }
+            VideoSurface(player: store.player).opacity(store.current == nil ? 0 : 1)
+            if let ch = store.current {
+                PlayerOverlay(player: store.player, isLive: true, channel: ch,
+                              programme: store.nowNext[ch.id]?.first) {
+                    withAnimation(.snappy) { expanded.toggle() }
                 }
             }
-            .aspectRatio(16/9, contentMode: .fit)
-            .frame(maxWidth: .infinity)
-            .clipShape(RoundedRectangle(cornerRadius: expanded ? 0 : 14))
-            .padding(expanded ? 0 : 16)
-            .padding(.top, expanded ? 0 : 20)
-
-            if let ch = store.current, !expanded {
-                NowPlayingInfo(channel: ch, epg: store.nowNext[ch.id] ?? [], player: store.player,
-                               ping: store.probes[ch.id])
-                    .padding(.horizontal, 20)
-            }
-            Spacer(minLength: 0)
         }
-        .background(expanded ? Color.black : .clear)
+        .aspectRatio(16/9, contentMode: .fit)
+        .frame(maxWidth: .infinity)
+        .clipShape(RoundedRectangle(cornerRadius: expanded ? 0 : 24))
+        .shadow(color: .black.opacity(expanded ? 0 : 0.5), radius: 30, y: 16)
         .background {
             // Keyboard shortcuts while watching.
             Group {
@@ -202,88 +207,87 @@ struct ChannelRow: View {
     let favorite: Bool
     var ping: Double? = nil
     var quality: StreamStats? = nil
+    @State private var hover = false
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 12) {
             RemoteImage(url: channel.logo, maxPixel: 96)
-                .frame(width: 44, height: 32)
-                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .padding(4)
+                .frame(width: 50, height: 38)
+                .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 9))
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
-                    Text(channel.name).lineLimit(1).font(.system(size: 13, weight: .medium))
+                    if !channel.num.isEmpty, channel.num != "0" {
+                        Text(channel.num).font(.system(size: 13, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(.white.opacity(0.35))
+                    }
+                    Text(channel.name).lineLimit(1).font(.system(size: 14, weight: .bold))
                     if favorite { Image(systemName: "star.fill").font(.system(size: 9)).foregroundStyle(.yellow) }
                 }
                 if let now = epg?.first {
-                    Text(now.title).lineLimit(1).font(.system(size: 11)).foregroundStyle(Theme.textDim)
-                    ProgressView(value: now.progress).tint(Theme.accent).controlSize(.mini).frame(height: 3)
+                    Text(now.title).lineLimit(1).font(.system(size: 12)).foregroundStyle(Theme.textDim)
+                    GradientBar(value: now.progress).padding(.top, 3)
+                } else {
+                    Text(" ").font(.system(size: 12))
                 }
             }
             Spacer(minLength: 0)
-            VStack(alignment: .trailing, spacing: 3) {
+            VStack(alignment: .trailing, spacing: 4) {
                 if let q = quality, q.hasVideo { QualityBadge(stats: q) }
                 if let ping { PingBadge(ms: ping) }
             }
             if playing {
-                Image(systemName: "waveform").foregroundStyle(Theme.accent).symbolEffect(.variableColor.iterative)
+                Image(systemName: "waveform").foregroundStyle(Theme.cyan).symbolEffect(.variableColor.iterative)
             }
         }
-        .padding(.vertical, 4)
+        .padding(.horizontal, 12).padding(.vertical, 10)
+        .card(radius: 16, highlighted: playing)
+        .background(hover && !playing ? RoundedRectangle(cornerRadius: 16).fill(Color.white.opacity(0.03)) : nil)
+        .contentShape(Rectangle())
+        .onHover { hover = $0 }
     }
 }
 
-struct NowPlayingInfo: View {
-    let channel: Channel
+/// Now / Next / Later cards under the player.
+struct ScheduleCards: View {
     let epg: [Programme]
-    @ObservedObject var player: MPVPlayer
-    var ping: Double?
-
     private static let time: DateFormatter = { let f = DateFormatter(); f.timeStyle = .short; return f }()
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 12) {
-                RemoteImage(url: channel.logo, maxPixel: 120).frame(width: 56, height: 40)
-                VStack(alignment: .leading) {
-                    Text(channel.name).font(.title3.weight(.semibold))
-                    if !channel.num.isEmpty { Text("Channel \(channel.num)").font(.caption).foregroundStyle(Theme.textDim) }
+        if epg.isEmpty {
+            Text("No guide info for this channel")
+                .font(.callout).foregroundStyle(Theme.textDim)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(16).card(radius: 18)
+        } else {
+            HStack(alignment: .top, spacing: 14) {
+                if let now = epg.first {
+                    card(label: "NOW · \(Self.time.string(from: now.start)) – \(Self.time.string(from: now.end))",
+                         p: now, showDescription: true, highlighted: true)
+                        .frame(maxWidth: .infinity)
+                        .layoutPriority(1)
                 }
-                Spacer()
-                VStack(alignment: .trailing, spacing: 4) {
-                    HStack(spacing: 6) {
-                        if player.stats.hasVideo { QualityBadge(stats: player.stats) }
-                        if let ping { PingBadge(ms: ping) }
-                    }
-                    if !player.stats.detail.isEmpty {
-                        Text(player.stats.detail).font(.caption.monospacedDigit()).foregroundStyle(Theme.textDim)
-                    }
-                }
-            }
-            if let now = epg.first {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("NOW  \(Self.time.string(from: now.start)) – \(Self.time.string(from: now.end))")
-                        .font(.caption.weight(.bold)).foregroundStyle(Theme.accent)
-                    Text(now.title).font(.headline)
-                    if !now.description.isEmpty {
-                        Text(now.description).font(.callout).foregroundStyle(Theme.textDim).lineLimit(3)
-                    }
-                    ProgressView(value: now.progress).tint(Theme.accent)
+                ForEach(Array(epg.dropFirst().prefix(2).enumerated()), id: \.element.id) { i, p in
+                    card(label: "\(i == 0 ? "NEXT" : "LATER") · \(Self.time.string(from: p.start))",
+                         p: p, showDescription: false, highlighted: false)
+                        .frame(maxWidth: 260)
                 }
             }
-            if epg.count > 1 {
-                ForEach(epg.dropFirst().prefix(2)) { p in
-                    HStack {
-                        Text(Self.time.string(from: p.start)).font(.caption.monospacedDigit()).foregroundStyle(Theme.textDim)
-                            .frame(width: 70, alignment: .leading)
-                        Text(p.title).lineLimit(1)
-                    }
-                }
-            } else if epg.isEmpty {
-                Text("No guide info for this channel").font(.callout).foregroundStyle(Theme.textDim)
-            }
-            Text("⌘↑ ⌘↓ change channel   ⌘L last channel   ⌘D favorite   ⌘E expand")
-                .font(.caption2).foregroundStyle(Theme.textDim.opacity(0.7)).padding(.top, 4)
+            .fixedSize(horizontal: false, vertical: true)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func card(label: String, p: Programme, showDescription: Bool, highlighted: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(label).font(.system(size: 11, weight: .heavy)).tracking(0.5).foregroundStyle(Theme.label)
+            Text(p.title).font(.system(size: 16, weight: .bold)).lineLimit(2)
+            if showDescription, !p.description.isEmpty {
+                Text(p.description).font(.system(size: 13)).foregroundStyle(.white.opacity(0.6)).lineLimit(3)
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .padding(16)
+        .card(radius: 18, highlighted: highlighted)
     }
 }
 

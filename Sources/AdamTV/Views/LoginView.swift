@@ -35,8 +35,8 @@ struct LoginView: View {
             Button(action: submit) {
                 HStack { if busy { ProgressView().controlSize(.small) }; Text(busy ? "Signing in…" : "Sign In") }
                     .frame(width: 380, height: 40)
-                    .background(Theme.accent, in: RoundedRectangle(cornerRadius: 10))
-                    .foregroundStyle(.black)
+                    .background(Theme.gradient, in: RoundedRectangle(cornerRadius: 12))
+                    .foregroundStyle(.white)
                     .font(.headline)
             }
             .buttonStyle(.plain)

@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum AppSection: String, CaseIterable, Identifiable {
-    case live = "Live TV", guide = "TV Guide", movies = "Movies", series = "Series", history = "History"
+    case live = "Live", guide = "Guide", movies = "Movies", series = "Series", history = "History"
     var id: String { rawValue }
     var icon: String {
         switch self {
@@ -30,7 +30,7 @@ struct MainView: View {
     var body: some View {
         HStack(spacing: 0) {
             rail
-            Divider().opacity(0.2)
+                .padding(.leading, 14).padding(.vertical, 14)
             Group {
                 switch section {
                 case .live: LiveView(store: live)
@@ -46,6 +46,7 @@ struct MainView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .background(GlowBackground())
         .overlay {
             if let r = playback.request {
                 VODPlayer(url: r.url, title: r.title, resumeKey: r.key) { playback.request = nil }
@@ -61,18 +62,24 @@ struct MainView: View {
     }
 
     private var rail: some View {
-        VStack(spacing: 6) {
-            Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 44, height: 44)
-                .padding(.top, 34).padding(.bottom, 18)
+        VStack(spacing: 10) {
+            Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 50, height: 50)
+                .padding(.top, 22).padding(.bottom, 14)
             ForEach(AppSection.allCases) { s in
-                Button { section = s } label: {
+                let on = section == s
+                Button { withAnimation(.snappy(duration: 0.2)) { section = s } } label: {
                     VStack(spacing: 4) {
-                        Image(systemName: s.icon).font(.system(size: 18))
-                        Text(s.rawValue).font(.system(size: 10, weight: .medium))
+                        Image(systemName: s.icon).font(.system(size: 17, weight: .semibold))
+                        Text(s.rawValue).font(.system(size: 10, weight: .semibold))
                     }
-                    .frame(width: 68, height: 56)
-                    .foregroundStyle(section == s ? Theme.accent : Theme.textDim)
-                    .background(section == s ? Theme.accentSoft : .clear, in: RoundedRectangle(cornerRadius: 12))
+                    .frame(width: 70, height: 56)
+                    .foregroundStyle(on ? .white : Theme.textDim)
+                    .background {
+                        if on {
+                            RoundedRectangle(cornerRadius: 16).fill(Theme.gradient)
+                                .shadow(color: Theme.violet.opacity(0.45), radius: 12, y: 6)
+                        }
+                    }
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -80,7 +87,8 @@ struct MainView: View {
             }
             Spacer()
         }
-        .frame(width: 84)
-        .background(Theme.surface)
+        .frame(width: 88)
+        .frame(maxHeight: .infinity)
+        .card(radius: 24)
     }
 }

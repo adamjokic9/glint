@@ -49,7 +49,7 @@ struct GuideView: View {
 
     private var header: some View {
         HStack(spacing: 12) {
-            Text("TV Guide").font(.title2.weight(.semibold))
+            Text("TV Guide").font(.system(size: 30, weight: .heavy)).tracking(-0.5)
             Text(Self.day.string(from: windowStart)).foregroundStyle(Theme.textDim)
             Spacer()
             Picker("", selection: $store.selectedCategory) {
@@ -115,7 +115,7 @@ struct GuideView: View {
                         }
                         .padding(.horizontal, 8)
                         .frame(width: max(CGFloat(e.timeIntervalSince(s)) * ppSec - 2, 2), height: rowHeight - 4, alignment: .leading)
-                        .background(live ? Theme.accentSoft : Theme.surfaceHigh, in: RoundedRectangle(cornerRadius: 6))
+                        .background(live ? AnyShapeStyle(Theme.gradientSoft) : AnyShapeStyle(Theme.surfaceHigh), in: RoundedRectangle(cornerRadius: 8))
                         .overlay(RoundedRectangle(cornerRadius: 6).stroke(selected == p ? Theme.accent : .clear, lineWidth: 1.5))
                         .contentShape(Rectangle())
                     }
@@ -132,7 +132,7 @@ struct GuideView: View {
         let x = CGFloat(Date().timeIntervalSince(windowStart)) * ppSec
         return Group {
             if x > 0, x < CGFloat(span) * ppSec {
-                Rectangle().fill(Theme.accent).frame(width: 2).offset(x: channelWidth + x)
+                Rectangle().fill(Theme.cyan).frame(width: 2).shadow(color: Theme.cyan, radius: 4).offset(x: channelWidth + x)
                     .allowsHitTesting(false)
             }
         }

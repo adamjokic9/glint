@@ -5,6 +5,8 @@ import AppKit
 struct PlayerOverlay: View {
     @ObservedObject var player: MPVPlayer
     let isLive: Bool
+    var channel: Channel? = nil
+    var programme: Programme? = nil
     var onExpand: (() -> Void)? = nil
 
     @State private var visible = true
@@ -27,23 +29,13 @@ struct PlayerOverlay: View {
                 }
                 .foregroundStyle(.white.opacity(0.85))
                 .padding(20)
-                .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 12))
+                .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 14))
             }
 
-            VStack {
-                if player.stats.hasVideo {
-                    HStack {
-                        Spacer()
-                        Text(player.stats.detail)
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.white.opacity(0.9))
-                            .padding(.horizontal, 10).padding(.vertical, 5)
-                            .background(.black.opacity(0.55), in: Capsule())
-                    }
-                    .padding(12)
-                }
+            VStack(spacing: 0) {
+                topBar
                 Spacer()
-                bar
+                bottom
             }
             .opacity(visible ? 1 : 0)
             .animation(.easeOut(duration: 0.2), value: visible)
@@ -52,9 +44,49 @@ struct PlayerOverlay: View {
         .onAppear { poke() }
     }
 
-    private var bar: some View {
-        VStack(spacing: 6) {
-            if !isLive && player.duration > 0 {
+    private var topBar: some View {
+        HStack {
+            if isLive {
+                HStack(spacing: 6) {
+                    Circle().fill(.white).frame(width: 7, height: 7)
+                    Text("LIVE").font(.system(size: 12, weight: .heavy))
+                }
+                .padding(.horizontal, 10).padding(.vertical, 6)
+                .background(Color(red: 0.9, green: 0.28, blue: 0.3), in: RoundedRectangle(cornerRadius: 8))
+            }
+            Spacer()
+            if player.stats.hasVideo {
+                Text(player.stats.detail)
+                    .font(.system(size: 12, weight: .medium).monospacedDigit())
+                    .padding(.horizontal, 12).padding(.vertical, 6)
+                    .background(.ultraThinMaterial.opacity(0.9), in: Capsule())
+                    .environment(\.colorScheme, .dark)
+            }
+        }
+        .foregroundStyle(.white)
+        .padding(16)
+    }
+
+    private var bottom: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let channel {
+                HStack(spacing: 14) {
+                    RemoteImage(url: channel.logo, maxPixel: 120)
+                        .padding(5)
+                        .frame(width: 58, height: 44)
+                        .background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text([channel.num == "0" ? "" : channel.num, channel.name].filter { !$0.isEmpty }.joined(separator: " · "))
+                            .font(.system(size: 13, weight: .medium)).foregroundStyle(.white.opacity(0.7))
+                        Text(programme?.title ?? channel.name)
+                            .font(.system(size: 24, weight: .heavy)).lineLimit(1)
+                    }
+                }
+            }
+
+            if isLive {
+                if let programme { GradientBar(value: programme.progress, height: 4) }
+            } else if player.duration > 0 {
                 HStack(spacing: 10) {
                     Text(Self.fmt(scrubbing ?? player.position)).monospacedDigit()
                     Slider(value: Binding(
@@ -63,24 +95,16 @@ struct PlayerOverlay: View {
                     ), in: 0...max(player.duration, 1)) { editing in
                         if !editing, let s = scrubbing { player.seek(to: s); scrubbing = nil }
                     }
-                    .tint(Theme.accent)
+                    .tint(Theme.cyan)
                     Text(Self.fmt(player.duration)).monospacedDigit()
                 }
                 .font(.caption)
             }
+
             HStack(spacing: 18) {
-                if !isLive {
-                    button("gobackward.10") { player.seek(by: -10) }
-                }
+                if !isLive { button("gobackward.10") { player.seek(by: -10) } }
                 button(player.paused ? "play.fill" : "pause.fill") { player.togglePause() }
-                if !isLive {
-                    button("goforward.30") { player.seek(by: 30) }
-                } else {
-                    HStack(spacing: 5) {
-                        Circle().fill(.red).frame(width: 7, height: 7)
-                        Text("LIVE").font(.caption.weight(.bold))
-                    }
-                }
+                if !isLive { button("goforward.30") { player.seek(by: 30) } }
                 Spacer()
                 Image(systemName: player.volume == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill").font(.caption)
                 Slider(value: $player.volume, in: 0...130).frame(width: 100).tint(.white)
@@ -89,13 +113,14 @@ struct PlayerOverlay: View {
             }
         }
         .foregroundStyle(.white)
-        .padding(.horizontal, 16).padding(.vertical, 12)
-        .background(LinearGradient(colors: [.clear, .black.opacity(0.75)], startPoint: .top, endPoint: .bottom))
+        .padding(.horizontal, 22).padding(.top, 70).padding(.bottom, 18)
+        .background(LinearGradient(colors: [.clear, Color(red: 0.02, green: 0.03, blue: 0.08).opacity(0.92)],
+                                   startPoint: .top, endPoint: .bottom))
     }
 
     private func button(_ icon: String, action: @escaping () -> Void) -> some View {
         Button(action: { action(); poke() }) {
-            Image(systemName: icon).font(.system(size: 15, weight: .semibold)).frame(width: 28, height: 28).contentShape(Rectangle())
+            Image(systemName: icon).font(.system(size: 15, weight: .semibold)).frame(width: 30, height: 30).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }

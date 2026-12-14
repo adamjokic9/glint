@@ -33,6 +33,6 @@ struct RootView: View {
                 LoginView()
             }
         }
-        .background(Theme.background)
+        .background(GlowBackground())
     }
 }

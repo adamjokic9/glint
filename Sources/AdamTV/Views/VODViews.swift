@@ -14,10 +14,10 @@ struct PosterCard: View {
         VStack(alignment: .leading, spacing: 6) {
             RemoteImage(url: image, maxPixel: 360, contentMode: .fill)
                 .frame(width: 150, height: 225)
-                .clipShape(RoundedRectangle(cornerRadius: 10))
-                .overlay(RoundedRectangle(cornerRadius: 10).stroke(hover ? Theme.accent : .clear, lineWidth: 2))
-                .scaleEffect(hover ? 1.03 : 1)
-                .shadow(color: .black.opacity(hover ? 0.5 : 0), radius: 10, y: 6)
+                .clipShape(RoundedRectangle(cornerRadius: 14))
+                .overlay(RoundedRectangle(cornerRadius: 14).stroke(hover ? AnyShapeStyle(Theme.gradient) : AnyShapeStyle(Theme.stroke), lineWidth: hover ? 2.5 : 1))
+                .scaleEffect(hover ? 1.04 : 1)
+                .shadow(color: hover ? Theme.violet.opacity(0.45) : .black.opacity(0.3), radius: hover ? 18 : 8, y: 8)
             Text(title).lineLimit(2).font(.system(size: 12, weight: .medium)).frame(width: 150, alignment: .leading)
             if !subtitle.isEmpty { Text(subtitle).font(.caption2).foregroundStyle(Theme.textDim) }
         }
@@ -32,22 +32,22 @@ struct CategoryBar: View {
     let title: String
 
     var body: some View {
-        HStack(spacing: 12) {
-            Text(title).font(.title2.weight(.semibold))
-            Spacer()
-            HStack {
-                Image(systemName: "magnifyingglass").foregroundStyle(Theme.textDim)
-                TextField("Search", text: $search).textFieldStyle(.plain)
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 18) {
+                Text(title).font(.system(size: 30, weight: .heavy)).tracking(-0.5)
+                SearchField(placeholder: "Search \(title.lowercased())", text: $search).frame(maxWidth: 460)
+                Spacer()
             }
-            .padding(8).frame(width: 240)
-            .background(Theme.surfaceHigh, in: RoundedRectangle(cornerRadius: 8))
-            Picker("", selection: $selected) {
-                Text("All").tag("")
-                ForEach(categories) { Text($0.name).tag($0.id) }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    Chip(title: "All", selected: selected.isEmpty) { selected = "" }
+                    ForEach(categories) { c in
+                        Chip(title: c.name, selected: selected == c.id) { selected = c.id }
+                    }
+                }
             }
-            .frame(width: 220)
         }
-        .padding(.horizontal, 24).padding(.top, 34).padding(.bottom, 12)
+        .padding(.horizontal, 24).padding(.top, 32).padding(.bottom, 8)
     }
 }
 
@@ -293,8 +293,8 @@ struct SeriesDetail: View {
                             if library.resumePosition(key) > 0 { Text("Resume").font(.caption).foregroundStyle(Theme.accent) }
                             Image(systemName: "play.fill").foregroundStyle(Theme.accent)
                         }
-                        .padding(12)
-                        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 10))
+                        .padding(14)
+                        .card(radius: 14)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
