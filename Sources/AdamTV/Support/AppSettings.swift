@@ -21,6 +21,8 @@ final class AppSettings: ObservableObject {
     @Published var lastEPGUpdate: Date? { didSet { d.set(lastEPGUpdate, forKey: "lastEPGUpdate") } }
     @Published var timeFormat: String { didSet { d.set(timeFormat, forKey: "timeFormat"); Fmt.reset() } }
     @Published var autoUpdateCheck: Bool { didSet { d.set(autoUpdateCheck, forKey: "autoUpdateCheck") } }
+    /// Group sidebars shrink to a slim strip while you browse channels, the guide, movies or series.
+    @Published var collapseSidebars: Bool { didSet { d.set(collapseSidebars, forKey: "collapseSidebars") } }
 
     // MARK: Live TV
     @Published var streamFormat: String { didSet { d.set(streamFormat, forKey: "streamFormat") } }
@@ -69,7 +71,7 @@ final class AppSettings: ObservableObject {
             "epgShiftHours": 0.0, "guideHours": 3, "hwdec": true, "bufferSeconds": 10, "deinterlace": "auto",
             "aspect": "auto", "audioLanguage": "", "subtitleLanguage": "", "subtitlesOn": false,
             "defaultVolume": 100.0, "userAgent": "", "externalPlayer": "builtin", "seekBack": 10,
-            "seekForward": 30, "pinHash": "", "lockAdult": false, "autoUpdateCheck": true, "vodSort": "provider", "seriesSort": "provider",
+            "seekForward": 30, "pinHash": "", "lockAdult": false, "autoUpdateCheck": true, "collapseSidebars": true, "vodSort": "provider", "seriesSort": "provider",
         ])
         startupScreen = d.string(forKey: "startupScreen")!
         autoplayLast = d.bool(forKey: "autoplayLast")
@@ -82,6 +84,7 @@ final class AppSettings: ObservableObject {
         lastEPGUpdate = d.object(forKey: "lastEPGUpdate") as? Date
         timeFormat = d.string(forKey: "timeFormat")!
         autoUpdateCheck = d.bool(forKey: "autoUpdateCheck")
+        collapseSidebars = d.bool(forKey: "collapseSidebars")
         streamFormat = d.string(forKey: "streamFormat")!
         channelSort = d.string(forKey: "channelSort")!
         showNumbers = d.bool(forKey: "showNumbers")

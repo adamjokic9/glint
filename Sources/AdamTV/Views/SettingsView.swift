@@ -186,8 +186,13 @@ private struct GeneralPane: View {
             SettingRow(title: "Open on") {
                 menu($settings.startupScreen, [("live", "Live TV"), ("guide", "TV Guide"), ("movies", "Movies"), ("series", "Series"), ("history", "History")])
             }
-            SettingRow(title: "Play last channel on startup", last: true) {
+            SettingRow(title: "Play last channel on startup") {
                 Toggle("", isOn: $settings.autoplayLast).labelsHidden().toggleStyle(.switch)
+            }
+            SettingRow(title: "Shrink group sidebars while browsing",
+                       detail: "The groups list folds into a slim strip while you scroll channels, the guide, movies or series. Hover it to open.",
+                       last: true) {
+                Toggle("", isOn: $settings.collapseSidebars).labelsHidden().toggleStyle(.switch)
             }
         }
         SettingsCard(title: "Clock") {
@@ -233,6 +238,8 @@ private struct GroupsPane: View {
     @State private var kind = "live"
     @State private var vod: [Category] = []
     @State private var series: [Category] = []
+    /// The group last moved with the arrows; the list keeps it on screen and highlighted.
+    @State private var moving: String?
 
     var body: some View {
         Picker("", selection: $kind) {
@@ -253,17 +260,19 @@ private struct GroupsPane: View {
             .buttonStyle(.plain).foregroundStyle(Theme.accent).font(.callout)
             .padding(.horizontal, 16).padding(.vertical, 10)
             Divider().overlay(Theme.stroke)
-            List {
-                ForEach(cats) { c in groupRow(c) }
-                    .onMove { from, to in
-                        var ids = cats.map(\.id)
-                        ids.move(fromOffsets: from, toOffset: to)
-                        settings.setOrder(kind, ids: ids)
-                    }
+            ScrollViewReader { proxy in
+                List {
+                    ForEach(cats) { c in groupRow(c, cats: cats, proxy: proxy).id(c.id) }
+                        .onMove { from, to in
+                            var ids = cats.map(\.id)
+                            ids.move(fromOffsets: from, toOffset: to)
+                            settings.setOrder(kind, ids: ids)
+                        }
+                }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+                .frame(height: 460)
             }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
-            .frame(height: 460)
         }
         .task {
             if let c = try? await api.vodCategories() { vod = c }
@@ -271,14 +280,33 @@ private struct GroupsPane: View {
         }
     }
 
-    private func groupRow(_ c: Category) -> some View {
+    /// Moves a group one place and scrolls so it stays in view while you keep moving it.
+    private func shift(_ c: Category, _ step: Int, cats: [Category], proxy: ScrollViewProxy) {
+        moving = c.id
+        withAnimation(.easeInOut(duration: 0.15)) {
+            settings.shiftCategory(kind, in: cats, id: c.id, step: step)
+        }
+        DispatchQueue.main.async {
+            withAnimation(.easeInOut(duration: 0.15)) { proxy.scrollTo(c.id, anchor: .center) }
+        }
+    }
+
+    private func groupRow(_ c: Category, cats: [Category], proxy: ScrollViewProxy) -> some View {
         let key = kind + ":" + c.id
         let hidden = settings.hiddenCategories.contains(key)
         let locked = settings.lockedCategories.contains(key) || (settings.lockAdult && AppSettings.looksAdult(c.name))
+        let isMoving = moving == c.id
         return HStack(spacing: 12) {
-            if kind == "live" { Image(systemName: "line.3.horizontal").foregroundStyle(Theme.textDim) }
+            Image(systemName: "line.3.horizontal").foregroundStyle(isMoving ? Theme.accent : Theme.textDim)
             Text(c.name).lineLimit(1).foregroundStyle(hidden ? Theme.textDim : .white)
+                .fontWeight(isMoving ? .semibold : .regular)
             Spacer()
+            Button { shift(c, -1, cats: cats, proxy: proxy) } label: { Image(systemName: "chevron.up") }
+                .buttonStyle(.plain).foregroundStyle(Theme.textDim).help("Move up")
+                .disabled(cats.first?.id == c.id)
+            Button { shift(c, 1, cats: cats, proxy: proxy) } label: { Image(systemName: "chevron.down") }
+                .buttonStyle(.plain).foregroundStyle(Theme.textDim).help("Move down")
+                .disabled(cats.last?.id == c.id)
             Button {
                 if locked { settings.lockedCategories.remove(key) } else { settings.lockedCategories.insert(key) }
             } label: {
@@ -295,6 +323,8 @@ private struct GroupsPane: View {
             .buttonStyle(.plain)
         }
         .padding(.vertical, 4)
+        .padding(.horizontal, 6)
+        .background(isMoving ? RoundedRectangle(cornerRadius: 8).fill(Theme.accentSoft) : nil)
         .listRowBackground(Color.clear)
     }
 }

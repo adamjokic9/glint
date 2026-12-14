@@ -21,14 +21,66 @@ struct CategorySidebar: View {
     var onMove: ((String, String) -> Void)? = nil
     /// Move a group by a number of places (Move up / down in the right-click menu).
     var onShift: ((String, Int) -> Void)? = nil
+    /// Accordion: shrinks to a slim strip while you browse the content next to it.
+    var collapsed = false
+    var onExpand: (() -> Void)? = nil
     @EnvironmentObject var settings: AppSettings
     @State private var pending: String?
+    @State private var follow: String?
+    @State private var hoverTask: Task<Void, Never>?
     @State private var reordering = false
     @State private var dragging: String?
 
     private var canReorder: Bool { onMove != nil }
 
+    static let collapsedWidth: CGFloat = 54
+
     var body: some View {
+        Group {
+            if collapsed && !reordering { strip } else { list }
+        }
+        .card(radius: 18)
+        .sheet(item: Binding(get: { pending.map { PendingID(id: $0) } }, set: { pending = $0?.id })) { p in
+            PinSheet(title: "Enter PIN to open this group") { ok in
+                if ok { settings.unlocked = true; selected = p.id }
+                pending = nil
+            }
+        }
+    }
+
+    /// Collapsed state: the current group's icon and name, written sideways. Hover or click to open.
+    private var strip: some View {
+        let current = items.first { $0.id == selected }
+        return VStack(spacing: 14) {
+            Image(systemName: current?.icon ?? "sidebar.left")
+                .font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.gradient)
+                .padding(.top, 16)
+            Text(current?.name ?? "Groups")
+                .font(.system(size: 12, weight: .bold)).lineLimit(1).truncationMode(.tail)
+                .frame(width: 190)
+                .rotationEffect(.degrees(-90))
+                .frame(width: 20, height: 190)
+                .foregroundStyle(.white.opacity(0.8))
+            Spacer()
+            Image(systemName: "chevron.right").font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.textDim)
+                .padding(.bottom, 16)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .contentShape(Rectangle())
+        .onTapGesture { onExpand?() }
+        .onHover { inside in
+            // Open after a short pause so passing over the strip doesn't flick it open.
+            hoverTask?.cancel()
+            guard inside else { return }
+            hoverTask = Task {
+                try? await Task.sleep(for: .milliseconds(250))
+                if !Task.isCancelled { onExpand?() }
+            }
+        }
+        .help("Show groups")
+    }
+
+    private var list: some View {
         VStack(spacing: 0) {
             if reordering {
                 HStack {
@@ -53,13 +105,14 @@ struct CategorySidebar: View {
                 }
                 .scrollIndicators(.never)
                 .onAppear { proxy.scrollTo(selected, anchor: .center) }
-            }
-        }
-        .card(radius: 18)
-        .sheet(item: Binding(get: { pending.map { PendingID(id: $0) } }, set: { pending = $0?.id })) { p in
-            PinSheet(title: "Enter PIN to open this group") { ok in
-                if ok { settings.unlocked = true; selected = p.id }
-                pending = nil
+                .onChange(of: follow) { _, id in
+                    // Keep a group that was just moved on screen.
+                    guard let id else { return }
+                    DispatchQueue.main.async {
+                        withAnimation(.easeInOut(duration: 0.15)) { proxy.scrollTo(id, anchor: .center) }
+                        follow = nil
+                    }
+                }
             }
         }
     }
@@ -87,11 +140,11 @@ struct CategorySidebar: View {
                     withAnimation(.easeInOut(duration: 0.18)) { onMove?(from, to) }
                 })
                 .contextMenu {
-                    Button("Move up") { onShift?(item.id, -1) }
-                    Button("Move down") { onShift?(item.id, 1) }
+                    Button("Move up") { onShift?(item.id, -1); follow = item.id }
+                    Button("Move down") { onShift?(item.id, 1); follow = item.id }
                     Divider()
-                    Button("Move to top") { onShift?(item.id, -100_000) }
-                    Button("Move to bottom") { onShift?(item.id, 100_000) }
+                    Button("Move to top") { onShift?(item.id, -100_000); follow = item.id }
+                    Button("Move to bottom") { onShift?(item.id, 100_000); follow = item.id }
                     Divider()
                     Button("Reorder groups…") { withAnimation { reordering = true } }
                 }

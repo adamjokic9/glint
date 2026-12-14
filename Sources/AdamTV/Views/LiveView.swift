@@ -8,6 +8,10 @@ struct LiveView: View {
     @State private var zapTask: Task<Void, Never>?
     @State private var expanded = false
     @FocusState private var listFocused: Bool
+    /// Keyboard cursor in the channel list (Return plays it). Lands on the first channel when a group is picked.
+    @State private var cursor: String?
+    @State private var groupsFolded = false
+    private var folded: Bool { settings.collapseSidebars && groupsFolded }
 
     var body: some View {
         let list = store.visible(favorites: library.favorites)
@@ -19,9 +23,14 @@ struct LiveView: View {
                 if !expanded {
                     CategorySidebar(items: sidebarItems, selected: $store.selectedCategory,
                                     onMove: { settings.moveCategory("live", in: store.categories, from: $0, to: $1) },
-                                    onShift: { settings.shiftCategory("live", in: store.categories, id: $0, step: $1) })
-                        .frame(width: 210)
+                                    onShift: { settings.shiftCategory("live", in: store.categories, id: $0, step: $1) },
+                                    collapsed: folded,
+                                    onExpand: { withAnimation(.snappy(duration: 0.25)) { groupsFolded = false } })
+                        .frame(width: folded ? CategorySidebar.collapsedWidth : 210)
                     channelList(list).frame(width: 370)
+                        .onHover { inside in
+                            if inside && !groupsFolded { withAnimation(.snappy(duration: 0.25)) { groupsFolded = true } }
+                        }
                 }
                 VStack(spacing: 16) {
                     playerPane(list)
@@ -55,6 +64,7 @@ struct LiveView: View {
         }
         .onChange(of: store.current) { _, ch in
             if selection != ch?.id { selection = ch?.id }
+            if let id = ch?.id { cursor = id }
             if let ch {
                 library.record(HistoryItem(kind: .live, streamId: ch.id, ext: "ts", title: ch.name,
                                            subtitle: "Live TV", image: ch.logo))
@@ -133,7 +143,12 @@ struct LiveView: View {
                                    favorite: library.isFavorite(ch.id),
                                    ping: store.probes[ch.id], quality: store.quality[ch.id])
                             .id(ch.id)
-                            .onTapGesture { selection = ch.id; listFocused = true }
+                            .overlay {
+                                if cursor == ch.id && listFocused && ch.id != store.current?.id {
+                                    RoundedRectangle(cornerRadius: 16).stroke(Theme.accent, lineWidth: 1.5)
+                                }
+                            }
+                            .onTapGesture { selection = ch.id; cursor = ch.id; listFocused = true }
                             .onHover { inside in if inside { store.hoverProbe(ch) } else { store.endHover() } }
                             .onAppear { store.loadEPG(ch) }
                             .contextMenu {
@@ -151,6 +166,15 @@ struct LiveView: View {
             .focused($listFocused)
             .onKeyPress(.downArrow) { move(1, in: list, proxy); return .handled }
             .onKeyPress(.upArrow) { move(-1, in: list, proxy); return .handled }
+            .onKeyPress(.return) { if let c = cursor { selection = c }; return .handled }
+            .onChange(of: store.selectedCategory) { _, _ in
+                // Picking a group puts the cursor on its first channel, ready for the arrow keys.
+                let first = store.visible(favorites: library.favorites).first?.id
+                cursor = first
+                listFocused = true
+                if let first { proxy.scrollTo(first, anchor: .top) }
+                if settings.collapseSidebars { withAnimation(.snappy(duration: 0.25)) { groupsFolded = true } }
+            }
             .onChange(of: store.current?.id) { _, id in
                 if let id { withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(id) } }
             }
@@ -159,9 +183,11 @@ struct LiveView: View {
 
     private func move(_ delta: Int, in list: [Channel], _ proxy: ScrollViewProxy) {
         guard !list.isEmpty else { return }
-        let idx = list.firstIndex { $0.id == selection } ?? (delta > 0 ? -1 : list.count)
+        let from = cursor ?? selection
+        let idx = list.firstIndex { $0.id == from } ?? (delta > 0 ? -1 : list.count)
         let next = min(max(idx + delta, 0), list.count - 1)
         selection = list[next].id
+        cursor = list[next].id
         withAnimation(.easeOut(duration: 0.12)) { proxy.scrollTo(list[next].id) }
     }
 
