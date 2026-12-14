@@ -20,6 +20,15 @@ jobs:
           BUILD: ${{ github.run_number }}
         run: bash scripts/bundle.sh
 
+      - name: Launch test
+        run: |
+          xattr -cr dist/Glint.app
+          codesign --verify --deep --strict --verbose=2 dist/Glint.app
+          dist/Glint.app/Contents/MacOS/Glint > launch.log 2>&1 &
+          PID=$!
+          sleep 10
+          if kill -0 $PID 2>/dev/null; then echo "Glint is running"; kill $PID; else echo "Glint exited early"; cat launch.log; exit 1; fi
+
       - name: Upload build
         uses: actions/upload-artifact@v5
         with:
