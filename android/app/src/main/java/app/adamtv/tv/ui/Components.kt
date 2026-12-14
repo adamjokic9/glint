@@ -26,6 +26,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.runtime.Composable
@@ -177,16 +178,25 @@ fun CategorySidebar(
     var moving by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     if (moving != null) androidx.activity.compose.BackHandler { moving = null }
-    Column(modifier.width(width).fillMaxHeight().card(radius = 20.dp).padding(vertical = 12.dp)) {
-        Caption(if (moving != null) "Moving: ▲▼ then OK" else title, Modifier.padding(start = 18.dp, bottom = 8.dp))
-        LazyColumn(state = state, contentPadding = PaddingValues(horizontal = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            item(key = allId) { GroupRow("All", selected == allId, null, false) { onSelect(allId) } }
-            if (favId != null) item(key = favId) { GroupRow("Favorites", selected == favId, null, false, star = true) { onSelect(favId) } }
+    // Accordion: the sidebar shrinks to a thin strip while you browse the content, and opens
+    // again when you move back into it.
+    var open by remember { mutableStateOf(false) }
+    val w by androidx.compose.animation.core.animateDpAsState(if (open) width else 46.dp, label = "sidebar")
+    Column(
+        modifier.width(w).fillMaxHeight().card(radius = 20.dp)
+            .onFocusChanged { open = it.hasFocus }
+            .padding(vertical = 12.dp)
+    ) {
+        if (open) Caption(if (moving != null) "Moving: ▲▼ then OK" else title, Modifier.padding(start = 18.dp, bottom = 8.dp))
+        else Box(Modifier.fillMaxWidth().padding(bottom = 8.dp), contentAlignment = Alignment.Center) { Icon(Icons.Filled.Menu, tint = C.label, size = 16.dp) }
+        LazyColumn(state = state, contentPadding = PaddingValues(horizontal = if (open) 8.dp else 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            item(key = allId) { GroupRow("All", selected == allId, null, false, compact = !open) { onSelect(allId) } }
+            if (favId != null) item(key = favId) { GroupRow("Favorites", selected == favId, null, false, star = true, compact = !open) { onSelect(favId) } }
             items(categories, key = { it.id }) { c ->
                 val locked = isLocked(c)
                 val isMoving = moving == c.id
                 GroupRow(
-                    c.name, selected == c.id, counts?.get(c.id), locked, moving = isMoving,
+                    c.name, selected == c.id, counts?.get(c.id), locked, moving = isMoving, compact = !open,
                     modifier = Modifier.onPreviewKeyEvent { e ->
                         if (!isMoving || e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                         val d = when (e.key) { Key.DirectionUp -> -1; Key.DirectionDown -> 1; else -> 0 }
@@ -212,8 +222,19 @@ fun CategorySidebar(
 @Composable
 private fun GroupRow(
     name: String, selected: Boolean, count: Int?, locked: Boolean, star: Boolean = false, moving: Boolean = false,
-    modifier: Modifier = Modifier, onLongClick: (() -> Unit)? = null, onClick: () -> Unit,
+    compact: Boolean = false, modifier: Modifier = Modifier, onLongClick: (() -> Unit)? = null, onClick: () -> Unit,
 ) {
+    if (compact) {
+        // Collapsed: just the first letters, the chosen group highlighted.
+        Focusable(onClick, modifier.fillMaxWidth().height(34.dp), selected = selected, radius = 10.dp) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                if (star) Icon(Icons.Filled.Star, tint = C.warn, size = 14.dp)
+                else T(name.filter { it.isLetterOrDigit() }.take(2).uppercase(), size = 10.sp, weight = FontWeight.Bold,
+                    color = if (selected) Color.White else C.dim)
+            }
+        }
+        return
+    }
     Focusable(onClick, modifier.fillMaxWidth().height(34.dp), onLongClick = onLongClick, selected = selected, radius = 10.dp) { f ->
         Row(Modifier.fillMaxSize().then(if (moving) Modifier.background(C.gradient) else Modifier).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             if (moving) { T("⇅", size = 14.sp, weight = FontWeight.Bold); SpacerW(6.dp) }

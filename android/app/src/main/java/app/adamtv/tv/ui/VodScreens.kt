@@ -88,10 +88,16 @@ private fun <T> VodBrowser(
     val blocked = remember(store.categories.value, Prefs.hiddenCategories, Prefs.lockedCategories, Prefs.unlocked.value) { store.blockedIds() }
     val list = remember(items, category, search, sort, blocked) { filter(items, category, search, blocked) }
     LaunchedEffect(Unit) { store.load() }
+    val gridState = rememberLazyGridState()
+    val firstFr = remember { FocusRequester() }
+    var jump by remember { mutableStateOf(0) }
+    LaunchedEffect(jump) {
+        if (jump > 0) { kotlinx.coroutines.delay(120); runCatching { gridState.scrollToItem(0) }; kotlinx.coroutines.delay(80); runCatching { firstFr.requestFocus() } }
+    }
 
     Row(Modifier.fillMaxSize().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         CategorySidebar("Groups", store.visibleCategories(), category, ALL, null, null,
-            isLocked = store::isLocked, onSelect = { category = it }, onUnlock = { unlock = it },
+            isLocked = store::isLocked, onSelect = { category = it; jump++ }, onUnlock = { unlock = it },
             onMove = { id, d -> Prefs.moveCategory(store.kind, store.categories.value, id, d) })
         Column(Modifier.weight(1f).fillMaxHeight()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -105,11 +111,13 @@ private fun <T> VodBrowser(
                 store.error.value != null -> Centered(store.error.value!!)
                 list.isEmpty() -> Centered("Nothing here")
                 else -> LazyVerticalGrid(
-                    GridCells.Adaptive(132.dp), state = rememberLazyGridState(),
+                    GridCells.Adaptive(132.dp), state = gridState,
                     horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(14.dp),
                     contentPadding = PaddingValues(4.dp),
                 ) {
-                    items(list, key = key) { poster(it) }
+                    items(list, key = key) { item ->
+                        Box(if (key(item) == key(list.first())) Modifier.focusRequester(firstFr) else Modifier) { poster(item) }
+                    }
                 }
             }
         }
@@ -117,7 +125,7 @@ private fun <T> VodBrowser(
     if (picking) ChoiceDialog("Sort by", sortOptions, sort, onSort) { picking = false }
     unlock?.let { c ->
         PinDialog("Enter PIN to open ${c.name}") { pin ->
-            if (pin != null && Prefs.checkPin(pin)) { Prefs.unlocked.value = true; category = c.id }
+            if (pin != null && Prefs.checkPin(pin)) { Prefs.unlocked.value = true; category = c.id; jump++ }
             unlock = null
         }
     }

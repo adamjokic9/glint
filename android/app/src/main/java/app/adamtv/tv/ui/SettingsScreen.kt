@@ -34,6 +34,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -216,14 +217,30 @@ private fun GroupsPane(live: LiveStore, movies: VodStore<Movie>, series: VodStor
     }
     val ordered = Prefs.ordered(kind, cats)
     var pin by remember { mutableStateOf(false) }
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    // The row being moved, and which arrow you used, so the list follows it and focus stays on it.
+    var moved by remember { mutableStateOf<Pair<String, Int>?>(null) }
+    var moveTick by remember { mutableStateOf(0) }
+    val upFr = remember { androidx.compose.ui.focus.FocusRequester() }
+    val downFr = remember { androidx.compose.ui.focus.FocusRequester() }
     fun move(i: Int, d: Int) {
         val j = i + d
         if (j !in ordered.indices) return
         val keys = ordered.map { "$kind:${it.id}" }.toMutableList()
+        moved = keys[i] to d
         java.util.Collections.swap(keys, i, j)
         Prefs.categoryOrder = Prefs.categoryOrder.filter { !it.startsWith("$kind:") } + keys
+        moveTick++
     }
-    Pane {
+    LaunchedEffect(moveTick) {
+        val m = moved ?: return@LaunchedEffect
+        val idx = Prefs.ordered(kind, cats).indexOfFirst { "$kind:${it.id}" == m.first }
+        if (idx < 0) return@LaunchedEffect
+        val header = 3
+        listState.animateScrollToItem(maxOf(0, header + idx - 3))
+        runCatching { (if (m.second < 0) upFr else downFr).requestFocus() }
+    }
+    LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         item { Caption("Groups") }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -250,8 +267,9 @@ private fun GroupsPane(live: LiveStore, movies: VodStore<Movie>, series: VodStor
                     if (!Prefs.hasPin) pin = true
                     else Prefs.lockedCategories = if (locked) Prefs.lockedCategories - key else Prefs.lockedCategories + key
                 }
-                IconButton(Icons.Filled.ArrowUpward, Color.White) { move(i, -1) }
-                IconButton(Icons.Filled.ArrowDownward, Color.White) { move(i, 1) }
+                val isMoved = moved?.first == key
+                IconButton(Icons.Filled.ArrowUpward, Color.White, if (isMoved) Modifier.focusRequester(upFr) else Modifier) { move(i, -1) }
+                IconButton(Icons.Filled.ArrowDownward, Color.White, if (isMoved) Modifier.focusRequester(downFr) else Modifier) { move(i, 1) }
             }
         }
         item { Pill("Reset group order", { Prefs.categoryOrder = Prefs.categoryOrder.filter { !it.startsWith("$kind:") } }) }
@@ -260,8 +278,8 @@ private fun GroupsPane(live: LiveStore, movies: VodStore<Movie>, series: VodStor
 }
 
 @Composable
-private fun IconButton(icon: androidx.compose.ui.graphics.vector.ImageVector, tint: Color, onClick: () -> Unit) {
-    Focusable(onClick, Modifier.size(38.dp), radius = 10.dp) {
+private fun IconButton(icon: androidx.compose.ui.graphics.vector.ImageVector, tint: Color, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Focusable(onClick, modifier.size(38.dp), radius = 10.dp) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Icon(icon, tint = tint, size = 18.dp) }
     }
 }
