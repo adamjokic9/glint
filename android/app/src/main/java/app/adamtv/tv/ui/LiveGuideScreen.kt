@@ -101,6 +101,10 @@ fun LiveGuide(
     val firstFr = remember { FocusRequester() }
     val startIndex = remember(list) { list.indexOfFirst { it.id == current?.id }.coerceAtLeast(0) }
     val listState = rememberLazyListState(maxOf(0, startIndex - 2))
+    var jump by remember { mutableStateOf(0) }
+    LaunchedEffect(jump) {
+        if (jump > 0) { delay(120); runCatching { listState.scrollToItem(0) }; delay(80); runCatching { firstFr.requestFocus() } }
+    }
 
     if (pick) BackHandler(onBack = onCancel)
 
@@ -122,7 +126,7 @@ fun LiveGuide(
     Row(Modifier.fillMaxSize().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         CategorySidebar(
             "Groups", store.visibleCategories(), category, LiveStore.ALL, LiveStore.FAV, counts,
-            isLocked = store::isLocked, onSelect = { category = it }, onUnlock = { unlock = it }, width = 190.dp,
+            isLocked = store::isLocked, onSelect = { category = it; jump++ }, onUnlock = { unlock = it }, width = 190.dp,
             onMove = { id, d -> Prefs.moveCategory("live", store.categories.value, id, d) },
         )
         Column(Modifier.weight(1f).fillMaxHeight()) {
@@ -190,11 +194,10 @@ fun LiveGuide(
                             items(list, key = { it.id }) { ch ->
                                 LaunchedEffect(ch.id) { store.loadSchedule(ch) }
                                 val playing = current?.id == ch.id
-                                val fr = when {
-                                    playing -> currentFr
-                                    ch.id == list.first().id -> firstFr
-                                    else -> null
-                                }
+                                val isFirst = ch.id == list.first().id
+                                val fr: Modifier = Modifier
+                                    .then(if (playing) Modifier.focusRequester(currentFr) else Modifier)
+                                    .then(if (isFirst) Modifier.focusRequester(firstFr) else Modifier)
                                 GuideRow(
                                     store, ch, store.schedules[ch.id], windowStart, windowEnd, chW, lineW, playing, h24, fr,
                                     onActivate = { activate(ch) },
@@ -211,7 +214,7 @@ fun LiveGuide(
 
     unlock?.let { c ->
         PinDialog("Enter PIN to open ${c.name}") { pin ->
-            if (pin != null && Prefs.checkPin(pin)) { Prefs.unlocked.value = true; category = c.id }
+            if (pin != null && Prefs.checkPin(pin)) { Prefs.unlocked.value = true; category = c.id; jump++ }
             unlock = null
         }
     }
@@ -245,7 +248,7 @@ private fun Details(store: LiveStore, sel: Pair<Channel, Programme?>?, h24: Bool
 @Composable
 private fun GuideRow(
     store: LiveStore, ch: Channel, progs: List<Programme>?, start: Long, end: Long, chW: Dp, lineW: Dp,
-    playing: Boolean, h24: Boolean, fr: FocusRequester?,
+    playing: Boolean, h24: Boolean, fr: Modifier,
     onActivate: () -> Unit, onFocusProgramme: (Programme?) -> Unit, onSelectFuture: (Programme) -> Unit,
 ) {
     val span = (end - start).toFloat()
@@ -256,7 +259,7 @@ private fun GuideRow(
     var focusedCell by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().height(36.dp)) {
         Focusable(
-            onActivate, Modifier.width(chW).fillMaxHeight().then(menuFav).then(if (fr != null) Modifier.focusRequester(fr) else Modifier),
+            onActivate, Modifier.width(chW).fillMaxHeight().then(menuFav).then(fr),
             onLongClick = { Library.toggleFavorite(ch.id) }, selected = playing, radius = 10.dp,
             onFocus = { focusedCell = it; if (it) { onFocusProgramme(progs?.firstOrNull { p -> p.isNow() }); store.loadEpg(ch); store.focusProbe(ch) } },
         ) {

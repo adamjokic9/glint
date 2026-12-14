@@ -163,25 +163,26 @@ private fun MainScreen(account: Account) {
     GlowBackground {
         Row(Modifier.fillMaxSize()) {
             // Floating rail
+            val railW by androidx.compose.animation.core.animateDpAsState(if (railFocused) 84.dp else 58.dp, label = "rail")
             Column(
-                Modifier.padding(12.dp).width(84.dp).fillMaxHeight().card(radius = 24.dp)
+                Modifier.padding(12.dp).width(railW).fillMaxHeight().card(radius = 24.dp)
                     .onFocusChanged { railFocused = it.hasFocus }
                     .padding(vertical = 14.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Image(painterResource(R.mipmap.ic_launcher), null, Modifier.size(46.dp).clip(RoundedCornerShape(12.dp)))
+                Image(painterResource(R.mipmap.ic_launcher), null, Modifier.size(if (railFocused) 46.dp else 34.dp).clip(RoundedCornerShape(12.dp)))
                 SpacerH(10.dp)
                 for (s in Section.entries) {
                     val on = s == section
-                    Focusable({ section = s }, Modifier.size(68.dp, if (s == Section.Live) 66.dp else 58.dp).focusRequester(railFocus[s]!!), radius = 16.dp) { f ->
+                    Focusable({ section = s }, Modifier.size(if (railFocused) 68.dp else 46.dp, if (!railFocused) 46.dp else if (s == Section.Live) 66.dp else 58.dp).focusRequester(railFocus[s]!!), radius = 16.dp) { f ->
                         Column(
                             Modifier.fillMaxSize().then(if (on) Modifier.background(C.gradient) else Modifier),
                             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
                         ) {
                             Icon(s.icon, tint = if (on || f) Color.White else C.dim, size = 20.dp)
-                            SpacerH(3.dp)
-                            T(s.label, size = 10.sp, weight = FontWeight.SemiBold, color = if (on || f) Color.White else C.dim, maxLines = 2,
+                            if (railFocused) SpacerH(3.dp)
+                            if (railFocused) T(s.label, size = 10.sp, weight = FontWeight.SemiBold, color = if (on || f) Color.White else C.dim, maxLines = 2,
                                 align = androidx.compose.ui.text.style.TextAlign.Center)
                         }
                     }
