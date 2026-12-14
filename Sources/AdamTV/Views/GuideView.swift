@@ -5,7 +5,8 @@ struct GuideView: View {
     @ObservedObject var store: LiveStore
     @EnvironmentObject var library: Library
     @EnvironmentObject var settings: AppSettings
-    var onPlay: (Channel) -> Void
+    /// Opens the Live TV screen with whatever is playing in the preview.
+    var onOpenLive: () -> Void
 
     @State private var windowStart = GuideView.roundedNow()
     @State private var schedules: [String: [Programme]] = [:]
@@ -26,6 +27,9 @@ struct GuideView: View {
         let list = store.visible(favorites: library.favorites)
         VStack(spacing: 0) {
             header
+            preview
+                .frame(height: 210)
+                .padding(.horizontal, 20).padding(.bottom, 14)
             HStack(alignment: .top, spacing: 14) {
             CategorySidebar(items: sidebarItems, selected: $store.selectedCategory)
                 .frame(width: 200)
@@ -47,9 +51,78 @@ struct GuideView: View {
                 }
             }
             }
-            if let p = selected { detail(p) }
         }
         .padding(.top, 28)
+        .onAppear { store.attachViewer() }
+        .onDisappear { store.detachViewer() }
+    }
+
+    // MARK: Preview (fixed height, so the guide never changes size)
+
+    private var preview: some View {
+        HStack(spacing: 16) {
+            ZStack {
+                Color.black
+                VideoSurface(player: store.player).opacity(store.current == nil ? 0 : 1)
+                if store.current == nil {
+                    VStack(spacing: 6) {
+                        Image(systemName: "play.tv").font(.system(size: 28, weight: .light))
+                        Text("Click a channel to preview it here").font(.caption)
+                    }
+                    .foregroundStyle(Theme.textDim)
+                } else {
+                    PreviewStatus(player: store.player)
+                }
+            }
+            .aspectRatio(16/9, contentMode: .fit)
+            .clipShape(RoundedRectangle(cornerRadius: 16))
+            .overlay(RoundedRectangle(cornerRadius: 16).stroke(Theme.stroke))
+            .contentShape(Rectangle())
+            .onTapGesture(count: 2) { if store.current != nil { onOpenLive() } }
+            .help("Double-click to watch in Live TV")
+
+            infoPanel
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .padding(16)
+                .card(radius: 16)
+        }
+    }
+
+    @ViewBuilder private var infoPanel: some View {
+        let ch = store.current
+        let prog = selected ?? ch.flatMap { store.nowNext[$0.id]?.first }
+        VStack(alignment: .leading, spacing: 8) {
+            if let ch {
+                HStack(spacing: 10) {
+                    RemoteImage(url: ch.logo, maxPixel: 80).frame(width: 40, height: 30)
+                    Text(ch.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(.white.opacity(0.75))
+                    Spacer()
+                    Button { onOpenLive() } label: {
+                        Label("Watch", systemImage: "arrow.up.left.and.arrow.down.right")
+                            .font(.system(size: 12, weight: .bold))
+                            .padding(.horizontal, 12).frame(height: 30)
+                            .background(Theme.gradient, in: RoundedRectangle(cornerRadius: 9))
+                    }
+                    .buttonStyle(.plain)
+                    Button { store.stop() } label: {
+                        Image(systemName: "stop.fill").frame(width: 30, height: 30).card(radius: 9)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Stop preview")
+                }
+            }
+            if let p = prog {
+                Text("\(Fmt.time(p.start)) – \(Fmt.time(p.end))")
+                    .font(.system(size: 11, weight: .heavy)).tracking(0.5).foregroundStyle(Theme.label)
+                Text(p.title).font(.system(size: 18, weight: .bold)).lineLimit(1)
+                if !p.description.isEmpty {
+                    Text(p.description).font(.callout).foregroundStyle(Theme.textDim).lineLimit(3)
+                }
+            } else if ch == nil {
+                Text("Pick a programme to see its details.").foregroundStyle(Theme.textDim)
+            }
+            Spacer(minLength: 0)
+        }
     }
 
     private var sidebarItems: [CategorySidebar.Item] {
@@ -93,7 +166,7 @@ struct GuideView: View {
         let windowEnd = windowStart + span
         let progs = (schedules[ch.id] ?? []).filter { $0.end > windowStart && $0.start < windowEnd }
         return HStack(spacing: 0) {
-            Button { onPlay(ch) } label: {
+            Button { selected = nil; store.play(ch) } label: {
                 HStack(spacing: 8) {
                     RemoteImage(url: ch.logo, maxPixel: 80).frame(width: 36, height: 26)
                     Text(ch.name).lineLimit(1).font(.system(size: 12, weight: .medium))
@@ -114,7 +187,7 @@ struct GuideView: View {
                 ForEach(progs) { p in
                     let s = max(p.start, windowStart), e = min(p.end, windowEnd)
                     let live = p.start <= Date() && p.end > Date()
-                    Button { selected = p; if live { onPlay(ch) } } label: {
+                    Button { selected = p; if live { store.play(ch) } } label: {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(p.title).lineLimit(1).font(.system(size: 12, weight: live ? .semibold : .regular))
                             Text("\(Fmt.time(p.start)) – \(Fmt.time(p.end))")
@@ -163,5 +236,40 @@ struct GuideView: View {
     private func loadSchedule(_ ch: Channel) async {
         guard schedules[ch.id] == nil else { return }
         schedules[ch.id] = await store.guide(for: ch)
+    }
+}
+
+/// Buffering spinner, error and stream info over the guide preview.
+private struct PreviewStatus: View {
+    @ObservedObject var player: MPVPlayer
+
+    var body: some View {
+        ZStack {
+            if player.buffering && player.error == nil { ProgressView().tint(.white) }
+            if let e = player.error {
+                Text(e).font(.caption).foregroundStyle(.white).multilineTextAlignment(.center).padding(8)
+                    .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 8)).padding(8)
+            }
+            VStack {
+                HStack {
+                    HStack(spacing: 5) {
+                        Circle().fill(.white).frame(width: 6, height: 6)
+                        Text("LIVE").font(.system(size: 10, weight: .heavy))
+                    }
+                    .padding(.horizontal, 7).padding(.vertical, 4)
+                    .background(Color(red: 0.9, green: 0.28, blue: 0.3), in: RoundedRectangle(cornerRadius: 6))
+                    Spacer()
+                    if player.stats.hasVideo {
+                        Text(player.stats.short).font(.system(size: 10, weight: .semibold).monospacedDigit())
+                            .padding(.horizontal, 7).padding(.vertical, 4)
+                            .background(.black.opacity(0.5), in: Capsule())
+                    }
+                }
+                Spacer()
+            }
+            .foregroundStyle(.white)
+            .padding(8)
+        }
+        .allowsHitTesting(false)
     }
 }

@@ -58,8 +58,8 @@ struct LiveView: View {
                                            subtitle: "Live TV", image: ch.logo))
             }
         }
-        .onAppear { store.resume() }
-        .onDisappear { store.suspend() }
+        .onAppear { store.attachViewer() }
+        .onDisappear { store.detachViewer() }
     }
 
     // MARK: Header

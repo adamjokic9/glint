@@ -144,8 +144,23 @@ final class LiveStore: ObservableObject {
     }
 
     /// Leaving the Live TV screen stops the stream; coming back picks it up again.
-    func suspend() { player.stop() }
-    func resume() { if let ch = current { player.load(api.liveURL(ch)) } }
+    /// Live TV and the Guide both show the live player. The stream stops only when neither is on screen.
+    private var viewers = 0
+    private var suspended = false
+
+    func attachViewer() {
+        viewers += 1
+        if suspended, let ch = current { suspended = false; player.load(api.liveURL(ch)) }
+    }
+
+    func detachViewer() {
+        viewers = max(viewers - 1, 0)
+        // Let the next screen attach first (appear/disappear order isn't guaranteed).
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(50))
+            if viewers == 0, current != nil, !suspended { suspended = true; player.stop() }
+        }
+    }
 
     /// Re-reads guide data (after a time-shift change, for example).
     func resetEPG() { nowNext = [:] ; if let c = current { loadEPG(c) } }

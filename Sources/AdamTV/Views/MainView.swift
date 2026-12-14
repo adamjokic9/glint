@@ -72,7 +72,7 @@ struct MainView: View {
     @ViewBuilder private var content: some View {
         switch section {
         case .live: LiveView(store: live)
-        case .guide: GuideView(store: live) { ch in live.play(ch); section = .live }
+        case .guide: GuideView(store: live) { section = .live }
         case .movies: MoviesView(api: api)
         case .series: SeriesView(api: api)
         case .history:
