@@ -14,13 +14,9 @@ rm -rf dist && mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/Glint"
 strip -x "$APP/Contents/MacOS/Glint" || true
 
-# Embed any dynamic frameworks the build produced (most of mpv/FFmpeg links statically).
-shopt -s nullglob
-FWS=(.build/apple/Products/Release/*.framework)
-if [ ${#FWS[@]} -gt 0 ]; then
-  mkdir -p "$APP/Contents/Frameworks"
-  cp -R "${FWS[@]}" "$APP/Contents/Frameworks/"
-  install_name_tool -add_rpath @executable_path/../Frameworks "$APP/Contents/MacOS/Glint" || true
+# mpv and FFmpeg are linked statically; make sure nothing expects an embedded framework.
+if otool -L "$APP/Contents/MacOS/Glint" | grep -q "@rpath"; then
+  echo "Unexpected @rpath dependency:"; otool -L "$APP/Contents/MacOS/Glint" | grep "@rpath"; exit 1
 fi
 
 cat > "$APP/Contents/Info.plist" <<PLIST
