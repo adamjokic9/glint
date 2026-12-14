@@ -17,7 +17,9 @@ struct LiveView: View {
             }
             HStack(alignment: .top, spacing: 16) {
                 if !expanded {
-                    CategorySidebar(items: sidebarItems, selected: $store.selectedCategory)
+                    CategorySidebar(items: sidebarItems, selected: $store.selectedCategory,
+                                    onMove: { settings.moveCategory("live", in: store.categories, from: $0, to: $1) },
+                                    onShift: { settings.shiftCategory("live", in: store.categories, id: $0, step: $1) })
                         .frame(width: 210)
                     channelList(list).frame(width: 370)
                 }

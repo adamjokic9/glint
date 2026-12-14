@@ -9,7 +9,6 @@ struct GuideView: View {
     var onOpenLive: () -> Void
 
     @State private var windowStart = GuideView.roundedNow()
-    @State private var schedules: [String: [Programme]] = [:]
     @State private var selected: Programme?
 
     private var span: TimeInterval { Double(max(settings.guideHours, 1)) * 3600 }
@@ -31,7 +30,9 @@ struct GuideView: View {
                 .frame(height: 210)
                 .padding(.horizontal, 20).padding(.bottom, 14)
             HStack(alignment: .top, spacing: 14) {
-            CategorySidebar(items: sidebarItems, selected: $store.selectedCategory)
+            CategorySidebar(items: sidebarItems, selected: $store.selectedCategory,
+                            onMove: { settings.moveCategory("live", in: store.categories, from: $0, to: $1) },
+                            onShift: { settings.shiftCategory("live", in: store.categories, id: $0, step: $1) })
                 .frame(width: 200)
                 .padding(.leading, 20).padding(.bottom, 16)
             GeometryReader { geo in
@@ -188,16 +189,8 @@ struct GuideView: View {
                     let s = max(p.start, windowStart), e = min(p.end, windowEnd)
                     let live = p.start <= Date() && p.end > Date()
                     Button { selected = p; if live { store.play(ch) } } label: {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(p.title).lineLimit(1).font(.system(size: 12, weight: live ? .semibold : .regular))
-                            Text("\(Fmt.time(p.start)) – \(Fmt.time(p.end))")
-                                .font(.system(size: 10)).foregroundStyle(Theme.textDim)
-                        }
-                        .padding(.horizontal, 8)
-                        .frame(width: max(CGFloat(e.timeIntervalSince(s)) * ppSec - 2, 2), height: rowHeight - 4, alignment: .leading)
-                        .background(live ? AnyShapeStyle(Theme.gradientSoft) : AnyShapeStyle(Theme.surfaceHigh), in: RoundedRectangle(cornerRadius: 8))
-                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(selected == p ? Theme.accent : .clear, lineWidth: 1.5))
-                        .contentShape(Rectangle())
+                        GuideCell(programme: p, live: live, selected: selected == p,
+                                  width: max(CGFloat(e.timeIntervalSince(s)) * ppSec - 2, 2), height: rowHeight - 4)
                     }
                     .buttonStyle(.plain)
                     .offset(x: CGFloat(s.timeIntervalSince(windowStart)) * ppSec + 1)
@@ -233,10 +226,8 @@ struct GuideView: View {
         .background(Theme.surface)
     }
 
-    private func loadSchedule(_ ch: Channel) async {
-        guard schedules[ch.id] == nil else { return }
-        schedules[ch.id] = await store.guide(for: ch)
-    }
+    private var schedules: [String: [Programme]] { store.schedules }
+    private func loadSchedule(_ ch: Channel) async { await store.loadSchedule(ch) }
 }
 
 /// Buffering spinner, error and stream info over the guide preview.

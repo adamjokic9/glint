@@ -14,7 +14,11 @@ final class AppSettings: ObservableObject {
     @Published var startupScreen: String { didSet { d.set(startupScreen, forKey: "startupScreen") } }
     @Published var autoplayLast: Bool { didSet { d.set(autoplayLast, forKey: "autoplayLast") } }
     @Published var refreshOnStart: Bool { didSet { d.set(refreshOnStart, forKey: "refreshOnStart") } }
-    @Published var refreshHours: Int { didSet { d.set(refreshHours, forKey: "refreshHours") } }
+    /// Automatic updates while the app is open, in minutes (0 = never).
+    @Published var playlistRefreshMinutes: Int { didSet { d.set(playlistRefreshMinutes, forKey: "playlistRefreshMinutes") } }
+    @Published var epgRefreshMinutes: Int { didSet { d.set(epgRefreshMinutes, forKey: "epgRefreshMinutes") } }
+    @Published var lastPlaylistUpdate: Date? { didSet { d.set(lastPlaylistUpdate, forKey: "lastPlaylistUpdate") } }
+    @Published var lastEPGUpdate: Date? { didSet { d.set(lastEPGUpdate, forKey: "lastEPGUpdate") } }
     @Published var timeFormat: String { didSet { d.set(timeFormat, forKey: "timeFormat"); Fmt.reset() } }
     @Published var autoUpdateCheck: Bool { didSet { d.set(autoUpdateCheck, forKey: "autoUpdateCheck") } }
 
@@ -59,7 +63,7 @@ final class AppSettings: ObservableObject {
 
     private init() {
         d.register(defaults: [
-            "startupScreen": "live", "autoplayLast": false, "refreshOnStart": true, "refreshHours": 0,
+            "startupScreen": "live", "autoplayLast": false, "refreshOnStart": true, "epgRefreshMinutes": 360,
             "timeFormat": "system", "streamFormat": "ts", "channelSort": "provider", "showNumbers": true,
             "showLogos": true, "showProgress": true, "showBadges": true, "zapDelay": 250,
             "epgShiftHours": 0.0, "guideHours": 3, "hwdec": true, "bufferSeconds": 10, "deinterlace": "auto",
@@ -70,7 +74,12 @@ final class AppSettings: ObservableObject {
         startupScreen = d.string(forKey: "startupScreen")!
         autoplayLast = d.bool(forKey: "autoplayLast")
         refreshOnStart = d.bool(forKey: "refreshOnStart")
-        refreshHours = d.integer(forKey: "refreshHours")
+        // Older builds stored the playlist interval in hours.
+        if d.object(forKey: "playlistRefreshMinutes") == nil { d.set(d.integer(forKey: "refreshHours") * 60, forKey: "playlistRefreshMinutes") }
+        playlistRefreshMinutes = d.integer(forKey: "playlistRefreshMinutes")
+        epgRefreshMinutes = d.integer(forKey: "epgRefreshMinutes")
+        lastPlaylistUpdate = d.object(forKey: "lastPlaylistUpdate") as? Date
+        lastEPGUpdate = d.object(forKey: "lastEPGUpdate") as? Date
         timeFormat = d.string(forKey: "timeFormat")!
         autoUpdateCheck = d.bool(forKey: "autoUpdateCheck")
         streamFormat = d.string(forKey: "streamFormat")!
@@ -126,16 +135,43 @@ final class AppSettings: ObservableObject {
 
     func isHidden(_ key: String) -> Bool { hiddenCategories.contains(key) }
 
-    // MARK: Category ordering (live)
+    // MARK: Category ordering (live, vod, series). Stored as "kind:id" keys in one list.
 
-    func ordered(_ cats: [Category]) -> [Category] {
-        guard !categoryOrder.isEmpty else { return cats }
-        let rank = Dictionary(uniqueKeysWithValues: categoryOrder.enumerated().map { ($1, $0) })
+    func ordered(_ cats: [Category], kind: String = "live") -> [Category] {
+        guard categoryOrder.contains(where: { $0.hasPrefix(kind + ":") }) else { return cats }
+        let rank = Dictionary(categoryOrder.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
         return cats.enumerated().sorted { a, b in
-            let ra = rank["live:" + a.element.id] ?? (100_000 + a.offset)
-            let rb = rank["live:" + b.element.id] ?? (100_000 + b.offset)
+            let ra = rank[kind + ":" + a.element.id] ?? (100_000 + a.offset)
+            let rb = rank[kind + ":" + b.element.id] ?? (100_000 + b.offset)
             return ra < rb
         }.map(\.element)
+    }
+
+    func hasCustomOrder(_ kind: String) -> Bool { categoryOrder.contains { $0.hasPrefix(kind + ":") } }
+
+    /// Saves a new order for one kind, keeping the others.
+    func setOrder(_ kind: String, ids: [String]) {
+        categoryOrder = categoryOrder.filter { !$0.hasPrefix(kind + ":") } + ids.map { kind + ":" + $0 }
+    }
+
+    func resetOrder(_ kind: String) { categoryOrder = categoryOrder.filter { !$0.hasPrefix(kind + ":") } }
+
+    /// Moves group `from` to where group `to` is (used by drag and drop in the sidebar).
+    func moveCategory(_ kind: String, in cats: [Category], from: String, to: String) {
+        var ids = ordered(cats, kind: kind).map(\.id)
+        guard from != to, let f = ids.firstIndex(of: from), let t = ids.firstIndex(of: to) else { return }
+        ids.move(fromOffsets: [f], toOffset: t > f ? t + 1 : t)
+        setOrder(kind, ids: ids)
+    }
+
+    /// Moves a group up or down by `step` places, or to the top / bottom.
+    func shiftCategory(_ kind: String, in cats: [Category], id: String, step: Int) {
+        var ids = ordered(cats, kind: kind).map(\.id)
+        guard let f = ids.firstIndex(of: id) else { return }
+        let t = min(max(f + step, 0), ids.count - 1)
+        guard t != f else { return }
+        ids.remove(at: f); ids.insert(id, at: t)
+        setOrder(kind, ids: ids)
     }
 
     func resetAll() {

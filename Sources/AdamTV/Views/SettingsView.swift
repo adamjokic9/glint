@@ -93,6 +93,19 @@ struct SettingRow<Control: View>: View {
     }
 }
 
+let refreshIntervals: [(Int, String)] = [
+    (0, "Never"), (30, "Every 30 minutes"), (60, "Every hour"), (120, "Every 2 hours"), (180, "Every 3 hours"),
+    (360, "Every 6 hours"), (720, "Every 12 hours"), (1440, "Every day"),
+]
+
+private let relative: RelativeDateTimeFormatter = { let f = RelativeDateTimeFormatter(); f.unitsStyle = .full; return f }()
+
+func lastUpdated(_ date: Date?) -> String {
+    guard let date else { return "Not updated yet" }
+    if Date().timeIntervalSince(date) < 60 { return "Last updated just now" }
+    return "Last updated " + relative.localizedString(for: date, relativeTo: Date())
+}
+
 private func menu<T: Hashable>(_ sel: Binding<T>, _ options: [(T, String)]) -> some View {
     Picker("", selection: sel) {
         ForEach(options, id: \.0) { Text($0.1).tag($0.0) }
@@ -108,7 +121,6 @@ private struct PlaylistsPane: View {
     @EnvironmentObject var session: Session
     @State private var renaming: String?
     @State private var newName = ""
-    @State private var refreshing = false
 
     var body: some View {
         SettingsCard(title: "Playlists", footer: "Each playlist is an Xtream Codes login. Logins are kept in your Mac's Keychain.") {
@@ -146,15 +158,19 @@ private struct PlaylistsPane: View {
             SettingRow(title: "Update playlist on startup", detail: "Off opens instantly from the last saved lists.") {
                 Toggle("", isOn: $settings.refreshOnStart).labelsHidden().toggleStyle(.switch)
             }
-            SettingRow(title: "Update automatically", detail: "While the app is open.") {
-                menu($settings.refreshHours, [(0, "Never"), (1, "Every hour"), (3, "Every 3 hours"), (6, "Every 6 hours"), (12, "Every 12 hours"), (24, "Every day")])
+            SettingRow(title: "Update playlist automatically", detail: "Channels, groups, movies and series, while the app is open.") {
+                menu($settings.playlistRefreshMinutes, refreshIntervals)
             }
-            SettingRow(title: "Update now", last: true) {
-                Button(refreshing ? "Updating…" : "Update") {
-                    refreshing = true
-                    Task { await live.load(force: true); refreshing = false }
-                }
-                .disabled(refreshing)
+            SettingRow(title: "Update playlist now", detail: lastUpdated(settings.lastPlaylistUpdate)) {
+                Button(live.playlistUpdating ? "Updating…" : "Update") { Task { await live.updatePlaylist() } }
+                    .disabled(live.playlistUpdating)
+            }
+            SettingRow(title: "Update TV Guide automatically", detail: "Programme times and titles, while the app is open.") {
+                menu($settings.epgRefreshMinutes, refreshIntervals)
+            }
+            SettingRow(title: "Update TV Guide now", detail: lastUpdated(settings.lastEPGUpdate), last: true) {
+                Button(live.epgUpdating ? "Updating…" : "Update") { Task { await live.refreshEPG() } }
+                    .disabled(live.epgUpdating)
             }
         }
     }
@@ -224,16 +240,14 @@ private struct GroupsPane: View {
         }
         .pickerStyle(.segmented).labelsHidden().frame(width: 320)
 
-        let cats: [Category] = kind == "live" ? settings.ordered(live.categories) : (kind == "vod" ? vod : series)
-        SettingsCard(title: "Groups", footer: kind == "live"
-                     ? "Drag to reorder. The eye hides a group everywhere; the lock puts it behind your PIN."
-                     : "The eye hides a group everywhere; the lock puts it behind your PIN.") {
+        let cats: [Category] = settings.ordered(kind == "live" ? live.categories : (kind == "vod" ? vod : series), kind: kind)
+        SettingsCard(title: "Groups", footer: "Drag to reorder (or long-press a group in the sidebar). The eye hides a group everywhere; the lock puts it behind your PIN.") {
             HStack {
                 Button("Show all") { for c in cats { settings.hiddenCategories.remove(kind + ":" + c.id) } }
                 Button("Hide all") { for c in cats { settings.hiddenCategories.insert(kind + ":" + c.id) } }
                 Spacer()
-                if kind == "live" && !settings.categoryOrder.isEmpty {
-                    Button("Reset order") { settings.categoryOrder = [] }
+                if settings.hasCustomOrder(kind) {
+                    Button("Reset order") { settings.resetOrder(kind) }
                 }
             }
             .buttonStyle(.plain).foregroundStyle(Theme.accent).font(.callout)
@@ -242,10 +256,9 @@ private struct GroupsPane: View {
             List {
                 ForEach(cats) { c in groupRow(c) }
                     .onMove { from, to in
-                        guard kind == "live" else { return }
-                        var ids = cats.map { "live:" + $0.id }
+                        var ids = cats.map(\.id)
                         ids.move(fromOffsets: from, toOffset: to)
-                        settings.categoryOrder = ids
+                        settings.setOrder(kind, ids: ids)
                     }
             }
             .listStyle(.plain)
@@ -301,8 +314,12 @@ private struct GuidePane: View {
             SettingRow(title: "Hours shown in the guide") {
                 menu($settings.guideHours, [(2, "2 hours"), (3, "3 hours"), (4, "4 hours"), (6, "6 hours")])
             }
-            SettingRow(title: "Reload guide data", last: true) {
-                Button("Reload") { live.resetEPG() }
+            SettingRow(title: "Update guide automatically") {
+                menu($settings.epgRefreshMinutes, refreshIntervals)
+            }
+            SettingRow(title: "Update guide now", detail: lastUpdated(settings.lastEPGUpdate), last: true) {
+                Button(live.epgUpdating ? "Updating…" : "Update") { Task { await live.refreshEPG() } }
+                    .disabled(live.epgUpdating)
             }
         }
     }

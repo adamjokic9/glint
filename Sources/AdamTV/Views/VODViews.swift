@@ -68,7 +68,10 @@ struct BrowseLayout<Content: View>: View {
             }
             .frame(height: 50)
             HStack(alignment: .top, spacing: 16) {
-                CategorySidebar(items: items, selected: $selected).frame(width: 210)
+                CategorySidebar(items: items, selected: $selected,
+                                onMove: { settings.moveCategory(kind, in: categories, from: $0, to: $1) },
+                                onShift: { settings.shiftCategory(kind, in: categories, id: $0, step: $1) })
+                    .frame(width: 210)
                 content().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
@@ -77,7 +80,7 @@ struct BrowseLayout<Content: View>: View {
 
     private var items: [CategorySidebar.Item] {
         [.init(id: "", name: "All", count: total, icon: "square.grid.2x2")]
-        + categories.filter { !settings.isHidden(kind + ":" + $0.id) }.map {
+        + settings.ordered(categories, kind: kind).filter { !settings.isHidden(kind + ":" + $0.id) }.map {
             .init(id: $0.id, name: $0.name, count: counts[$0.id],
                   locked: settings.isLocked(kind + ":" + $0.id, name: $0.name))
         }
@@ -209,7 +212,7 @@ struct MoviesView: View {
         }
         .overlay { if movies.isEmpty && error == nil { ProgressView() } }
         .overlay { if let error { Text(error).foregroundStyle(Theme.textDim) } }
-        .task { await load() }
+        .task(id: settings.lastPlaylistUpdate) { await load() }   // reloads after each playlist update
     }
 
     private func load() async {
@@ -273,7 +276,7 @@ struct SeriesView: View {
                 .overlay { if let error { Text(error).foregroundStyle(Theme.textDim) } }
             }
         }
-        .task { await load() }
+        .task(id: settings.lastPlaylistUpdate) { await load() }   // reloads after each playlist update
     }
 
     private func load() async {

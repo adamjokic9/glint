@@ -56,17 +56,28 @@ struct MainView: View {
         .environmentObject(library)
         .environmentObject(playback)
         .task { await live.load() }
-        .task(id: settings.refreshHours) {
-            // Optional automatic playlist update while the app is open.
-            guard settings.refreshHours > 0 else { return }
+        .task {
+            // Automatic playlist and TV Guide updates while the app is open. Checked every minute
+            // against the last update time, so they also catch up after the Mac wakes from sleep.
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(Double(settings.refreshHours) * 3600))
+                try? await Task.sleep(for: .seconds(60))
                 if Task.isCancelled { break }
-                await live.load(force: true)
+                if Self.due(settings.playlistRefreshMinutes, since: settings.lastPlaylistUpdate) {
+                    await live.updatePlaylist()
+                }
+                if Self.due(settings.epgRefreshMinutes, since: settings.lastEPGUpdate) {
+                    await live.refreshEPG()
+                }
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .openSettings)) { _ in section = .settings }
         .onReceive(session.$account) { acc in live.maxConnections = Int(acc?.maxConnections ?? "") ?? 1 }
+    }
+
+    static func due(_ minutes: Int, since last: Date?) -> Bool {
+        guard minutes > 0 else { return false }
+        guard let last else { return true }
+        return Date().timeIntervalSince(last) >= Double(minutes) * 60
     }
 
     @ViewBuilder private var content: some View {
