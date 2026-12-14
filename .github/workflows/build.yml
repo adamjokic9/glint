@@ -81,6 +81,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+          cache: gradle   # fewer Maven Central downloads (avoids HTTP 429 rate limits)
 
       - name: Build Fire Stick APK
         if: steps.has.outputs.yes == 'true'
