@@ -1,0 +1,365 @@
+package app.adamtv.tv.ui
+
+import android.content.Context
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.adamtv.tv.BuildConfig
+import app.adamtv.tv.Updater
+import app.adamtv.tv.data.AccountInfo
+import app.adamtv.tv.data.Accounts
+import app.adamtv.tv.data.Category
+import app.adamtv.tv.data.DiskCache
+import app.adamtv.tv.data.Library
+import app.adamtv.tv.data.LiveStore
+import app.adamtv.tv.data.Movie
+import app.adamtv.tv.data.Prefs
+import app.adamtv.tv.data.Series
+import app.adamtv.tv.data.VodStore
+import app.adamtv.tv.player.PlayerHost
+import kotlinx.coroutines.launch
+import java.text.DateFormat
+import java.util.Date
+
+private val sections = listOf(
+    "playlists" to "Playlists", "general" to "General", "live" to "Live TV", "groups" to "Groups",
+    "guide" to "TV Guide", "player" to "Player", "parental" to "Parental control", "storage" to "Storage",
+    "about" to "About & updates",
+)
+
+@Composable
+fun SettingsScreen(
+    live: LiveStore, movies: VodStore<Movie>, series: VodStore<Series>, account: AccountInfo?,
+    onAddPlaylist: () -> Unit,
+) {
+    var section by rememberSaveable { mutableStateOf("playlists") }
+    Row(Modifier.fillMaxSize().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        Column(Modifier.width(220.dp).fillMaxHeight().card(radius = 20.dp).padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            T("Settings", Modifier.padding(start = 10.dp, top = 6.dp, bottom = 10.dp), size = 22.sp, weight = FontWeight.Bold)
+            for ((id, name) in sections) {
+                Focusable({ section = id }, Modifier.fillMaxWidth().height(40.dp), selected = section == id, radius = 10.dp,
+                    onFocus = { if (it) section = id }) {
+                    T(name, Modifier.padding(horizontal = 12.dp), size = 14.sp, weight = if (section == id) FontWeight.Bold else FontWeight.Medium)
+                }
+            }
+        }
+        Box(Modifier.weight(1f).fillMaxHeight()) {
+            when (section) {
+                "playlists" -> PlaylistsPane(account, onAddPlaylist)
+                "general" -> GeneralPane()
+                "live" -> LivePane(live)
+                "groups" -> GroupsPane(live, movies, series)
+                "guide" -> GuidePane(live)
+                "player" -> PlayerPane()
+                "parental" -> ParentalPane()
+                "storage" -> StoragePane(live)
+                "about" -> AboutPane()
+            }
+        }
+    }
+}
+
+@Composable
+private fun Pane(content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(4.dp), verticalArrangement = Arrangement.spacedBy(6.dp), content = content)
+}
+
+@Composable
+fun SettingRow(title: String, value: String? = null, subtitle: String? = null, onClick: () -> Unit) {
+    Focusable(onClick, Modifier.fillMaxWidth().height(if (subtitle != null) 62.dp else 50.dp), radius = 12.dp) {
+        Row(Modifier.fillMaxSize().card(radius = 12.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                T(title, size = 15.sp, weight = FontWeight.Medium)
+                if (subtitle != null) T(subtitle, size = 12.sp, color = C.dim, maxLines = 1)
+            }
+            if (value != null) T(value, size = 14.sp, color = C.label, weight = FontWeight.SemiBold)
+        }
+    }
+}
+
+@Composable
+fun ToggleRow(title: String, on: Boolean, subtitle: String? = null, onChange: (Boolean) -> Unit) =
+    SettingRow(title, if (on) "On" else "Off", subtitle) { onChange(!on) }
+
+@Composable
+fun ChoiceRow(title: String, options: List<Pair<String, String>>, value: String, subtitle: String? = null, onChange: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    SettingRow(title, options.firstOrNull { it.first == value }?.second ?: value, subtitle) { open = true }
+    if (open) ChoiceDialog(title, options, value, onChange) { open = false }
+}
+
+@Composable
+private fun TextRow(title: String, value: String, placeholder: String, onChange: (String) -> Unit) {
+    var text by remember(value) { mutableStateOf(value) }
+    Column(Modifier.fillMaxWidth().card(radius = 12.dp).padding(12.dp)) {
+        T(title, size = 15.sp, weight = FontWeight.Medium)
+        SpacerH(6.dp)
+        TvTextField(text, { text = it }, placeholder, Modifier.fillMaxWidth(), onDone = { onChange(text.trim()) })
+    }
+}
+
+// MARK: Panes
+
+@Composable
+private fun PlaylistsPane(account: AccountInfo?, onAdd: () -> Unit) {
+    var removing by remember { mutableStateOf<String?>(null) }
+    val active = Accounts.active.value
+    Pane {
+        item { Caption("Playlists") }
+        items(Accounts.list.toList(), key = { it.id }) { a ->
+            val on = a.id == active?.id
+            Focusable({ Accounts.switchTo(a.id) }, Modifier.fillMaxWidth().height(66.dp), onLongClick = { removing = a.id }, selected = on, radius = 12.dp) {
+                Row(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        T(a.name, size = 15.sp, weight = FontWeight.SemiBold)
+                        T("${a.credentials.username} @ ${a.credentials.server}", size = 12.sp, color = C.dim)
+                    }
+                    if (on) { Icon(Icons.Filled.CheckCircle, tint = C.cyan, size = 18.dp); SpacerW(6.dp); T("Active", size = 12.sp, color = C.cyan, weight = FontWeight.Bold) }
+                }
+            }
+        }
+        item { Pill("Add playlist", onAdd, icon = Icons.Filled.Add, primary = true) }
+        item { T("Press OK to switch. Long-press OK to remove a playlist.", size = 12.sp, color = C.dim) }
+        if (account != null) {
+            item { SpacerH(8.dp); Caption("Account") }
+            item { SettingRow("Status", account.status.ifBlank { "Active" }) {} }
+            item { SettingRow("Expires", account.expiry?.let { DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(it)) } ?: "Never") {} }
+            item { SettingRow("Connections allowed", account.maxConnections.toString()) {} }
+        }
+    }
+    removing?.let { id ->
+        val name = Accounts.list.firstOrNull { it.id == id }?.name.orEmpty()
+        ChoiceDialog("Remove $name?", listOf("yes" to "Remove playlist", "no" to "Cancel"), "no",
+            { if (it == "yes") Accounts.remove(id) }) { removing = null }
+    }
+}
+
+private val screens = listOf("live" to "Live TV", "guide" to "TV Guide", "movies" to "Movies", "series" to "Series", "history" to "History")
+
+@Composable
+private fun GeneralPane() = Pane {
+    item { Caption("General") }
+    item { ChoiceRow("Open on", screens, Prefs.startupScreen) { Prefs.startupScreen = it } }
+    item { ToggleRow("Play last channel on start", Prefs.autoplayLast) { Prefs.autoplayLast = it } }
+    item { ToggleRow("Update playlist on start", Prefs.refreshOnStart, "Off opens faster using the saved list") { Prefs.refreshOnStart = it } }
+    item { ChoiceRow("Time format", listOf("system" to "System", "h12" to "12-hour", "h24" to "24-hour"), Prefs.timeFormat) { Prefs.timeFormat = it } }
+}
+
+@Composable
+private fun LivePane(live: LiveStore) = Pane {
+    item { Caption("Live TV") }
+    item {
+        ChoiceRow("Stream format", listOf("ts" to "MPEG-TS (recommended)", "m3u8" to "HLS (m3u8)"), Prefs.streamFormat,
+            "Try HLS if channels stutter") { Prefs.streamFormat = it; live.current.value?.let { ch -> PlayerHost.play(live.api.liveUrl(ch), true) } }
+    }
+    item { ChoiceRow("Sort channels", listOf("provider" to "Provider order", "name" to "Name", "number" to "Number"), Prefs.channelSort) { Prefs.channelSort = it } }
+    item { ToggleRow("Show channel numbers", Prefs.showNumbers) { Prefs.showNumbers = it } }
+    item { ToggleRow("Show channel logos", Prefs.showLogos) { Prefs.showLogos = it } }
+    item { ToggleRow("Show programme progress", Prefs.showProgress) { Prefs.showProgress = it } }
+    item { ToggleRow("Show quality and ping badges", Prefs.showBadges) { Prefs.showBadges = it } }
+}
+
+@Composable
+private fun GroupsPane(live: LiveStore, movies: VodStore<Movie>, series: VodStore<Series>) {
+    var kind by rememberSaveable { mutableStateOf("live") }
+    LaunchedEffect(kind) { if (kind == "vod") movies.load(); if (kind == "series") series.load() }
+    val cats: List<Category> = when (kind) {
+        "vod" -> movies.categories.value
+        "series" -> series.categories.value
+        else -> live.categories.value
+    }
+    val ordered = Prefs.ordered(kind, cats)
+    var pin by remember { mutableStateOf(false) }
+    fun move(i: Int, d: Int) {
+        val j = i + d
+        if (j !in ordered.indices) return
+        val keys = ordered.map { "$kind:${it.id}" }.toMutableList()
+        java.util.Collections.swap(keys, i, j)
+        Prefs.categoryOrder = Prefs.categoryOrder.filter { !it.startsWith("$kind:") } + keys
+    }
+    Pane {
+        item { Caption("Groups") }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for ((id, name) in listOf("live" to "Live TV", "vod" to "Movies", "series" to "Series")) {
+                    Focusable({ kind = id }, Modifier.height(38.dp), selected = kind == id, radius = 50.dp) {
+                        T(name, Modifier.padding(horizontal = 16.dp), size = 14.sp, weight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+        item { T("Hide groups you never watch, lock them behind your PIN, or move them up and down.", size = 12.sp, color = C.dim) }
+        if (cats.isEmpty()) item { T("Loading groups…", color = C.dim) }
+        items(ordered.size, key = { "$kind:${ordered[it].id}" }) { i ->
+            val c = ordered[i]
+            val key = "$kind:${c.id}"
+            val hidden = Prefs.isHidden(key)
+            val locked = key in Prefs.lockedCategories
+            Row(Modifier.fillMaxWidth().height(50.dp).card(radius = 12.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                T(c.name, Modifier.weight(1f), size = 14.sp, color = if (hidden) C.dim else Color.White)
+                IconButton(if (hidden) Icons.Filled.VisibilityOff else Icons.Filled.Visibility, if (hidden) C.dim else Color.White) {
+                    Prefs.hiddenCategories = if (hidden) Prefs.hiddenCategories - key else Prefs.hiddenCategories + key
+                }
+                IconButton(if (locked) Icons.Filled.Lock else Icons.Filled.LockOpen, if (locked) C.warn else C.dim) {
+                    if (!Prefs.hasPin) pin = true
+                    else Prefs.lockedCategories = if (locked) Prefs.lockedCategories - key else Prefs.lockedCategories + key
+                }
+                IconButton(Icons.Filled.ArrowUpward, Color.White) { move(i, -1) }
+                IconButton(Icons.Filled.ArrowDownward, Color.White) { move(i, 1) }
+            }
+        }
+        item { Pill("Reset group order", { Prefs.categoryOrder = Prefs.categoryOrder.filter { !it.startsWith("$kind:") } }) }
+    }
+    if (pin) ChoiceDialog("Set a PIN first in Parental control", listOf("ok" to "OK"), "ok", {}) { pin = false }
+}
+
+@Composable
+private fun IconButton(icon: androidx.compose.ui.graphics.vector.ImageVector, tint: Color, onClick: () -> Unit) {
+    Focusable(onClick, Modifier.size(38.dp), radius = 10.dp) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Icon(icon, tint = tint, size = 18.dp) }
+    }
+}
+
+@Composable
+private fun GuidePane(live: LiveStore) = Pane {
+    item { Caption("TV Guide") }
+    item {
+        ChoiceRow("Guide time shift", (-12..12).map { "$it" to (if (it == 0) "None" else "%+d hours".format(it)) },
+            Prefs.epgShiftHours.toInt().toString(), "Fixes guides that are a few hours off") {
+            Prefs.epgShiftHours = it.toFloat(); live.resetEpg()
+        }
+    }
+    item { ChoiceRow("Hours shown in the guide", (1..6).map { "$it" to "$it hours" }, Prefs.guideHours.toString()) { Prefs.guideHours = it.toInt() } }
+}
+
+@Composable
+private fun PlayerPane() = Pane {
+    item { Caption("Player") }
+    item {
+        ChoiceRow("Buffer", listOf(2, 5, 10, 20, 30, 60).map { "$it" to "$it seconds" }, Prefs.bufferSeconds.toString(),
+            "More buffer = fewer stalls, slower start") { Prefs.bufferSeconds = it.toInt(); PlayerHost.reset() }
+    }
+    item { ChoiceRow("Picture", listOf("fit" to "Fit", "fill" to "Stretch", "zoom" to "Zoom (crop)"), Prefs.aspect) { Prefs.aspect = it } }
+    val langs = listOf("" to "Default", "en" to "English", "fr" to "French", "de" to "German", "es" to "Spanish", "it" to "Italian",
+        "pt" to "Portuguese", "nl" to "Dutch", "ar" to "Arabic", "tr" to "Turkish", "sr" to "Serbian", "hr" to "Croatian", "bs" to "Bosnian", "pl" to "Polish")
+    item { ChoiceRow("Preferred audio language", langs, Prefs.audioLanguage) { Prefs.audioLanguage = it; PlayerHost.reset() } }
+    item { ChoiceRow("Preferred subtitle language", langs, Prefs.subtitleLanguage) { Prefs.subtitleLanguage = it; PlayerHost.reset() } }
+    item { ToggleRow("Show subtitles by default", Prefs.subtitlesOn) { Prefs.subtitlesOn = it; PlayerHost.reset() } }
+    item { ChoiceRow("Skip back", listOf(5, 10, 15, 30).map { "$it" to "$it seconds" }, Prefs.seekBack.toString()) { Prefs.seekBack = it.toInt(); PlayerHost.reset() } }
+    item { ChoiceRow("Skip forward", listOf(10, 15, 30, 60).map { "$it" to "$it seconds" }, Prefs.seekForward.toString()) { Prefs.seekForward = it.toInt(); PlayerHost.reset() } }
+    item {
+        ChoiceRow("Player", listOf("builtin" to "AdamTV", "ask" to "Another app (VLC, MX…)"), Prefs.externalPlayer,
+            "Use another installed player for movies and channels") { Prefs.externalPlayer = it }
+    }
+    item { ToggleRow("Tunneled playback", Prefs.tunneling, "Can make 4K smoother on some Fire TVs") { Prefs.tunneling = it; PlayerHost.reset() } }
+    item { TextRow("User agent", Prefs.userAgent, "AdamTV/1.0 (leave empty for default)") { Prefs.userAgent = it; PlayerHost.reset() } }
+}
+
+@Composable
+private fun ParentalPane() {
+    var mode by remember { mutableStateOf<String?>(null) }
+    var first by remember { mutableStateOf<String?>(null) }
+    Pane {
+        item { Caption("Parental control") }
+        item { SettingRow(if (Prefs.hasPin) "Change PIN" else "Set PIN", if (Prefs.hasPin) "On" else "Off") { mode = if (Prefs.hasPin) "verify-change" else "new" } }
+        if (Prefs.hasPin) item { SettingRow("Remove PIN") { mode = "verify-remove" } }
+        item { ToggleRow("Lock adult groups automatically", Prefs.lockAdult, if (Prefs.hasPin) "Groups named Adult, XXX or 18+" else "Set a PIN first") { if (Prefs.hasPin) Prefs.lockAdult = it } }
+        item { T("Lock individual groups in Settings > Groups.", size = 12.sp, color = C.dim) }
+        if (Prefs.unlocked.value) item { SettingRow("Lock again now") { Prefs.unlocked.value = false } }
+    }
+    when (mode) {
+        "new" -> PinDialog(if (first == null) "Choose a 4-digit PIN" else "Enter it again") { p ->
+            if (p == null || p.length != 4) { mode = null; first = null }
+            else if (first == null) first = p
+            else { if (p == first) Prefs.setPin(p); mode = null; first = null }
+        }
+        "verify-change", "verify-remove" -> PinDialog("Enter your current PIN") { p ->
+            if (p != null && Prefs.checkPin(p)) {
+                if (mode == "verify-remove") { Prefs.setPin(""); Prefs.lockAdult = false; mode = null } else mode = "new"
+            } else mode = null
+        }
+    }
+}
+
+@Composable
+private fun StoragePane(live: LiveStore) {
+    val scope = rememberCoroutineScope()
+    var confirm by remember { mutableStateOf<String?>(null) }
+    var size by remember { mutableStateOf(DiskCache.sizeBytes()) }
+    val ctx = LocalContext.current
+    Pane {
+        item { Caption("Storage") }
+        item { SettingRow("Update playlist now", subtitle = "Reloads channels from the server") { scope.launch { live.load(force = true) } } }
+        item { SettingRow("Clear saved lists", "%.1f MB".format(size / 1_048_576.0)) { DiskCache.clear(); size = DiskCache.sizeBytes() } }
+        item { SettingRow("Clear image cache") { ctx.cacheDir.resolve("images").deleteRecursively() } }
+        item { SettingRow("Clear watch history") { confirm = "history" } }
+        item { SettingRow("Reset all settings", subtitle = "Keeps playlists, favorites and history") { confirm = "reset" } }
+    }
+    confirm?.let { what ->
+        ChoiceDialog(if (what == "history") "Clear watch history?" else "Reset all settings?", listOf("yes" to "Yes", "no" to "Cancel"), "no", {
+            if (it == "yes") { if (what == "history") Library.clearHistory() else { Prefs.resetAll(); restart(ctx) } }
+        }) { confirm = null }
+    }
+}
+
+private fun restart(ctx: Context) {
+    val i = ctx.packageManager.getLaunchIntentForPackage(ctx.packageName) ?: return
+    i.addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK or android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+    ctx.startActivity(i)
+    Runtime.getRuntime().exit(0)
+}
+
+@Composable
+private fun AboutPane() {
+    val scope = rememberCoroutineScope()
+    val ctx = LocalContext.current
+    val avail = Updater.available.value
+    Pane {
+        item { Caption("About") }
+        item { SettingRow("AdamTV for Fire TV", "Version ${BuildConfig.VERSION_NAME}") {} }
+        item { SettingRow("Check for updates", Updater.message.value ?: "") { scope.launch { Updater.check() } } }
+        if (avail != null) item {
+            val p = Updater.progress.value
+            SettingRow("Install version ${avail.version}", if (p != null) "${(p * 100).toInt()}%" else "Update", "Downloads and opens the installer") {
+                if (p == null) scope.launch { Updater.install(ctx, avail) }
+            }
+        }
+        item { T("Download link for a fresh install (Downloader app):", size = 12.sp, color = C.dim) }
+        item { T(Updater.downloadLink, size = 13.sp, color = C.label, maxLines = 2) }
+    }
+}

@@ -1,0 +1,214 @@
+package app.adamtv.tv.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.LiveTv
+import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material.icons.filled.ViewTimeline
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import app.adamtv.tv.R
+import app.adamtv.tv.Updater
+import app.adamtv.tv.data.Account
+import app.adamtv.tv.data.AccountInfo
+import app.adamtv.tv.data.Accounts
+import app.adamtv.tv.data.Channel
+import app.adamtv.tv.data.Library
+import app.adamtv.tv.data.LiveStore
+import app.adamtv.tv.data.Prefs
+import app.adamtv.tv.data.XtreamApi
+import app.adamtv.tv.data.movieStore
+import app.adamtv.tv.data.seriesStore
+import app.adamtv.tv.player.PlayerHost
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+enum class Section(val label: String, val icon: ImageVector, val pref: String) {
+    Live("Live", Icons.Filled.LiveTv, "live"),
+    Guide("Guide", Icons.Filled.ViewTimeline, "guide"),
+    Movies("Movies", Icons.Filled.Movie, "movies"),
+    Series("Series", Icons.Filled.VideoLibrary, "series"),
+    History("History", Icons.Filled.History, "history"),
+    Settings("Settings", Icons.Filled.Settings, "settings"),
+}
+
+@Composable
+fun AppRoot() {
+    val account = Accounts.active.value
+    if (account == null) {
+        LoginScreen(onCancel = null)
+    } else {
+        // A new playlist gets a fresh screen with its own stores.
+        androidx.compose.runtime.key(account.id) { MainScreen(account) }
+    }
+}
+
+@Composable
+private fun MainScreen(account: Account) {
+    val api = remember(account.id) { XtreamApi(account.credentials) }
+    val scope = rememberCoroutineScope()
+    val ctx = LocalContext.current
+    val live = remember(api) { LiveStore(api, scope) }
+    val movies = remember(api) { movieStore(api, scope) }
+    val series = remember(api) { seriesStore(api, scope) }
+    var info by remember { mutableStateOf<AccountInfo?>(null) }
+    var section by remember { mutableStateOf(Section.entries.firstOrNull { it.pref == Prefs.startupScreen } ?: Section.Live) }
+    var fullscreen by remember { mutableStateOf<List<Channel>?>(null) }
+    var vod by remember { mutableStateOf<VodRequest?>(null) }
+    var adding by remember { mutableStateOf(false) }
+    var openSeries by remember { mutableStateOf<String?>(null) }
+    var resumed by remember { mutableIntStateOf(0) }
+    var railFocused by remember { mutableStateOf(false) }
+    val railFocus = remember { Section.entries.associateWith { FocusRequester() } }
+
+    // Pick live playback back up after returning to the app.
+    val owner = LocalLifecycleOwner.current
+    DisposableEffect(owner) {
+        val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_START) resumed++ }
+        owner.lifecycle.addObserver(obs)
+        onDispose { owner.lifecycle.removeObserver(obs) }
+    }
+
+    LaunchedEffect(api) {
+        launch { info = runCatching { api.login() }.getOrNull(); live.maxConnections = info?.maxConnections ?: 1 }
+        live.refreshPing()
+        live.load()
+        live.autoplayChannel()?.let { live.play(it) }
+    }
+    // Update check: at start, then every 6 hours.
+    LaunchedEffect(Unit) {
+        while (true) { Updater.check(); Updater.message.value = null; delay(6 * 3_600_000L) }
+    }
+
+    // Live playback follows the selected channel while Live, Guide or full screen is showing.
+    val ch = live.current.value
+    val liveVisible = vod == null && (fullscreen != null || section == Section.Live || section == Section.Guide)
+    LaunchedEffect(ch?.id, liveVisible, resumed, Prefs.streamFormat) {
+        if (ch != null && liveVisible) {
+            if (!openExternal(ctx, api.liveUrl(ch), ch.name)) PlayerHost.play(api.liveUrl(ch), live = true)
+        } else if (vod == null) PlayerHost.stop()
+    }
+    // Remember what each channel actually delivers once playback settles.
+    val q = PlayerHost.quality.value
+    LaunchedEffect(q, ch?.id) {
+        if (q != null && ch != null && vod == null) { delay(4000); Library.setQuality(ch.id, q) }
+    }
+
+    val play: PlayVod = { item, url, start ->
+        if (!openExternal(ctx, url, item.title)) {
+            Library.record(item)
+            vod = VodRequest(url, item.title, item.key, start)
+        }
+    }
+
+    BackHandler(enabled = !railFocused && fullscreen == null && vod == null && !adding) {
+        runCatching { railFocus[section]!!.requestFocus() }
+    }
+
+    if (adding) { LoginScreen(onCancel = { adding = false }); LaunchedEffect(Accounts.list.size) { /* closes when added */ }; return }
+
+    GlowBackground {
+        Row(Modifier.fillMaxSize()) {
+            // Floating rail
+            Column(
+                Modifier.padding(12.dp).width(84.dp).fillMaxHeight().card(radius = 24.dp)
+                    .onFocusChanged { railFocused = it.hasFocus }
+                    .padding(vertical = 14.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Image(painterResource(R.mipmap.ic_launcher), null, Modifier.size(46.dp).clip(RoundedCornerShape(12.dp)))
+                SpacerH(10.dp)
+                for (s in Section.entries) {
+                    val on = s == section
+                    Focusable({ section = s }, Modifier.size(68.dp, 58.dp).focusRequester(railFocus[s]!!), radius = 16.dp) { f ->
+                        Column(
+                            Modifier.fillMaxSize().then(if (on) Modifier.background(C.gradient) else Modifier),
+                            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+                        ) {
+                            Icon(s.icon, tint = if (on || f) Color.White else C.dim, size = 20.dp)
+                            SpacerH(3.dp)
+                            T(s.label, size = 10.sp, weight = FontWeight.SemiBold, color = if (on || f) Color.White else C.dim)
+                        }
+                    }
+                }
+            }
+            Column(Modifier.weight(1f).fillMaxHeight()) {
+                Updater.available.value?.let { u -> UpdateBanner(u.version) { scope.launch { Updater.install(ctx, u) } } }
+                Box(Modifier.weight(1f)) {
+                    when (section) {
+                        Section.Live -> LiveScreen(live) { fullscreen = it }
+                        Section.Guide -> GuideScreen(live) { fullscreen = it }
+                        Section.Movies -> MoviesScreen(api, movies, play)
+                        Section.Series -> SeriesScreen(api, series, play, openSeries) { openSeries = null }
+                        Section.History -> HistoryScreen { h ->
+                            when (h.kind) {
+                                "live" -> live.channels.value.firstOrNull { it.id == h.streamId }?.let { live.play(it); section = Section.Live }
+                                "movie" -> play(h, api.streamUrl("movie", h.streamId, h.ext), Library.resumePosition(h.key))
+                                else -> play(h, api.streamUrl("series", h.streamId, h.ext), Library.resumePosition(h.key))
+                            }
+                        }
+                        Section.Settings -> SettingsScreen(live, movies, series, info) { adding = true }
+                    }
+                }
+            }
+        }
+    }
+
+    fullscreen?.let { list -> LiveFullscreen(live, list) { fullscreen = null } }
+    vod?.let { r -> androidx.compose.runtime.key(r) { VodPlayer(r) { vod = null } } }
+}
+
+@Composable
+private fun UpdateBanner(version: String, onInstall: () -> Unit) {
+    val p = Updater.progress.value
+    Row(
+        Modifier.padding(start = 4.dp, end = 16.dp, top = 12.dp).fillMaxWidth().height(52.dp).card(radius = 14.dp, highlighted = true).padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        T("AdamTV $version is available.", Modifier.weight(1f), size = 14.sp, weight = FontWeight.SemiBold)
+        Updater.message.value?.let { T(it, size = 12.sp, color = C.dim); SpacerW(10.dp) }
+        Pill(if (p != null) "Downloading ${(p * 100).toInt()}%" else "Update", { if (p == null) onInstall() }, icon = Icons.Filled.SystemUpdate, primary = true)
+    }
+}

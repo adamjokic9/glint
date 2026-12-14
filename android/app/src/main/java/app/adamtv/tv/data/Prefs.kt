@@ -1,0 +1,125 @@
+package app.adamtv.tv.data
+
+import android.content.Context
+import android.content.SharedPreferences
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.mutableStateOf
+import java.security.MessageDigest
+import kotlin.properties.ReadWriteProperty
+import kotlin.reflect.KProperty
+
+/** Every user preference. Backed by SharedPreferences and observable from Compose. */
+object Prefs {
+    lateinit var sp: SharedPreferences
+        private set
+
+    fun init(ctx: Context) {
+        sp = ctx.getSharedPreferences("settings", Context.MODE_PRIVATE)
+    }
+
+    class Pref<T>(val key: String, val def: T) : ReadWriteProperty<Any?, T> {
+        private var state: MutableState<T>? = null
+        @Suppress("UNCHECKED_CAST")
+        private fun load(): T = when (def) {
+            is Boolean -> sp.getBoolean(key, def)
+            is Int -> sp.getInt(key, def)
+            is Float -> sp.getFloat(key, def)
+            is String -> sp.getString(key, def)
+            is Set<*> -> sp.getStringSet(key, def as Set<String>)?.toSet()
+            is List<*> -> sp.getString(key, null)?.let { s -> if (s.isEmpty()) emptyList() else s.split('\u0001') } ?: def
+            else -> def
+        } as T
+        private fun st(): MutableState<T> = state ?: mutableStateOf(load()).also { state = it }
+        override fun getValue(thisRef: Any?, property: KProperty<*>): T = st().value
+        @Suppress("UNCHECKED_CAST")
+        override fun setValue(thisRef: Any?, property: KProperty<*>, value: T) {
+            st().value = value
+            sp.edit().apply {
+                when (value) {
+                    is Boolean -> putBoolean(key, value)
+                    is Int -> putInt(key, value)
+                    is Float -> putFloat(key, value)
+                    is String -> putString(key, value)
+                    is Set<*> -> putStringSet(key, value as Set<String>)
+                    is List<*> -> putString(key, value.joinToString("\u0001"))
+                }
+            }.apply()
+        }
+    }
+
+    // General
+    var startupScreen by Pref("startupScreen", "live")
+    var autoplayLast by Pref("autoplayLast", false)
+    var refreshOnStart by Pref("refreshOnStart", true)
+    var timeFormat by Pref("timeFormat", "system")   // system | h12 | h24
+
+    // Live TV
+    var streamFormat by Pref("streamFormat", "ts")   // ts | m3u8
+    var channelSort by Pref("channelSort", "provider") // provider | name | number
+    var showNumbers by Pref("showNumbers", true)
+    var showLogos by Pref("showLogos", true)
+    var showProgress by Pref("showProgress", true)
+    var showBadges by Pref("showBadges", true)
+    var hiddenCategories by Pref("hiddenCategories", emptySet<String>()) // "live:12", "vod:7", "series:3"
+    var categoryOrder by Pref("categoryOrder", emptyList<String>())
+    var lastChannel by Pref("lastChannel", "")
+
+    // Movies / Series sort: default | added | yearNew | yearOld | rating | az | za
+    var movieSort by Pref("movieSort", "default")
+    var seriesSort by Pref("seriesSort", "default")
+
+    // Guide
+    var epgShiftHours by Pref("epgShiftHours", 0f)
+    var guideHours by Pref("guideHours", 3)
+
+    // Player
+    var bufferSeconds by Pref("bufferSeconds", 10)
+    var aspect by Pref("aspect", "fit")          // fit | fill | zoom
+    var audioLanguage by Pref("audioLanguage", "")
+    var subtitleLanguage by Pref("subtitleLanguage", "")
+    var subtitlesOn by Pref("subtitlesOn", false)
+    var userAgent by Pref("userAgent", "")
+    var externalPlayer by Pref("externalPlayer", "builtin") // builtin | ask
+    var seekBack by Pref("seekBack", 10)
+    var seekForward by Pref("seekForward", 30)
+    var tunneling by Pref("tunneling", false)
+
+    // Parental
+    var pinHash by Pref("pinHash", "")
+    var lockedCategories by Pref("lockedCategories", emptySet<String>())
+    var lockAdult by Pref("lockAdult", false)
+    /** Unlocked for this run of the app after entering the PIN once. */
+    val unlocked = mutableStateOf(false)
+
+    // Accounts / updates
+    var activeAccount by Pref("activeAccount", "")
+    var lastUpdateCheck by Pref("lastUpdateCheck", 0)
+
+    val hasPin get() = pinHash.isNotEmpty()
+    private fun hash(pin: String) = MessageDigest.getInstance("SHA-256").digest("adamtv:$pin".toByteArray())
+        .joinToString("") { "%02x".format(it) }
+    fun setPin(pin: String) { pinHash = if (pin.isEmpty()) "" else hash(pin); unlocked.value = false }
+    fun checkPin(pin: String) = hash(pin) == pinHash
+
+    fun looksAdult(name: String) = Regex("""(?i)\b(adult|xxx|18\+|porn)""").containsMatchIn(name)
+
+    fun isLocked(key: String, name: String): Boolean {
+        if (!hasPin || unlocked.value) return false
+        return key in lockedCategories || (lockAdult && looksAdult(name))
+    }
+    fun isHidden(key: String) = key in hiddenCategories
+
+    /** Categories in the user's order for a kind (live, vod, series). */
+    fun ordered(kind: String, cats: List<Category>): List<Category> {
+        val order = categoryOrder
+        if (order.isEmpty()) return cats
+        val rank = order.withIndex().associate { it.value to it.index }
+        return cats.withIndex().sortedBy { rank["$kind:${it.value.id}"] ?: (100_000 + it.index) }.map { it.value }
+    }
+
+    fun visible(kind: String, cats: List<Category>) = ordered(kind, cats).filter { !isHidden("$kind:${it.id}") }
+
+    fun resetAll() {
+        sp.edit().clear().apply()
+    }
+}

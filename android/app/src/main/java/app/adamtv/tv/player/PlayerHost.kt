@@ -1,0 +1,160 @@
+@file:OptIn(androidx.media3.common.util.UnstableApi::class)
+
+package app.adamtv.tv.player
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import androidx.compose.runtime.mutableStateOf
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
+import app.adamtv.tv.data.Prefs
+import app.adamtv.tv.data.XtreamApi
+
+/**
+ * One ExoPlayer for the whole app (Fire Sticks have little memory). Live TV preview, full screen
+ * and movies all play through it. FFmpeg handles audio formats the device can't (AC3, DTS, MP2).
+ */
+object PlayerHost {
+    private lateinit var appContext: Context
+    private var _player: ExoPlayer? = null
+    private val main = Handler(Looper.getMainLooper())
+
+    val playing = mutableStateOf(false)
+    val buffering = mutableStateOf(false)
+    val error = mutableStateOf<String?>(null)
+    val videoSize = mutableStateOf(VideoSize.UNKNOWN)
+    val currentUrl = mutableStateOf<String?>(null)
+    /** "1080p · 50fps" once known. */
+    val quality = mutableStateOf<String?>(null)
+
+    private var isLive = false
+    private var retries = 0
+
+    fun init(ctx: Context) { appContext = ctx.applicationContext }
+
+    val player: ExoPlayer get() = _player ?: build().also { _player = it }
+
+    private fun build(): ExoPlayer {
+        val renderers = DefaultRenderersFactory(appContext)
+            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
+            .setEnableDecoderFallback(true)
+        val extractors = DefaultExtractorsFactory()
+            .setTsExtractorFlags(
+                DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS
+            )
+            .setConstantBitrateSeekingEnabled(true)
+        val http = OkHttpDataSource.Factory(XtreamApi.http)
+            .setUserAgent(Prefs.userAgent.ifBlank { "AdamTV/1.0" })
+        val buffer = Prefs.bufferSeconds.coerceIn(2, 60) * 1000
+        val load = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(buffer, maxOf(buffer, 30_000), 1_000, 2_000)
+            .build()
+        val selector = DefaultTrackSelector(appContext).apply {
+            setParameters(
+                buildUponParameters()
+                    .setPreferredAudioLanguage(Prefs.audioLanguage.ifBlank { null })
+                    .setPreferredTextLanguage(Prefs.subtitleLanguage.ifBlank { null })
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !Prefs.subtitlesOn)
+                    .setTunnelingEnabled(Prefs.tunneling)
+            )
+        }
+        val p = ExoPlayer.Builder(appContext, renderers)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(http, extractors))
+            .setLoadControl(load)
+            .setTrackSelector(selector)
+            .setSeekBackIncrementMs(Prefs.seekBack * 1000L)
+            .setSeekForwardIncrementMs(Prefs.seekForward * 1000L)
+            .build()
+        p.addListener(object : Player.Listener {
+            override fun onIsPlayingChanged(isPlaying: Boolean) { playing.value = isPlaying; if (isPlaying) retries = 0 }
+            override fun onPlaybackStateChanged(state: Int) {
+                buffering.value = state == Player.STATE_BUFFERING
+                if (state == Player.STATE_READY) { error.value = null; updateQuality() }
+                if (state == Player.STATE_ENDED && isLive) retry()
+            }
+            override fun onVideoSizeChanged(size: VideoSize) { videoSize.value = size; updateQuality() }
+            override fun onPlayerError(e: PlaybackException) {
+                if (isLive && retries < 5) retry()
+                else error.value = describe(e)
+            }
+        })
+        return p
+    }
+
+    private fun describe(e: PlaybackException) = when (e.errorCode) {
+        PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> "The server refused this stream. It may be offline, or your connection limit is reached."
+        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> "Couldn't connect to the stream."
+        PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
+        PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED -> "This stream's format isn't supported on this device."
+        else -> "Playback failed (${e.errorCodeName})."
+    }
+
+    private fun retry() {
+        retries++
+        main.postDelayed({
+            val url = currentUrl.value ?: return@postDelayed
+            if (!isLive) return@postDelayed
+            player.setMediaItem(item(url, true))
+            player.prepare()
+            player.play()
+        }, 1500L * retries)
+    }
+
+    private fun updateQuality() {
+        val f = _player?.videoFormat ?: return
+        if (f.height <= 0) return
+        val fps = if (f.frameRate > 0) " · ${Math.round(f.frameRate)}fps" else ""
+        quality.value = "${f.height}p$fps"
+    }
+
+    private fun item(url: String, live: Boolean): MediaItem {
+        val b = MediaItem.Builder().setUri(url)
+        if (url.endsWith(".m3u8")) b.setMimeType(MimeTypes.APPLICATION_M3U8)
+        if (live) b.setLiveConfiguration(MediaItem.LiveConfiguration.Builder().setTargetOffsetMs(3000).build())
+        return b.build()
+    }
+
+    fun play(url: String, live: Boolean, startMs: Long = 0) {
+        if (url == currentUrl.value && _player?.isPlaying == true) return
+        isLive = live; retries = 0
+        error.value = null; quality.value = null
+        currentUrl.value = url
+        val p = player
+        p.setMediaItem(item(url, live), startMs)
+        p.prepare()
+        p.playWhenReady = true
+    }
+
+    fun stop() {
+        currentUrl.value = null
+        main.removeCallbacksAndMessages(null)
+        _player?.stop()
+        _player?.clearMediaItems()
+        playing.value = false
+        quality.value = null
+    }
+
+    /** Settings changed (buffer, languages, user agent): rebuild on next play. */
+    fun reset() {
+        stop()
+        _player?.release()
+        _player = null
+    }
+
+    fun position() = _player?.currentPosition ?: 0L
+    fun duration() = _player?.duration?.takeIf { it > 0 } ?: 0L
+}
