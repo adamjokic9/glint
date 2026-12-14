@@ -1,0 +1,276 @@
+import SwiftUI
+import AVKit
+
+// MARK: Shared pieces
+
+struct PosterCard: View {
+    let title: String
+    let image: String
+    let subtitle: String
+
+    @State private var hover = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            RemoteImage(url: image, maxPixel: 360, contentMode: .fill)
+                .frame(width: 150, height: 225)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(hover ? Theme.accent : .clear, lineWidth: 2))
+                .scaleEffect(hover ? 1.03 : 1)
+                .shadow(color: .black.opacity(hover ? 0.5 : 0), radius: 10, y: 6)
+            Text(title).lineLimit(2).font(.system(size: 12, weight: .medium)).frame(width: 150, alignment: .leading)
+            if !subtitle.isEmpty { Text(subtitle).font(.caption2).foregroundStyle(Theme.textDim) }
+        }
+        .onHover { h in withAnimation(.easeOut(duration: 0.12)) { hover = h } }
+    }
+}
+
+struct CategoryBar: View {
+    let categories: [Category]
+    @Binding var selected: String
+    @Binding var search: String
+    let title: String
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text(title).font(.title2.weight(.semibold))
+            Spacer()
+            HStack {
+                Image(systemName: "magnifyingglass").foregroundStyle(Theme.textDim)
+                TextField("Search", text: $search).textFieldStyle(.plain)
+            }
+            .padding(8).frame(width: 240)
+            .background(Theme.surfaceHigh, in: RoundedRectangle(cornerRadius: 8))
+            Picker("", selection: $selected) {
+                Text("All").tag("")
+                ForEach(categories) { Text($0.name).tag($0.id) }
+            }
+            .frame(width: 220)
+        }
+        .padding(.horizontal, 24).padding(.top, 34).padding(.bottom, 12)
+    }
+}
+
+/// Full-window player for movies and episodes, with resume.
+struct VODPlayer: View {
+    let url: URL
+    let title: String
+    let resumeKey: String
+    @EnvironmentObject var library: Library
+    @Environment(\.dismiss) private var dismiss
+    @State private var player = AVPlayer()
+
+    var body: some View {
+        PlayerView(player: player, controls: .floating)
+            .ignoresSafeArea()
+            .frame(minWidth: 900, minHeight: 520)
+            .overlay(alignment: .topLeading) {
+                Button { close() } label: {
+                    Label("Back", systemImage: "chevron.left").padding(8)
+                        .background(.black.opacity(0.5), in: Capsule())
+                }
+                .buttonStyle(.plain).padding(16)
+                .keyboardShortcut(.cancelAction)
+            }
+            .onAppear {
+                let item = AVPlayerItem(url: url)
+                player.replaceCurrentItem(with: item)
+                let start = library.resumePosition(resumeKey)
+                if start > 0 { player.seek(to: CMTime(seconds: start, preferredTimescale: 1)) }
+                player.play()
+            }
+            .onDisappear { saveProgress(); player.pause() }
+    }
+
+    private func close() { saveProgress(); player.pause(); dismiss() }
+
+    private func saveProgress() {
+        let pos = player.currentTime().seconds
+        let dur = player.currentItem?.duration.seconds ?? 0
+        if pos.isFinite { library.saveResume(resumeKey, seconds: pos, duration: dur.isFinite ? dur : 0) }
+    }
+}
+
+struct PlayRequest: Identifiable {
+    let url: URL
+    let title: String
+    let key: String
+    var id: String { key }
+}
+
+// MARK: Movies
+
+struct MoviesView: View {
+    let api: XtreamAPI
+    @EnvironmentObject var library: Library
+    @State private var categories: [Category] = []
+    @State private var movies: [Movie] = []
+    @State private var category = ""
+    @State private var search = ""
+    @State private var playing: PlayRequest?
+    @State private var error: String?
+
+    private var cacheKey: String { "vod-" + api.credentials.username + "-" + api.credentials.server }
+
+    var body: some View {
+        let shown = movies.filter {
+            (category.isEmpty || $0.categoryId == category) &&
+            (search.isEmpty || $0.name.localizedCaseInsensitiveContains(search))
+        }
+        VStack(spacing: 0) {
+            CategoryBar(categories: categories, selected: $category, search: $search, title: "Movies")
+            ScrollView {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 170), spacing: 20)], spacing: 24) {
+                    ForEach(shown) { m in
+                        Button {
+                            playing = PlayRequest(url: api.movieURL(m), title: m.name, key: "movie." + m.id)
+                        } label: {
+                            PosterCard(title: m.name, image: m.poster,
+                                       subtitle: library.resumePosition("movie." + m.id) > 0 ? "Resume" : (m.rating.isEmpty || m.rating == "0" ? "" : "★ " + m.rating))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(24)
+            }
+        }
+        .overlay { if movies.isEmpty && error == nil { ProgressView() } }
+        .overlay { if let error { Text(error).foregroundStyle(Theme.textDim) } }
+        .sheet(item: $playing) { r in VODPlayer(url: r.url, title: r.title, resumeKey: r.key).environmentObject(library) }
+        .task { await load() }
+    }
+
+    private func load() async {
+        if let c = await DiskCache.shared.read(cacheKey, as: CachedVOD.self) { categories = c.categories; movies = c.movies }
+        do {
+            async let c = api.vodCategories()
+            async let m = api.vodStreams()
+            let (cats, mov) = try await (c, m)
+            categories = cats; movies = mov
+            await DiskCache.shared.write(cacheKey, CachedVOD(categories: cats, movies: mov))
+        } catch { if movies.isEmpty { self.error = error.localizedDescription } }
+    }
+}
+
+struct CachedVOD: Codable { let categories: [Category]; let movies: [Movie] }
+struct CachedSeries: Codable { let categories: [Category]; let series: [Series] }
+
+// MARK: Series
+
+struct SeriesView: View {
+    let api: XtreamAPI
+    @EnvironmentObject var library: Library
+    @State private var categories: [Category] = []
+    @State private var items: [Series] = []
+    @State private var category = ""
+    @State private var search = ""
+    @State private var open: Series?
+    @State private var error: String?
+
+    private var cacheKey: String { "series-" + api.credentials.username + "-" + api.credentials.server }
+
+    var body: some View {
+        let shown = items.filter {
+            (category.isEmpty || $0.categoryId == category) &&
+            (search.isEmpty || $0.name.localizedCaseInsensitiveContains(search))
+        }
+        Group {
+            if let s = open {
+                SeriesDetail(api: api, series: s) { open = nil }
+            } else {
+                VStack(spacing: 0) {
+                    CategoryBar(categories: categories, selected: $category, search: $search, title: "Series")
+                    ScrollView {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 170), spacing: 20)], spacing: 24) {
+                            ForEach(shown) { s in
+                                Button { open = s } label: {
+                                    PosterCard(title: s.name, image: s.cover, subtitle: s.rating.isEmpty || s.rating == "0" ? "" : "★ " + s.rating)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(24)
+                    }
+                }
+                .overlay { if items.isEmpty && error == nil { ProgressView() } }
+                .overlay { if let error { Text(error).foregroundStyle(Theme.textDim) } }
+            }
+        }
+        .task { await load() }
+    }
+
+    private func load() async {
+        guard items.isEmpty else { return }
+        if let c = await DiskCache.shared.read(cacheKey, as: CachedSeries.self) { categories = c.categories; items = c.series }
+        do {
+            async let c = api.seriesCategories()
+            async let s = api.series()
+            let (cats, ser) = try await (c, s)
+            categories = cats; items = ser
+            await DiskCache.shared.write(cacheKey, CachedSeries(categories: cats, series: ser))
+        } catch { if items.isEmpty { self.error = error.localizedDescription } }
+    }
+}
+
+struct SeriesDetail: View {
+    let api: XtreamAPI
+    let series: Series
+    var onBack: () -> Void
+    @EnvironmentObject var library: Library
+    @State private var info: SeriesInfo?
+    @State private var season = 1
+    @State private var playing: PlayRequest?
+
+    var body: some View {
+        let seasons = (info?.seasons.keys.sorted()) ?? []
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                Button(action: onBack) { Label("Series", systemImage: "chevron.left") }
+                    .buttonStyle(.plain).foregroundStyle(Theme.accent)
+                    .keyboardShortcut(.cancelAction)
+                HStack(alignment: .top, spacing: 24) {
+                    RemoteImage(url: series.cover, maxPixel: 400, contentMode: .fill)
+                        .frame(width: 180, height: 270).clipShape(RoundedRectangle(cornerRadius: 12))
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(series.name).font(.largeTitle.weight(.semibold))
+                        if !series.plot.isEmpty { Text(series.plot).foregroundStyle(Theme.textDim).lineLimit(6) }
+                        if seasons.count > 1 {
+                            Picker("Season", selection: $season) {
+                                ForEach(seasons, id: \.self) { Text("Season \($0)").tag($0) }
+                            }
+                            .pickerStyle(.segmented).frame(maxWidth: 500)
+                        }
+                    }
+                }
+                if info == nil { ProgressView() }
+                ForEach(info?.seasons[season] ?? []) { ep in
+                    let key = "ep." + ep.id
+                    Button {
+                        playing = PlayRequest(url: api.episodeURL(ep), title: ep.title, key: key)
+                    } label: {
+                        HStack(spacing: 14) {
+                            Text("\(ep.episodeNum)").font(.title3.monospacedDigit()).foregroundStyle(Theme.textDim).frame(width: 34)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(ep.title).font(.headline).lineLimit(1)
+                                if !ep.plot.isEmpty { Text(ep.plot).font(.caption).foregroundStyle(Theme.textDim).lineLimit(2) }
+                            }
+                            Spacer()
+                            if library.resumePosition(key) > 0 { Text("Resume").font(.caption).foregroundStyle(Theme.accent) }
+                            Image(systemName: "play.fill").foregroundStyle(Theme.accent)
+                        }
+                        .padding(12)
+                        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 10))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(24).padding(.top, 10)
+        }
+        .sheet(item: $playing) { r in VODPlayer(url: r.url, title: r.title, resumeKey: r.key).environmentObject(library) }
+        .task {
+            info = try? await api.seriesInfo(series.id)
+            if let first = info?.seasons.keys.sorted().first { season = first }
+        }
+    }
+}

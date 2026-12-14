@@ -1,0 +1,256 @@
+import Foundation
+
+struct Credentials: Codable, Equatable {
+    var server: String   // e.g. http://example.com:8080
+    var username: String
+    var password: String
+}
+
+/// Xtream panels return ids and numbers as either strings or numbers. This accepts both.
+struct Flex: Codable, Hashable {
+    let value: String
+
+    init(_ value: String) { self.value = value }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if let s = try? c.decode(String.self) { value = s }
+        else if let i = try? c.decode(Int.self) { value = String(i) }
+        else if let d = try? c.decode(Double.self) { value = String(d) }
+        else if let b = try? c.decode(Bool.self) { value = b ? "1" : "0" }
+        else { value = "" }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(value)
+    }
+}
+
+extension KeyedDecodingContainer {
+    func flex(_ key: Key) -> String {
+        ((try? decodeIfPresent(Flex.self, forKey: key)) ?? nil)?.value ?? ""
+    }
+    func str(_ key: Key) -> String {
+        ((try? decodeIfPresent(String.self, forKey: key)) ?? nil) ?? flex(key)
+    }
+}
+
+struct Category: Codable, Identifiable, Hashable {
+    let id: String
+    let name: String
+
+    enum CodingKeys: String, CodingKey { case category_id, category_name }
+
+    init(id: String, name: String) { self.id = id; self.name = name }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = c.flex(.category_id)
+        name = c.str(.category_name)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .category_id)
+        try c.encode(name, forKey: .category_name)
+    }
+}
+
+struct Channel: Codable, Identifiable, Hashable {
+    let id: String
+    let num: String
+    let name: String
+    let logo: String
+    let categoryId: String
+    let epgId: String
+    let hasArchive: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case stream_id, num, name, stream_icon, category_id, epg_channel_id, tv_archive
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = c.flex(.stream_id)
+        num = c.flex(.num)
+        name = c.str(.name).trimmingCharacters(in: .whitespaces)
+        logo = c.str(.stream_icon)
+        categoryId = c.flex(.category_id)
+        epgId = c.str(.epg_channel_id)
+        hasArchive = c.flex(.tv_archive) == "1"
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .stream_id)
+        try c.encode(num, forKey: .num)
+        try c.encode(name, forKey: .name)
+        try c.encode(logo, forKey: .stream_icon)
+        try c.encode(categoryId, forKey: .category_id)
+        try c.encode(epgId, forKey: .epg_channel_id)
+        try c.encode(hasArchive ? "1" : "0", forKey: .tv_archive)
+    }
+}
+
+struct Movie: Codable, Identifiable, Hashable {
+    let id: String
+    let name: String
+    let poster: String
+    let categoryId: String
+    let rating: String
+    let container: String
+
+    enum CodingKeys: String, CodingKey {
+        case stream_id, name, stream_icon, category_id, rating, container_extension
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = c.flex(.stream_id)
+        name = c.str(.name)
+        poster = c.str(.stream_icon)
+        categoryId = c.flex(.category_id)
+        rating = c.flex(.rating)
+        let ext = c.str(.container_extension)
+        container = ext.isEmpty ? "mp4" : ext
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .stream_id)
+        try c.encode(name, forKey: .name)
+        try c.encode(poster, forKey: .stream_icon)
+        try c.encode(categoryId, forKey: .category_id)
+        try c.encode(rating, forKey: .rating)
+        try c.encode(container, forKey: .container_extension)
+    }
+}
+
+struct Series: Codable, Identifiable, Hashable {
+    let id: String
+    let name: String
+    let cover: String
+    let categoryId: String
+    let plot: String
+    let rating: String
+
+    enum CodingKeys: String, CodingKey { case series_id, name, cover, category_id, plot, rating }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = c.flex(.series_id)
+        name = c.str(.name)
+        cover = c.str(.cover)
+        categoryId = c.flex(.category_id)
+        plot = c.str(.plot)
+        rating = c.flex(.rating)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .series_id)
+        try c.encode(name, forKey: .name)
+        try c.encode(cover, forKey: .cover)
+        try c.encode(categoryId, forKey: .category_id)
+        try c.encode(plot, forKey: .plot)
+        try c.encode(rating, forKey: .rating)
+    }
+}
+
+struct Episode: Decodable, Identifiable, Hashable {
+    let id: String
+    let title: String
+    let episodeNum: Int
+    let season: Int
+    let container: String
+    let plot: String
+
+    enum CodingKeys: String, CodingKey { case id, title, episode_num, season, container_extension, info }
+    enum InfoKeys: String, CodingKey { case plot }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = c.flex(.id)
+        title = c.str(.title)
+        episodeNum = Int(c.flex(.episode_num)) ?? 0
+        season = Int(c.flex(.season)) ?? 0
+        let ext = c.str(.container_extension)
+        container = ext.isEmpty ? "mp4" : ext
+        if let info = try? c.nestedContainer(keyedBy: InfoKeys.self, forKey: .info) {
+            plot = info.str(.plot)
+        } else { plot = "" }
+    }
+}
+
+struct SeriesInfo: Decodable {
+    let seasons: [Int: [Episode]]
+
+    enum CodingKeys: String, CodingKey { case episodes }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        // Usually {"1": [...], "2": [...]}, occasionally an array of arrays.
+        if let dict = try? c.decode([String: [Episode]].self, forKey: .episodes) {
+            var out: [Int: [Episode]] = [:]
+            for (k, v) in dict { out[Int(k) ?? 0] = v.sorted { $0.episodeNum < $1.episodeNum } }
+            seasons = out
+        } else if let arr = try? c.decode([[Episode]].self, forKey: .episodes) {
+            var out: [Int: [Episode]] = [:]
+            for list in arr { if let s = list.first?.season { out[s] = list } }
+            seasons = out
+        } else { seasons = [:] }
+    }
+}
+
+struct Programme: Decodable, Identifiable, Hashable {
+    let id: String
+    let title: String
+    let description: String
+    let start: Date
+    let end: Date
+
+    enum CodingKeys: String, CodingKey { case id, title, description, start_timestamp, stop_timestamp }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let s = Double(c.flex(.start_timestamp)) ?? 0
+        let e = Double(c.flex(.stop_timestamp)) ?? 0
+        start = Date(timeIntervalSince1970: s)
+        end = Date(timeIntervalSince1970: e)
+        id = c.flex(.id) + "-" + String(Int(s))
+        title = Programme.b64(c.str(.title))
+        description = Programme.b64(c.str(.description))
+    }
+
+    /// Xtream sends EPG text base64-encoded.
+    static func b64(_ s: String) -> String {
+        guard let d = Data(base64Encoded: s), let t = String(data: d, encoding: .utf8) else { return s }
+        return t
+    }
+
+    var progress: Double {
+        let total = end.timeIntervalSince(start)
+        guard total > 0 else { return 0 }
+        return min(max(Date().timeIntervalSince(start) / total, 0), 1)
+    }
+}
+
+struct AccountInfo: Decodable {
+    let auth: Bool
+    let status: String
+    let expiry: Date?
+    let maxConnections: String
+
+    enum Root: String, CodingKey { case user_info }
+    enum Keys: String, CodingKey { case auth, status, exp_date, max_connections }
+
+    init(from decoder: Decoder) throws {
+        let r = try decoder.container(keyedBy: Root.self)
+        let c = try r.nestedContainer(keyedBy: Keys.self, forKey: .user_info)
+        auth = c.flex(.auth) == "1"
+        status = c.str(.status)
+        maxConnections = c.flex(.max_connections)
+        if let t = Double(c.flex(.exp_date)) { expiry = Date(timeIntervalSince1970: t) } else { expiry = nil }
+    }
+}

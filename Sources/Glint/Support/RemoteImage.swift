@@ -1,0 +1,63 @@
+import SwiftUI
+import AppKit
+
+/// Small image loader with an in-memory cache plus URLCache on disk, so logos and posters
+/// don't re-download every time a list scrolls.
+@MainActor
+final class ImageLoader {
+    static let shared = ImageLoader()
+    private let memory = NSCache<NSURL, NSImage>()
+    private let session: URLSession
+
+    init() {
+        memory.countLimit = 600
+        let cfg = URLSessionConfiguration.default
+        cfg.urlCache = URLCache(memoryCapacity: 16 << 20, diskCapacity: 200 << 20)
+        cfg.requestCachePolicy = .returnCacheDataElseLoad
+        cfg.timeoutIntervalForRequest = 15
+        session = URLSession(configuration: cfg)
+    }
+
+    func cached(_ url: URL) -> NSImage? { memory.object(forKey: url as NSURL) }
+
+    func load(_ url: URL, maxPixel: CGFloat) async -> NSImage? {
+        if let hit = memory.object(forKey: url as NSURL) { return hit }
+        guard let (data, _) = try? await session.data(from: url) else { return nil }
+        let img = await Task.detached(priority: .utility) { Self.downsample(data, maxPixel: maxPixel) }.value
+        if let img { memory.setObject(img, forKey: url as NSURL) }
+        return img
+    }
+
+    nonisolated private static func downsample(_ data: Data, maxPixel: CGFloat) -> NSImage? {
+        guard let src = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        let opts: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixel,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+        ]
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else { return nil }
+        return NSImage(cgImage: cg, size: .zero)
+    }
+}
+
+struct RemoteImage: View {
+    let url: String
+    var maxPixel: CGFloat = 200
+    var contentMode: ContentMode = .fit
+    @State private var image: NSImage?
+
+    var body: some View {
+        ZStack {
+            if let image {
+                Image(nsImage: image).resizable().aspectRatio(contentMode: contentMode)
+            } else {
+                Color.white.opacity(0.04)
+            }
+        }
+        .task(id: url) {
+            guard let u = URL(string: url), !url.isEmpty else { image = nil; return }
+            if let hit = ImageLoader.shared.cached(u) { image = hit; return }
+            image = await ImageLoader.shared.load(u, maxPixel: maxPixel)
+        }
+    }
+}
