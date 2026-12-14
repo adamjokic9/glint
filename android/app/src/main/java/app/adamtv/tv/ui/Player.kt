@@ -25,6 +25,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.History
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -62,7 +64,8 @@ import kotlinx.coroutines.delay
 
 /** Shows whatever PlayerHost is playing. */
 @Composable
-fun PlayerSurface(modifier: Modifier = Modifier) {
+fun PlayerSurface(modifier: Modifier = Modifier, player: androidx.media3.common.Player? = null) {
+    val target = player ?: PlayerHost.player
     val resize = when (Prefs.aspect) {
         "fill" -> AspectRatioFrameLayout.RESIZE_MODE_FILL
         "zoom" -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
@@ -77,10 +80,10 @@ fun PlayerSurface(modifier: Modifier = Modifier) {
                 isFocusable = false
                 isFocusableInTouchMode = false
                 layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-                player = PlayerHost.player
+                this.player = target
             }
         },
-        update = { it.resizeMode = resize; if (it.player == null) it.player = PlayerHost.player },
+        update = { it.resizeMode = resize; if (it.player !== target) it.player = target },
         onRelease = { it.player = null },
         modifier = modifier.background(Color.Black),
     )
@@ -106,38 +109,52 @@ private fun StatusOverlay() {
     }
 }
 
-/** Full-screen live TV. Up/Down zap, OK shows info, Menu toggles favorite, Back returns. */
+/**
+ * Full-screen live TV. Up/Down zap, Left last channel, OK or Right shows the controls
+ * (Multiview, Favorite), Menu toggles favorite, Back returns to the guide.
+ */
 @Composable
-fun LiveFullscreen(store: LiveStore, list: List<Channel>, onExit: () -> Unit) {
+fun LiveFullscreen(store: LiveStore, list: List<Channel>, onMultiview: () -> Unit, onExit: () -> Unit) {
     val fr = remember { FocusRequester() }
+    val multiFr = remember { FocusRequester() }
     var showInfo by remember { mutableStateOf(true) }
+    var controls by remember { mutableStateOf(false) }
     var poke by remember { mutableLongStateOf(0L) }
     val ch = store.current.value
-    BackHandler { if (showInfo) showInfo = false else onExit() }
-    LaunchedEffect(poke, ch?.id) { showInfo = true; delay(4500); showInfo = false }
+    BackHandler {
+        when {
+            controls -> { controls = false; runCatching { fr.requestFocus() } }
+            showInfo -> showInfo = false
+            else -> onExit()
+        }
+    }
+    LaunchedEffect(poke, ch?.id, controls) { showInfo = true; delay(if (controls) 8000 else 4500); showInfo = false; if (controls) { controls = false; runCatching { fr.requestFocus() } } }
+    LaunchedEffect(controls) { if (controls) { delay(50); runCatching { multiFr.requestFocus() } } }
     Box(
-        Modifier.fillMaxSize().background(Color.Black).focusRequester(fr).focusable()
+        Modifier.fillMaxSize().background(Color.Black)
             .onKeyEvent { e ->
                 if (e.type != KeyEventType.KeyDown) return@onKeyEvent false
+                poke = System.nanoTime()
                 when (e.key) {
                     Key.DirectionUp, Key.ChannelUp -> { store.step(-1, list); true }
                     Key.DirectionDown, Key.ChannelDown -> { store.step(1, list); true }
-                    Key.DirectionCenter, Key.Enter -> { poke = System.nanoTime(); true }
-                    Key.Menu -> { ch?.let { Library.toggleFavorite(it.id) }; poke = System.nanoTime(); true }
-                    Key.DirectionLeft -> { store.lastChannel(); true }
+                    Key.Menu -> { ch?.let { Library.toggleFavorite(it.id) }; true }
+                    Key.DirectionLeft -> if (!controls) { store.lastChannel(); true } else false
+                    Key.DirectionCenter, Key.Enter, Key.DirectionRight -> if (!controls) { controls = true; true } else false
                     else -> false
                 }
             }
+            .focusRequester(fr).focusable()
     ) {
         PlayerSurface(Modifier.fillMaxSize())
         StatusOverlay()
-        if (showInfo && ch != null) LiveInfoBar(store, ch)
+        if ((showInfo || controls) && ch != null) LiveInfoBar(store, ch, controls, multiFr, onMultiview)
     }
-    LaunchedEffect(Unit) { fr.requestFocus() }
+    LaunchedEffect(Unit) { delay(50); runCatching { fr.requestFocus() } }
 }
 
 @Composable
-private fun LiveInfoBar(store: LiveStore, ch: Channel) {
+private fun LiveInfoBar(store: LiveStore, ch: Channel, controls: Boolean, multiFr: FocusRequester, onMultiview: () -> Unit) {
     val h24 = Fmt.is24()
     val epg = store.nowNext[ch.id].orEmpty()
     val q by PlayerHost.quality
@@ -168,8 +185,16 @@ private fun LiveInfoBar(store: LiveStore, ch: Channel) {
                     GradientBar(now.progress(), Modifier.width(420.dp))
                 }
                 if (next != null) { SpacerH(6.dp); T("Next  ${Fmt.time(next.start, h24)}  ${next.title}", size = 14.sp, color = C.dim) }
-                SpacerH(6.dp)
-                T("▲▼ change channel   ◀ last channel   ☰ favorite", size = 12.sp, color = C.dim)
+                SpacerH(10.dp)
+                if (controls) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Pill("Multiview", onMultiview, Modifier.focusRequester(multiFr), icon = Icons.Filled.GridView, primary = true)
+                        Pill(if (Library.isFavorite(ch.id)) "Unfavorite" else "Favorite", { Library.toggleFavorite(ch.id) }, icon = Icons.Filled.Star)
+                        Pill("Last channel", { store.lastChannel() }, icon = Icons.Filled.History)
+                    }
+                } else {
+                    T("▲▼ change channel   ◀ last channel   OK or ▶ multiview and more   ☰ favorite", size = 12.sp, color = C.dim)
+                }
             }
         }
     }
@@ -249,7 +274,7 @@ fun VodPlayer(req: VodRequest, onClose: () -> Unit) {
             }
         }
     }
-    LaunchedEffect(Unit) { fr.requestFocus() }
+    LaunchedEffect(Unit) { delay(50); runCatching { fr.requestFocus() } }
 }
 
 fun clock(ms: Long): String {

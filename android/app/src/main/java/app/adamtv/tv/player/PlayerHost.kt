@@ -47,7 +47,8 @@ object PlayerHost {
 
     val player: ExoPlayer get() = _player ?: build().also { _player = it }
 
-    private fun build(): ExoPlayer {
+    /** A configured ExoPlayer. [light] = small buffer, used for extra multiview screens. */
+    fun newPlayer(light: Boolean = false): ExoPlayer {
         val renderers = DefaultRenderersFactory(appContext)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
             .setEnableDecoderFallback(true)
@@ -58,26 +59,30 @@ object PlayerHost {
             .setConstantBitrateSeekingEnabled(true)
         val http = OkHttpDataSource.Factory(XtreamApi.http)
             .setUserAgent(Prefs.userAgent.ifBlank { "AdamTV/1.0" })
-        val buffer = Prefs.bufferSeconds.coerceIn(2, 60) * 1000
+        val buffer = if (light) 3_000 else Prefs.bufferSeconds.coerceIn(2, 60) * 1000
         val load = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(buffer, maxOf(buffer, 30_000), 1_000, 2_000)
+            .setBufferDurationsMs(buffer, if (light) 8_000 else maxOf(buffer, 30_000), 1_000, 2_000)
             .build()
         val selector = DefaultTrackSelector(appContext).apply {
             setParameters(
                 buildUponParameters()
                     .setPreferredAudioLanguage(Prefs.audioLanguage.ifBlank { null })
                     .setPreferredTextLanguage(Prefs.subtitleLanguage.ifBlank { null })
-                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !Prefs.subtitlesOn)
-                    .setTunnelingEnabled(Prefs.tunneling)
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, light || !Prefs.subtitlesOn)
+                    .setTunnelingEnabled(Prefs.tunneling && !light)
             )
         }
-        val p = ExoPlayer.Builder(appContext, renderers)
+        return ExoPlayer.Builder(appContext, renderers)
             .setMediaSourceFactory(DefaultMediaSourceFactory(http, extractors))
             .setLoadControl(load)
             .setTrackSelector(selector)
             .setSeekBackIncrementMs(Prefs.seekBack * 1000L)
             .setSeekForwardIncrementMs(Prefs.seekForward * 1000L)
             .build()
+    }
+
+    private fun build(): ExoPlayer {
+        val p = newPlayer()
         p.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) { playing.value = isPlaying; if (isPlaying) retries = 0 }
             override fun onPlaybackStateChanged(state: Int) {
@@ -94,7 +99,7 @@ object PlayerHost {
         return p
     }
 
-    private fun describe(e: PlaybackException) = when (e.errorCode) {
+    fun describe(e: PlaybackException) = when (e.errorCode) {
         PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> "The server refused this stream. It may be offline, or your connection limit is reached."
         PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
         PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> "Couldn't connect to the stream."
@@ -121,7 +126,7 @@ object PlayerHost {
         quality.value = "${f.height}p$fps"
     }
 
-    private fun item(url: String, live: Boolean): MediaItem {
+    fun item(url: String, live: Boolean): MediaItem {
         val b = MediaItem.Builder().setUri(url)
         if (url.endsWith(".m3u8")) b.setMimeType(MimeTypes.APPLICATION_M3U8)
         if (live) b.setLiveConfiguration(MediaItem.LiveConfiguration.Builder().setTargetOffsetMs(3000).build())

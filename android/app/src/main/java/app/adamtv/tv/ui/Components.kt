@@ -167,9 +167,10 @@ fun CategorySidebar(
     onSelect: (String) -> Unit,
     modifier: Modifier = Modifier,
     onUnlock: (Category) -> Unit = {},
+    width: Dp = 210.dp,
 ) {
     val state = rememberLazyListState()
-    Column(modifier.width(210.dp).fillMaxHeight().card(radius = 20.dp).padding(vertical = 12.dp)) {
+    Column(modifier.width(width).fillMaxHeight().card(radius = 20.dp).padding(vertical = 12.dp)) {
         Caption(title, Modifier.padding(start = 18.dp, bottom = 8.dp))
         LazyColumn(state = state, contentPadding = PaddingValues(horizontal = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             item(key = allId) { GroupRow("All", selected == allId, null, false) { onSelect(allId) } }
@@ -186,7 +187,7 @@ fun CategorySidebar(
 
 @Composable
 private fun GroupRow(name: String, selected: Boolean, count: Int?, locked: Boolean, star: Boolean = false, onClick: () -> Unit) {
-    Focusable(onClick, Modifier.fillMaxWidth().height(40.dp), selected = selected, radius = 10.dp) { f ->
+    Focusable(onClick, Modifier.fillMaxWidth().height(34.dp), selected = selected, radius = 10.dp) { f ->
         Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             if (star) { Icon(Icons.Filled.Star, tint = C.warn, size = 14.dp); Spacer(Modifier.width(6.dp)) }
             T(name, Modifier.weight(1f), size = 14.sp, weight = if (selected) FontWeight.Bold else FontWeight.Medium,

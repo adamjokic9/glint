@@ -52,6 +52,9 @@ object Prefs {
     var autoplayLast by Pref("autoplayLast", false)
     var refreshOnStart by Pref("refreshOnStart", true)
     var timeFormat by Pref("timeFormat", "system")   // system | h12 | h24
+    /** Automatic updates while the app is open, in hours (0 = off). */
+    var playlistRefreshHours by Pref("playlistRefreshHours", 0)
+    var epgRefreshHours by Pref("epgRefreshHours", 1)
 
     // Live TV
     var streamFormat by Pref("streamFormat", "ts")   // ts | m3u8
@@ -70,7 +73,7 @@ object Prefs {
 
     // Guide
     var epgShiftHours by Pref("epgShiftHours", 0f)
-    var guideHours by Pref("guideHours", 3)
+    var guideHours by Pref("guideHours", 2)
 
     // Player
     var bufferSeconds by Pref("bufferSeconds", 10)

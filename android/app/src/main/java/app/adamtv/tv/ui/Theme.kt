@@ -85,10 +85,11 @@ fun T(
     weight: FontWeight = FontWeight.Normal,
     color: Color = Color.White,
     maxLines: Int = 1,
+    align: androidx.compose.ui.text.style.TextAlign = androidx.compose.ui.text.style.TextAlign.Start,
 ) {
     BasicText(
         text, modifier,
-        style = TextStyle(color = color, fontSize = size, fontWeight = weight),
+        style = TextStyle(color = color, fontSize = size, fontWeight = weight, textAlign = align),
         maxLines = maxLines, overflow = TextOverflow.Ellipsis,
     )
 }
