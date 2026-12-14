@@ -34,6 +34,9 @@ func meta(year: Int, rating: String) -> String {
 }
 
 /// Title + search on top, group sidebar on the left, content on the right.
+/// Scroll anchor at the top of the Movies and Series grids.
+let browseTopId = "browse-top"
+
 struct BrowseLayout<Content: View>: View {
     let title: String
     let kind: String            // "vod" or "series"
@@ -45,6 +48,8 @@ struct BrowseLayout<Content: View>: View {
     @Binding var sort: String
     @ViewBuilder var content: () -> Content
     @EnvironmentObject var settings: AppSettings
+    @State private var groupsFolded = false
+    private var folded: Bool { settings.collapseSidebars && groupsFolded }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -70,9 +75,21 @@ struct BrowseLayout<Content: View>: View {
             HStack(alignment: .top, spacing: 16) {
                 CategorySidebar(items: items, selected: $selected,
                                 onMove: { settings.moveCategory(kind, in: categories, from: $0, to: $1) },
-                                onShift: { settings.shiftCategory(kind, in: categories, id: $0, step: $1) })
-                    .frame(width: 210)
-                content().frame(maxWidth: .infinity, maxHeight: .infinity)
+                                onShift: { settings.shiftCategory(kind, in: categories, id: $0, step: $1) },
+                                collapsed: folded,
+                                onExpand: { withAnimation(.snappy(duration: 0.25)) { groupsFolded = false } })
+                    .frame(width: folded ? CategorySidebar.collapsedWidth : 210)
+                ScrollViewReader { proxy in
+                    content().frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .onChange(of: selected) { _, _ in
+                            // A new group starts from its first title.
+                            proxy.scrollTo(browseTopId, anchor: .top)
+                            if settings.collapseSidebars { withAnimation(.snappy(duration: 0.25)) { groupsFolded = true } }
+                        }
+                }
+                .onHover { inside in
+                    if inside && !groupsFolded { withAnimation(.snappy(duration: 0.25)) { groupsFolded = true } }
+                }
             }
         }
         .padding(.horizontal, 20).padding(.top, 32).padding(.bottom, 16)
@@ -194,6 +211,7 @@ struct MoviesView: View {
                      counts: Dictionary(grouping: movies, by: \.categoryId).mapValues(\.count),
                      total: movies.count, selected: $category, search: $search, sort: $settings.vodSort) {
             ScrollView {
+                Color.clear.frame(height: 0).id(browseTopId)
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 170), spacing: 20)], spacing: 24) {
                     ForEach(shown) { m in
                         Button {
@@ -261,6 +279,7 @@ struct SeriesView: View {
                              counts: Dictionary(grouping: items, by: \.categoryId).mapValues(\.count),
                              total: items.count, selected: $category, search: $search, sort: $settings.seriesSort) {
                     ScrollView {
+                        Color.clear.frame(height: 0).id(browseTopId)
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 170), spacing: 20)], spacing: 24) {
                             ForEach(shown) { s in
                                 Button { open = s } label: {
