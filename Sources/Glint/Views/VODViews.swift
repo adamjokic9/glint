@@ -1,5 +1,4 @@
 import SwiftUI
-import AVKit
 
 // MARK: Shared pieces
 
@@ -58,36 +57,44 @@ struct VODPlayer: View {
     let resumeKey: String
     @EnvironmentObject var library: Library
     @Environment(\.dismiss) private var dismiss
-    @State private var player = AVPlayer()
+    @StateObject private var player = MPVPlayer()
 
     var body: some View {
-        PlayerView(player: player, controls: .floating)
-            .ignoresSafeArea()
-            .frame(minWidth: 900, minHeight: 520)
-            .overlay(alignment: .topLeading) {
+        ZStack {
+            Color.black
+            VideoSurface(player: player)
+            PlayerOverlay(player: player, isLive: false)
+        }
+        .frame(minWidth: 960, minHeight: 560)
+        .overlay(alignment: .topLeading) {
+            HStack(spacing: 12) {
                 Button { close() } label: {
-                    Label("Back", systemImage: "chevron.left").padding(8)
+                    Label("Back", systemImage: "chevron.left").padding(.horizontal, 10).padding(.vertical, 6)
                         .background(.black.opacity(0.5), in: Capsule())
                 }
-                .buttonStyle(.plain).padding(16)
+                .buttonStyle(.plain)
                 .keyboardShortcut(.cancelAction)
+                Text(title).font(.headline).shadow(radius: 4)
             }
-            .onAppear {
-                let item = AVPlayerItem(url: url)
-                player.replaceCurrentItem(with: item)
-                let start = library.resumePosition(resumeKey)
-                if start > 0 { player.seek(to: CMTime(seconds: start, preferredTimescale: 1)) }
-                player.play()
+            .foregroundStyle(.white)
+            .padding(16)
+        }
+        .background {
+            Group {
+                Button("") { player.togglePause() }.keyboardShortcut(.space, modifiers: [])
+                Button("") { player.seek(by: -10) }.keyboardShortcut(.leftArrow, modifiers: [])
+                Button("") { player.seek(by: 30) }.keyboardShortcut(.rightArrow, modifiers: [])
             }
-            .onDisappear { saveProgress(); player.pause() }
+            .opacity(0)
+        }
+        .onAppear { player.load(url, start: library.resumePosition(resumeKey)) }
+        .onDisappear { saveProgress(); player.stop() }
     }
 
-    private func close() { saveProgress(); player.pause(); dismiss() }
+    private func close() { saveProgress(); player.stop(); dismiss() }
 
     private func saveProgress() {
-        let pos = player.currentTime().seconds
-        let dur = player.currentItem?.duration.seconds ?? 0
-        if pos.isFinite { library.saveResume(resumeKey, seconds: pos, duration: dur.isFinite ? dur : 0) }
+        library.saveResume(resumeKey, seconds: player.position, duration: player.duration)
     }
 }
 

@@ -37,6 +37,8 @@ struct LiveView: View {
             }
         }
         .onChange(of: store.current) { _, ch in if selection != ch?.id { selection = ch?.id } }
+        .onAppear { store.resume() }
+        .onDisappear { store.suspend() }
     }
 
     // MARK: Categories
@@ -116,7 +118,12 @@ struct LiveView: View {
                     }
                     .foregroundStyle(Theme.textDim)
                 }
-                PlayerView(player: store.player).opacity(store.current == nil ? 0 : 1)
+                VideoSurface(player: store.player).opacity(store.current == nil ? 0 : 1)
+                if store.current != nil {
+                    PlayerOverlay(player: store.player, isLive: true) {
+                        withAnimation(.snappy) { expanded.toggle() }
+                    }
+                }
             }
             .aspectRatio(16/9, contentMode: .fit)
             .frame(maxWidth: .infinity)

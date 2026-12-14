@@ -1,5 +1,4 @@
 import Foundation
-import AVFoundation
 
 @MainActor
 final class LiveStore: ObservableObject {
@@ -13,7 +12,7 @@ final class LiveStore: ObservableObject {
     @Published var loading = false
     @Published var error: String?
 
-    let player = AVPlayer()
+    let player = MPVPlayer()
     private var previous: Channel?
     private var epgInFlight: Set<String> = []
 
@@ -22,7 +21,6 @@ final class LiveStore: ObservableObject {
 
     init(api: XtreamAPI) {
         self.api = api
-        player.automaticallyWaitsToMinimizeStalling = true
     }
 
     private var cacheKey: String { "live-" + api.credentials.username + "-" + api.credentials.server }
@@ -65,10 +63,7 @@ final class LiveStore: ObservableObject {
         guard ch.id != current?.id else { return }
         previous = current
         current = ch
-        let item = AVPlayerItem(url: api.liveURL(ch))
-        item.preferredForwardBufferDuration = 4
-        player.replaceCurrentItem(with: item)
-        player.play()
+        player.load(api.liveURL(ch))
         loadEPG(ch)
     }
 
@@ -82,10 +77,13 @@ final class LiveStore: ObservableObject {
     func lastChannel() { if let p = previous { play(p) } }
 
     func stop() {
-        player.pause()
-        player.replaceCurrentItem(with: nil)
+        player.stop()
         current = nil
     }
+
+    /// Leaving the Live TV screen stops the stream; coming back picks it up again.
+    func suspend() { player.stop() }
+    func resume() { if let ch = current { player.load(api.liveURL(ch)) } }
 
     func loadEPG(_ ch: Channel) {
         if let cached = nowNext[ch.id], let first = cached.first, first.end > Date() { return }

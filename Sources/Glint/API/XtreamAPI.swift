@@ -114,8 +114,8 @@ struct XtreamAPI {
         return URL(string: "\(base.absoluteString)/\(kind)/\(u)/\(p)/\(id).\(ext)")!
     }
 
-    /// HLS first: Apple's player handles it natively and it is what most panels serve best.
-    func liveURL(_ ch: Channel, format: String = "m3u8") -> URL { streamURL("live", ch.id, format) }
+    /// MPEG-TS is the format every Xtream panel serves for live; mpv plays it directly.
+    func liveURL(_ ch: Channel, format: String = "ts") -> URL { streamURL("live", ch.id, format) }
     func movieURL(_ m: Movie) -> URL { streamURL("movie", m.id, m.container) }
     func episodeURL(_ e: Episode) -> URL { streamURL("series", e.id, e.container) }
 }
