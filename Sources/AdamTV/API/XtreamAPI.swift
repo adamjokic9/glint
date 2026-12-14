@@ -76,6 +76,35 @@ struct XtreamAPI {
         return rows.compactMap(\.value)
     }
 
+    /// Round-trip time to the provider's API, in milliseconds.
+    func ping() async -> Double? {
+        var req = URLRequest(url: apiURL([:]))
+        req.timeoutInterval = 8
+        req.httpMethod = "GET"
+        let start = Date()
+        guard let (_, resp) = try? await Self.session.data(for: req),
+              (resp as? HTTPURLResponse)?.statusCode ?? 0 < 400 else { return nil }
+        return Date().timeIntervalSince(start) * 1000
+    }
+
+    /// How long a channel takes to start sending video (follows redirects to the edge server), in ms.
+    /// Opens the stream just long enough to get the first bytes, then closes it.
+    func probe(_ ch: Channel) async -> Double? {
+        var req = URLRequest(url: liveURL(ch))
+        req.timeoutInterval = 8
+        req.setValue("AdamTV/1.0", forHTTPHeaderField: "User-Agent")
+        let start = Date()
+        do {
+            let (bytes, resp) = try await Self.session.bytes(for: req)
+            guard (resp as? HTTPURLResponse)?.statusCode ?? 0 < 400 else { bytes.task.cancel(); return nil }
+            var it = bytes.makeAsyncIterator()
+            _ = try await it.next()
+            let ms = Date().timeIntervalSince(start) * 1000
+            bytes.task.cancel()
+            return ms
+        } catch { return nil }
+    }
+
     func login() async throws -> AccountInfo {
         let info = try await fetch([:], as: AccountInfo.self)
         guard info.auth else { throw XtreamError.unauthorized }

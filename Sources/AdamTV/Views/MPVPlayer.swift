@@ -15,6 +15,7 @@ final class MPVPlayer: ObservableObject {
     @Published private(set) var playing = false
     @Published var error: String?
     @Published var volume: Double = 100 { didSet { setDouble("volume", volume) } }
+    @Published private(set) var stats = StreamStats()
 
     nonisolated(unsafe) let handle: OpaquePointer
     private let queue = DispatchQueue(label: "glint.mpv.events")
@@ -44,6 +45,13 @@ final class MPVPlayer: ObservableObject {
         mpv_observe_property(handle, 3, "pause", MPV_FORMAT_FLAG)
         mpv_observe_property(handle, 4, "paused-for-cache", MPV_FORMAT_FLAG)
         mpv_observe_property(handle, 5, "core-idle", MPV_FORMAT_FLAG)
+        mpv_observe_property(handle, 6, "video-params/w", MPV_FORMAT_DOUBLE)
+        mpv_observe_property(handle, 7, "video-params/h", MPV_FORMAT_DOUBLE)
+        mpv_observe_property(handle, 8, "container-fps", MPV_FORMAT_DOUBLE)
+        mpv_observe_property(handle, 9, "estimated-vf-fps", MPV_FORMAT_DOUBLE)
+        mpv_observe_property(handle, 10, "video-codec-name", MPV_FORMAT_STRING)
+        mpv_observe_property(handle, 11, "video-bitrate", MPV_FORMAT_DOUBLE)
+        mpv_observe_property(handle, 12, "audio-codec-name", MPV_FORMAT_STRING)
 
         mpv_set_wakeup_callback(handle, { ctx in
             guard let ctx else { return }
@@ -66,6 +74,7 @@ final class MPVPlayer: ObservableObject {
     func load(_ url: URL, start: Double = 0) {
         error = nil
         position = 0; duration = 0
+        stats = StreamStats()
         var args = [url.absoluteString, "replace", "-1"]
         if start > 0 { args.append("start=\(Int(start))") }
         command("loadfile", args)
@@ -115,7 +124,10 @@ final class MPVPlayer: ObservableObject {
                     var flag: Bool?
                     if p.format == MPV_FORMAT_DOUBLE, let d = p.data { dbl = d.assumingMemoryBound(to: Double.self).pointee }
                     if p.format == MPV_FORMAT_FLAG, let d = p.data { flag = d.assumingMemoryBound(to: Int32.self).pointee != 0 }
-                    Task { @MainActor in self?.apply(name, dbl, flag) }
+                    var str: String?
+                    if p.format == MPV_FORMAT_STRING, let d = p.data,
+                       let c = d.assumingMemoryBound(to: UnsafePointer<CChar>?.self).pointee { str = String(cString: c) }
+                    Task { @MainActor in self?.apply(name, dbl, flag, str) }
                 case MPV_EVENT_FILE_LOADED:
                     Task { @MainActor in self?.playing = true; self?.error = nil }
                 case MPV_EVENT_END_FILE:
@@ -134,8 +146,15 @@ final class MPVPlayer: ObservableObject {
         }
     }
 
-    private func apply(_ name: String, _ dbl: Double?, _ flag: Bool?) {
+    private func apply(_ name: String, _ dbl: Double?, _ flag: Bool?, _ str: String?) {
         switch name {
+        case "video-params/w": stats.width = Int(dbl ?? 0)
+        case "video-params/h": stats.height = Int(dbl ?? 0)
+        case "container-fps": stats.containerFPS = dbl ?? 0
+        case "estimated-vf-fps": stats.measuredFPS = dbl ?? 0
+        case "video-codec-name": stats.videoCodec = str ?? ""
+        case "audio-codec-name": stats.audioCodec = str ?? ""
+        case "video-bitrate": stats.bitrate = dbl ?? 0
         case "time-pos": position = dbl ?? 0
         case "duration": duration = dbl ?? 0
         case "pause": paused = flag ?? false
@@ -143,6 +162,60 @@ final class MPVPlayer: ObservableObject {
         case "core-idle": if flag == true && playing && !paused { buffering = true } else if flag == false { buffering = false }
         default: break
         }
+    }
+}
+
+/// What the stream is actually delivering, as reported by the decoder.
+struct StreamStats: Codable, Equatable {
+    var width = 0
+    var height = 0
+    var containerFPS = 0.0
+    var measuredFPS = 0.0
+    var videoCodec = ""
+    var audioCodec = ""
+    var bitrate = 0.0
+
+    var hasVideo: Bool { height > 0 }
+
+    var fps: Double { measuredFPS > 1 ? measuredFPS : containerFPS }
+
+    var definition: String {
+        switch height {
+        case 2000...: return "4K"
+        case 1400...: return "1440p"
+        case 1000...: return "1080p"
+        case 700...: return "720p"
+        case 1...: return "SD \(height)p"
+        default: return ""
+        }
+    }
+
+    var tier: String {
+        switch height {
+        case 2000...: return "UHD"
+        case 1000...: return "FHD"
+        case 700...: return "HD"
+        case 1...: return "SD"
+        default: return ""
+        }
+    }
+
+    /// e.g. "1080p · 50 fps"
+    var short: String {
+        guard hasVideo else { return "" }
+        let f = fps
+        return f > 1 ? "\(definition) · \(Int(f.rounded())) fps" : definition
+    }
+
+    /// e.g. "1920×1080 · 50 fps · H264 · 6.2 Mbps · AAC"
+    var detail: String {
+        var parts: [String] = []
+        if hasVideo { parts.append("\(width)×\(height)") }
+        if fps > 1 { parts.append(String(format: "%.0f fps", fps)) }
+        if !videoCodec.isEmpty { parts.append(videoCodec.uppercased()) }
+        if bitrate > 0 { parts.append(String(format: "%.1f Mbps", bitrate / 1_000_000)) }
+        if !audioCodec.isEmpty { parts.append(audioCodec.uppercased()) }
+        return parts.joined(separator: " · ")
     }
 }
 

@@ -31,6 +31,17 @@ struct PlayerOverlay: View {
             }
 
             VStack {
+                if player.stats.hasVideo {
+                    HStack {
+                        Spacer()
+                        Text(player.stats.detail)
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.white.opacity(0.9))
+                            .padding(.horizontal, 10).padding(.vertical, 5)
+                            .background(.black.opacity(0.55), in: Capsule())
+                    }
+                    .padding(12)
+                }
                 Spacer()
                 bar
             }

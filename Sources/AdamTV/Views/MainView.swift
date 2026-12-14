@@ -18,6 +18,7 @@ struct MainView: View {
     let api: XtreamAPI
     @StateObject private var library = Library()
     @StateObject private var playback = Playback()
+    @EnvironmentObject var session: Session
     @StateObject private var live: LiveStore
     @State private var section: AppSection = .live
 
@@ -56,6 +57,7 @@ struct MainView: View {
         .environmentObject(library)
         .environmentObject(playback)
         .task { await live.load() }
+        .onReceive(session.$account) { acc in live.maxConnections = Int(acc?.maxConnections ?? "") ?? 1 }
     }
 
     private var rail: some View {

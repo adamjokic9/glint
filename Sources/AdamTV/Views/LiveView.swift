@@ -92,12 +92,17 @@ struct LiveView: View {
             }
             .padding(10)
             .background(Theme.surfaceHigh, in: RoundedRectangle(cornerRadius: 10))
-            .padding(.horizontal, 12).padding(.top, 34).padding(.bottom, 8)
+            .padding(.horizontal, 12).padding(.top, 34).padding(.bottom, 6)
+
+            networkBar(list)
+                .padding(.horizontal, 14).padding(.bottom, 6)
 
             List(list, selection: $selection) { ch in
                 ChannelRow(channel: ch, epg: store.nowNext[ch.id], playing: ch.id == store.current?.id,
-                           favorite: library.isFavorite(ch.id))
+                           favorite: library.isFavorite(ch.id),
+                           ping: store.probes[ch.id], quality: store.quality[ch.id])
                     .tag(ch.id)
+                    .onHover { inside in if inside { store.hoverProbe(ch) } else { store.endHover() } }
                     .listRowInsets(EdgeInsets(top: 2, leading: 6, bottom: 2, trailing: 6))
                     .onAppear { store.loadEPG(ch) }
                     .contextMenu {
@@ -108,6 +113,37 @@ struct LiveView: View {
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
+        }
+    }
+
+    private func networkBar(_ list: [Channel]) -> some View {
+        HStack(spacing: 8) {
+            Circle().fill(PingBadge.color(store.serverPing ?? -1)).frame(width: 7, height: 7)
+            Text("Server").font(.caption).foregroundStyle(Theme.textDim)
+            Text(store.serverPing.map { "\(Int($0)) ms" } ?? "–").font(.caption.monospacedDigit())
+            Spacer()
+            if store.scanning {
+                ProgressView(value: store.scanProgress).frame(width: 60).controlSize(.mini)
+                Button("Stop") { store.stopScan() }.buttonStyle(.plain).font(.caption).foregroundStyle(Theme.accent)
+            } else {
+                Button {
+                    store.scan(list)
+                } label: {
+                    Label("Ping channels", systemImage: "antenna.radiowaves.left.and.right").font(.caption)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(store.canProbe ? Theme.accent : Theme.textDim)
+                .disabled(!store.canProbe)
+                .help(store.canProbe
+                      ? "Measure how fast each channel in this list responds (first 60)."
+                      : "Your account allows one connection, so channels can't be checked while one is playing.")
+            }
+        }
+        .task {
+            while !Task.isCancelled {
+                await store.refreshPing()
+                try? await Task.sleep(for: .seconds(20))
+            }
         }
     }
 
@@ -138,7 +174,8 @@ struct LiveView: View {
             .padding(.top, expanded ? 0 : 20)
 
             if let ch = store.current, !expanded {
-                NowPlayingInfo(channel: ch, epg: store.nowNext[ch.id] ?? [])
+                NowPlayingInfo(channel: ch, epg: store.nowNext[ch.id] ?? [], player: store.player,
+                               ping: store.probes[ch.id])
                     .padding(.horizontal, 20)
             }
             Spacer(minLength: 0)
@@ -163,6 +200,8 @@ struct ChannelRow: View {
     let epg: [Programme]?
     let playing: Bool
     let favorite: Bool
+    var ping: Double? = nil
+    var quality: StreamStats? = nil
 
     var body: some View {
         HStack(spacing: 10) {
@@ -180,6 +219,10 @@ struct ChannelRow: View {
                 }
             }
             Spacer(minLength: 0)
+            VStack(alignment: .trailing, spacing: 3) {
+                if let q = quality, q.hasVideo { QualityBadge(stats: q) }
+                if let ping { PingBadge(ms: ping) }
+            }
             if playing {
                 Image(systemName: "waveform").foregroundStyle(Theme.accent).symbolEffect(.variableColor.iterative)
             }
@@ -191,6 +234,8 @@ struct ChannelRow: View {
 struct NowPlayingInfo: View {
     let channel: Channel
     let epg: [Programme]
+    @ObservedObject var player: MPVPlayer
+    var ping: Double?
 
     private static let time: DateFormatter = { let f = DateFormatter(); f.timeStyle = .short; return f }()
 
@@ -201,6 +246,16 @@ struct NowPlayingInfo: View {
                 VStack(alignment: .leading) {
                     Text(channel.name).font(.title3.weight(.semibold))
                     if !channel.num.isEmpty { Text("Channel \(channel.num)").font(.caption).foregroundStyle(Theme.textDim) }
+                }
+                Spacer()
+                VStack(alignment: .trailing, spacing: 4) {
+                    HStack(spacing: 6) {
+                        if player.stats.hasVideo { QualityBadge(stats: player.stats) }
+                        if let ping { PingBadge(ms: ping) }
+                    }
+                    if !player.stats.detail.isEmpty {
+                        Text(player.stats.detail).font(.caption.monospacedDigit()).foregroundStyle(Theme.textDim)
+                    }
                 }
             }
             if let now = epg.first {
@@ -229,5 +284,48 @@ struct NowPlayingInfo: View {
                 .font(.caption2).foregroundStyle(Theme.textDim.opacity(0.7)).padding(.top, 4)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct QualityBadge: View {
+    let stats: StreamStats
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Text(stats.tier).font(.system(size: 9, weight: .heavy))
+            Text(stats.short).font(.system(size: 10, weight: .medium).monospacedDigit())
+        }
+        .padding(.horizontal, 6).padding(.vertical, 2)
+        .foregroundStyle(color)
+        .background(color.opacity(0.15), in: RoundedRectangle(cornerRadius: 5))
+    }
+
+    private var color: Color {
+        switch stats.height {
+        case 1000...: return Color(red: 0.45, green: 0.85, blue: 0.6)
+        case 700...: return Theme.accent
+        default: return .orange
+        }
+    }
+}
+
+struct PingBadge: View {
+    let ms: Double
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Circle().fill(Self.color(ms)).frame(width: 6, height: 6)
+            Text(ms < 0 ? "no reply" : "\(Int(ms)) ms").font(.system(size: 10).monospacedDigit())
+                .foregroundStyle(Theme.textDim)
+        }
+    }
+
+    static func color(_ ms: Double) -> Color {
+        switch ms {
+        case ..<0: return .red
+        case ..<400: return .green
+        case ..<1000: return .yellow
+        default: return .orange
+        }
     }
 }

@@ -1,4 +1,5 @@
 import Foundation
+import Combine
 
 @MainActor
 final class LiveStore: ObservableObject {
@@ -13,6 +14,19 @@ final class LiveStore: ObservableObject {
     @Published var error: String?
 
     let player = MPVPlayer()
+
+    // Ping and quality
+    @Published var serverPing: Double?
+    @Published var probes: [String: Double] = [:]      // channel id -> ms (-1 = no response)
+    @Published var quality: [String: StreamStats] = [:] // channel id -> last measured stream info
+    @Published var scanning = false
+    @Published var scanProgress = 0.0
+    var maxConnections = 1
+    private var probeDates: [String: Date] = [:]
+    private var hoverTask: Task<Void, Never>?
+    private var scanTask: Task<Void, Never>?
+    private var bag = Set<AnyCancellable>()
+
     private var previous: Channel?
     private var epgInFlight: Set<String> = []
 
@@ -21,6 +35,19 @@ final class LiveStore: ObservableObject {
 
     init(api: XtreamAPI) {
         self.api = api
+        if let data = UserDefaults.standard.data(forKey: "quality"),
+           let q = try? JSONDecoder().decode([String: StreamStats].self, from: data) { quality = q }
+        // Remember what each channel actually delivers once playback settles.
+        player.$stats
+            .debounce(for: .seconds(4), scheduler: RunLoop.main)
+            .sink { [weak self] st in
+                guard let self, st.hasVideo, let ch = self.current else { return }
+                self.quality[ch.id] = st
+                if let data = try? JSONEncoder().encode(self.quality) {
+                    UserDefaults.standard.set(data, forKey: "quality")
+                }
+            }
+            .store(in: &bag)
     }
 
     private var cacheKey: String { "live-" + api.credentials.username + "-" + api.credentials.server }
@@ -99,6 +126,57 @@ final class LiveStore: ObservableObject {
     func guide(for ch: Channel) async -> [Programme] {
         if let full = try? await api.fullEPG(ch.id), !full.isEmpty { return full }
         return (try? await api.shortEPG(ch.id, limit: 20)) ?? []
+    }
+}
+
+extension LiveStore {
+    /// Probing opens a second connection. Skip it when the account only allows one and something is playing.
+    var canProbe: Bool { current == nil || maxConnections > 1 }
+
+    func refreshPing() async {
+        serverPing = await api.ping()
+    }
+
+    /// Hovering a channel measures its response time after a short pause.
+    func hoverProbe(_ ch: Channel) {
+        hoverTask?.cancel()
+        guard !scanning, canProbe, !isFresh(ch.id) else { return }
+        hoverTask = Task {
+            try? await Task.sleep(for: .milliseconds(450))
+            guard !Task.isCancelled else { return }
+            await probe(ch)
+        }
+    }
+
+    func endHover() { hoverTask?.cancel() }
+
+    /// Checks every channel in the current list, one at a time (max 60).
+    func scan(_ list: [Channel]) {
+        guard canProbe else { return }
+        scanTask?.cancel()
+        let targets = Array(list.prefix(60))
+        scanning = true; scanProgress = 0
+        scanTask = Task {
+            for (i, ch) in targets.enumerated() {
+                if Task.isCancelled || !canProbe { break }
+                await probe(ch)
+                scanProgress = Double(i + 1) / Double(targets.count)
+            }
+            scanning = false
+        }
+    }
+
+    func stopScan() { scanTask?.cancel(); scanning = false }
+
+    private func isFresh(_ id: String) -> Bool {
+        if let d = probeDates[id], Date().timeIntervalSince(d) < 120 { return true }
+        return false
+    }
+
+    private func probe(_ ch: Channel) async {
+        let ms = await api.probe(ch)
+        probes[ch.id] = ms ?? -1
+        probeDates[ch.id] = Date()
     }
 }
 
