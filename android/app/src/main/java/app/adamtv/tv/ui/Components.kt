@@ -1,0 +1,294 @@
+package app.adamtv.tv.ui
+
+import android.text.format.DateFormat
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import app.adamtv.tv.data.Category
+import app.adamtv.tv.data.Prefs
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+object Fmt {
+    @Composable
+    fun is24(): Boolean {
+        val ctx = LocalContext.current
+        return when (Prefs.timeFormat) { "h12" -> false; "h24" -> true; else -> DateFormat.is24HourFormat(ctx) }
+    }
+    private val f12 = SimpleDateFormat("h:mm a", Locale.getDefault())
+    private val f24 = SimpleDateFormat("HH:mm", Locale.getDefault())
+    fun time(ms: Long, h24: Boolean): String = (if (h24) f24 else f12).format(Date(ms))
+}
+
+@Composable
+fun RemoteImage(url: String, modifier: Modifier = Modifier, contentScale: ContentScale = ContentScale.Fit, sizePx: Int = 0) {
+    if (url.isBlank()) { Box(modifier); return }
+    val ctx = LocalContext.current
+    val req = remember(url, sizePx) {
+        ImageRequest.Builder(ctx).data(url).apply { if (sizePx > 0) size(sizePx) }.build()
+    }
+    AsyncImage(req, null, modifier, contentScale = contentScale)
+}
+
+/**
+ * Text entry that works with a remote: press OK to start typing (opens the on-screen keyboard),
+ * press Done or Back to finish.
+ */
+@Composable
+fun TvTextField(
+    value: String,
+    onChange: (String) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+    password: Boolean = false,
+    number: Boolean = false,
+    leading: Boolean = false,
+    onDone: () -> Unit = {},
+) {
+    val fr = remember { FocusRequester() }
+    val kb = LocalSoftwareKeyboardController.current
+    var editing by remember { mutableStateOf(false) }
+    var focused by remember { mutableStateOf(false) }
+    Box(
+        modifier
+            .height(44.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(C.surface)
+            .border(if (focused) 2.dp else 1.dp, if (focused) Color.White else C.stroke, RoundedCornerShape(12.dp))
+            .padding(horizontal = 14.dp),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (leading) { Icon(Icons.Filled.Search, tint = C.dim, size = 18.dp); Spacer(Modifier.width(8.dp)) }
+            Box(Modifier.fillMaxWidth()) {
+                if (value.isEmpty()) T(placeholder, color = C.dim, size = 15.sp)
+                BasicTextField(
+                    value, onChange,
+                    Modifier
+                        .fillMaxWidth()
+                        .focusRequester(fr)
+                        .onFocusChanged {
+                            focused = it.isFocused
+                            if (it.isFocused) { editing = true }
+                            else editing = false
+                        }
+                        .onPreviewKeyEvent { e ->
+                            // Up/Down leave the field instead of moving the cursor.
+                            if (e.type == KeyEventType.KeyDown && (e.key == Key.DirectionDown || e.key == Key.DirectionUp)) {
+                                kb?.hide(); false
+                            } else if (e.type == KeyEventType.KeyUp && (e.key == Key.DirectionCenter || e.key == Key.Enter)) {
+                                kb?.show(); true
+                            } else false
+                        },
+                    singleLine = true,
+                    textStyle = TextStyle(color = Color.White, fontSize = 15.sp),
+                    cursorBrush = SolidColor(C.cyan),
+                    visualTransformation = if (password) PasswordVisualTransformation() else VisualTransformation.None,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = when { number -> KeyboardType.NumberPassword; password -> KeyboardType.Password; else -> KeyboardType.Text },
+                        imeAction = ImeAction.Done,
+                    ),
+                    keyboardActions = KeyboardActions(onDone = { kb?.hide(); onDone() }),
+                )
+            }
+        }
+    }
+}
+
+/** Left sidebar of groups, used in Live, Guide, Movies and Series. */
+@Composable
+fun CategorySidebar(
+    title: String,
+    categories: List<Category>,
+    selected: String,
+    allId: String,
+    favId: String?,
+    counts: Map<String, Int>?,
+    isLocked: (Category) -> Boolean,
+    onSelect: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    onUnlock: (Category) -> Unit = {},
+) {
+    val state = rememberLazyListState()
+    Column(modifier.width(210.dp).fillMaxHeight().card(radius = 20.dp).padding(vertical = 12.dp)) {
+        Caption(title, Modifier.padding(start = 18.dp, bottom = 8.dp))
+        LazyColumn(state = state, contentPadding = PaddingValues(horizontal = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            item(key = allId) { GroupRow("All", selected == allId, null, false) { onSelect(allId) } }
+            if (favId != null) item(key = favId) { GroupRow("Favorites", selected == favId, null, false, star = true) { onSelect(favId) } }
+            items(categories, key = { it.id }) { c ->
+                val locked = isLocked(c)
+                GroupRow(c.name, selected == c.id, counts?.get(c.id), locked) {
+                    if (locked) onUnlock(c) else onSelect(c.id)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GroupRow(name: String, selected: Boolean, count: Int?, locked: Boolean, star: Boolean = false, onClick: () -> Unit) {
+    Focusable(onClick, Modifier.fillMaxWidth().height(40.dp), selected = selected, radius = 10.dp) { f ->
+        Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (star) { Icon(Icons.Filled.Star, tint = C.warn, size = 14.dp); Spacer(Modifier.width(6.dp)) }
+            T(name, Modifier.weight(1f), size = 14.sp, weight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = if (selected || f) Color.White else Color.White.copy(alpha = 0.75f))
+            if (locked) Icon(Icons.Filled.Lock, tint = C.dim, size = 14.dp)
+            else if (count != null) T("$count", size = 12.sp, color = C.dim)
+        }
+    }
+}
+
+/** Simple popup list for choosing one option (sort, season, settings values). */
+@Composable
+fun ChoiceDialog(title: String, options: List<Pair<String, String>>, selected: String?, onPick: (String) -> Unit, onDismiss: () -> Unit) {
+    Dialog(onDismissRequest = onDismiss) {
+        val first = remember { FocusRequester() }
+        Column(
+            Modifier.width(380.dp).clip(RoundedCornerShape(20.dp)).background(Color(0xFF111633))
+                .border(1.dp, C.stroke, RoundedCornerShape(20.dp)).padding(16.dp)
+        ) {
+            T(title, size = 18.sp, weight = FontWeight.Bold)
+            Spacer(Modifier.height(10.dp))
+            val start = options.indexOfFirst { it.first == selected }.coerceAtLeast(0)
+            LazyColumn(Modifier.height(minOf(options.size * 46, 380).dp), state = rememberLazyListState(maxOf(0, start - 3))) {
+                items(options.size) { i ->
+                    val (id, label) = options[i]
+                    Focusable({ onPick(id); onDismiss() },
+                        Modifier.fillMaxWidth().height(44.dp).then(if (i == start) Modifier.focusRequester(first) else Modifier),
+                        selected = id == selected, radius = 10.dp) {
+                        T(label, Modifier.padding(horizontal = 14.dp), size = 15.sp, weight = if (id == selected) FontWeight.Bold else FontWeight.Normal)
+                    }
+                }
+            }
+        }
+        LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
+    }
+}
+
+/** Asks for the 4-digit parental PIN. */
+@Composable
+fun PinDialog(title: String, onResult: (String?) -> Unit) {
+    var pin by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf(false) }
+    Dialog(onDismissRequest = { onResult(null) }) {
+        val fr = remember { FocusRequester() }
+        Column(
+            Modifier.width(360.dp).clip(RoundedCornerShape(20.dp)).background(Color(0xFF111633))
+                .border(1.dp, C.stroke, RoundedCornerShape(20.dp)).padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            T(title, size = 18.sp, weight = FontWeight.Bold)
+            // Digits from the on-screen number pad.
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                repeat(4) { i ->
+                    Box(Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)).background(C.surfaceHigh), contentAlignment = Alignment.Center) {
+                        T(if (i < pin.length) "●" else "", size = 18.sp)
+                    }
+                }
+            }
+            if (error) T("Wrong PIN", color = C.bad)
+            val keys = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "⌫", "0", "OK")
+            for (row in keys.chunked(3)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (k in row) {
+                        Focusable({
+                            when (k) {
+                                "⌫" -> pin = pin.dropLast(1)
+                                "OK" -> onResult(pin)
+                                else -> if (pin.length < 4) { pin += k; error = false; if (pin.length == 4) onResult(pin) }
+                            }
+                        }, Modifier.size(width = 96.dp, height = 44.dp).then(if (k == "1") Modifier.focusRequester(fr) else Modifier),
+                            radius = 10.dp) {
+                            Box(Modifier.fillMaxSize().background(C.surface), contentAlignment = Alignment.Center) { T(k, size = 17.sp, weight = FontWeight.SemiBold) }
+                        }
+                    }
+                }
+            }
+        }
+        LaunchedEffect(Unit) { runCatching { fr.requestFocus() } }
+    }
+}
+
+/** Ping / quality chip. */
+@Composable
+fun Badge(text: String, color: Color = C.dim) {
+    Box(Modifier.clip(RoundedCornerShape(6.dp)).background(color.copy(alpha = 0.16f)).padding(horizontal = 6.dp, vertical = 2.dp)) {
+        T(text, size = 10.sp, weight = FontWeight.Bold, color = color)
+    }
+}
+
+fun pingColor(ms: Long?): Color = when {
+    ms == null || ms < 0 -> C.bad
+    ms < 300 -> C.good
+    ms < 800 -> C.warn
+    else -> C.bad
+}
+
+@Composable
+fun Centered(text: String, modifier: Modifier = Modifier) {
+    Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) { T(text, color = C.dim, size = 16.sp, maxLines = 3) }
+}
+
+@Composable
+fun SpacerW(w: Dp) = Spacer(Modifier.width(w))
+@Composable
+fun SpacerH(h: Dp) = Spacer(Modifier.height(h))

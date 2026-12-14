@@ -1,0 +1,300 @@
+package app.adamtv.tv.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Sort
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Replay
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.adamtv.tv.data.Category
+import app.adamtv.tv.data.Episode
+import app.adamtv.tv.data.HistoryItem
+import app.adamtv.tv.data.Library
+import app.adamtv.tv.data.Movie
+import app.adamtv.tv.data.MovieInfo
+import app.adamtv.tv.data.Prefs
+import app.adamtv.tv.data.Series
+import app.adamtv.tv.data.SeriesInfo
+import app.adamtv.tv.data.VodStore
+import app.adamtv.tv.data.XtreamApi
+import app.adamtv.tv.data.sortMovies
+import app.adamtv.tv.data.sortOptions
+import app.adamtv.tv.data.sortSeries
+
+private const val ALL = "__all"
+
+/** Starts playback of a movie or episode (records history, asks about resume upstream). */
+typealias PlayVod = (HistoryItem, url: String, startMs: Long) -> Unit
+
+fun metaLine(year: Int, rating: Double): String = listOfNotNull(
+    year.takeIf { it > 0 }?.toString(),
+    rating.takeIf { it > 0 }?.let { "★ %.1f".format(it) },
+).joinToString(" · ")
+
+@Composable
+private fun <T> VodBrowser(
+    store: VodStore<T>,
+    kindLabel: String,
+    sort: String,
+    onSort: (String) -> Unit,
+    filter: (List<T>, String, String, Set<String>) -> List<T>,
+    key: (T) -> String,
+    poster: @Composable (T) -> Unit,
+) {
+    var category by rememberSaveable { mutableStateOf(ALL) }
+    var search by rememberSaveable { mutableStateOf("") }
+    var unlock by remember { mutableStateOf<Category?>(null) }
+    var picking by remember { mutableStateOf(false) }
+    val items by store.items
+    val blocked = remember(store.categories.value, Prefs.hiddenCategories, Prefs.lockedCategories, Prefs.unlocked.value) { store.blockedIds() }
+    val list = remember(items, category, search, sort, blocked) { filter(items, category, search, blocked) }
+    LaunchedEffect(Unit) { store.load() }
+
+    Row(Modifier.fillMaxSize().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        CategorySidebar("Groups", store.visibleCategories(), category, ALL, null, null,
+            isLocked = store::isLocked, onSelect = { category = it }, onUnlock = { unlock = it })
+        Column(Modifier.weight(1f).fillMaxHeight()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TvTextField(search, { search = it }, "Search $kindLabel", Modifier.weight(1f), leading = true)
+                SpacerW(10.dp)
+                Pill(sortOptions.first { it.first == sort }.second, { picking = true }, icon = Icons.AutoMirrored.Filled.Sort)
+            }
+            SpacerH(12.dp)
+            when {
+                store.loading.value -> Centered("Loading $kindLabel…")
+                store.error.value != null -> Centered(store.error.value!!)
+                list.isEmpty() -> Centered("Nothing here")
+                else -> LazyVerticalGrid(
+                    GridCells.Adaptive(132.dp), state = rememberLazyGridState(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(14.dp),
+                    contentPadding = PaddingValues(4.dp),
+                ) {
+                    items(list, key = key) { poster(it) }
+                }
+            }
+        }
+    }
+    if (picking) ChoiceDialog("Sort by", sortOptions, sort, onSort) { picking = false }
+    unlock?.let { c ->
+        PinDialog("Enter PIN to open ${c.name}") { pin ->
+            if (pin != null && Prefs.checkPin(pin)) { Prefs.unlocked.value = true; category = c.id }
+            unlock = null
+        }
+    }
+}
+
+@Composable
+private fun Poster(title: String, image: String, meta: String, progress: Float, onClick: () -> Unit) {
+    Focusable(onClick, Modifier.fillMaxWidth(), radius = 14.dp, focusScale = 1.06f) { f ->
+        Column {
+            Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(12.dp)).background(C.surfaceHigh)) {
+                T(title, Modifier.align(Alignment.Center).padding(8.dp), size = 12.sp, color = C.dim, maxLines = 3)
+                RemoteImage(image, Modifier.fillMaxSize(), ContentScale.Crop, sizePx = 300)
+                if (progress > 0f) GradientBar(progress, Modifier.align(Alignment.BottomCenter).padding(6.dp), height = 3.dp)
+            }
+            Column(Modifier.padding(horizontal = 6.dp, vertical = 6.dp)) {
+                T(title, size = 13.sp, weight = FontWeight.SemiBold, color = if (f) Color.White else Color.White.copy(alpha = 0.85f))
+                if (meta.isNotEmpty()) T(meta, size = 11.sp, color = C.dim)
+            }
+        }
+    }
+}
+
+// MARK: Movies
+
+@Composable
+fun MoviesScreen(api: XtreamApi, store: VodStore<Movie>, play: PlayVod) {
+    var open by remember { mutableStateOf<Movie?>(null) }
+    val history = Library.history
+    open?.let { m -> MovieDetail(api, m, play) { open = null }; return }
+    VodBrowser(
+        store, "movies", Prefs.movieSort, { Prefs.movieSort = it },
+        filter = { items, cat, q, blocked ->
+            var l = if (cat == ALL) items.filter { it.categoryId !in blocked } else items.filter { it.categoryId == cat }
+            if (q.isNotBlank()) l = l.filter { it.name.contains(q.trim(), true) }
+            sortMovies(l.distinctBy { it.id }, Prefs.movieSort)
+        },
+        key = { it.id },
+    ) { m ->
+        val prog = history.firstOrNull { it.key == "movie.${m.id}" }?.takeIf { it.inProgress }?.progress ?: 0f
+        Poster(m.name, m.poster, metaLine(m.year, m.rating), prog) { open = m }
+    }
+}
+
+@Composable
+private fun MovieDetail(api: XtreamApi, m: Movie, play: PlayVod, onBack: () -> Unit) {
+    BackHandler(onBack = onBack)
+    var info by remember { mutableStateOf<MovieInfo?>(null) }
+    LaunchedEffect(m.id) { info = runCatching { api.movieInfo(m.id) }.getOrNull() }
+    val key = "movie.${m.id}"
+    val resume = Library.resumePosition(key)
+    val item = HistoryItem("movie", m.id, m.container, m.name, metaLine(m.year, m.rating), m.poster)
+    val fr = remember { FocusRequester() }
+    Box(Modifier.fillMaxSize()) {
+        info?.backdrop?.takeIf { it.isNotBlank() }?.let {
+            RemoteImage(it, Modifier.fillMaxSize(), ContentScale.Crop, sizePx = 1280)
+            Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(C.bg, C.bg.copy(alpha = 0.85f), C.bg.copy(alpha = 0.4f)))))
+        }
+        Row(Modifier.fillMaxSize().padding(40.dp)) {
+            RemoteImage(m.poster, Modifier.width(220.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(16.dp)), ContentScale.Crop, sizePx = 440)
+            SpacerW(32.dp)
+            Column(Modifier.weight(1f)) {
+                T(m.name, size = 28.sp, weight = FontWeight.Bold, maxLines = 2)
+                SpacerH(6.dp)
+                val i = info
+                T(listOf(metaLine(m.year, m.rating), i?.genre.orEmpty(), i?.duration.orEmpty()).filter { it.isNotBlank() }.joinToString("  ·  "), size = 14.sp, color = C.label)
+                SpacerH(14.dp)
+                T(i?.plot.orEmpty().ifBlank { if (i == null) "Loading details…" else "" }, size = 15.sp, color = Color.White.copy(alpha = 0.85f), maxLines = 6)
+                if (!i?.cast.isNullOrBlank()) { SpacerH(10.dp); T("Cast: ${i!!.cast}", size = 13.sp, color = C.dim, maxLines = 2) }
+                if (!i?.director.isNullOrBlank()) T("Director: ${i!!.director}", size = 13.sp, color = C.dim)
+                SpacerH(24.dp)
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (resume > 0) {
+                        Pill("Resume from ${clock(resume)}", { play(item, api.movieUrl(m), resume) }, Modifier.focusRequester(fr), icon = Icons.Filled.PlayArrow, primary = true)
+                        Pill("Play from start", { play(item, api.movieUrl(m), 0) }, icon = Icons.Filled.Replay)
+                    } else {
+                        Pill("Play", { play(item, api.movieUrl(m), 0) }, Modifier.focusRequester(fr), icon = Icons.Filled.PlayArrow, primary = true)
+                    }
+                }
+            }
+        }
+    }
+    LaunchedEffect(Unit) { runCatching { fr.requestFocus() } }
+}
+
+// MARK: Series
+
+@Composable
+fun SeriesScreen(api: XtreamApi, store: VodStore<Series>, play: PlayVod, openId: String?, onOpened: () -> Unit) {
+    var open by remember { mutableStateOf<Series?>(null) }
+    LaunchedEffect(openId, store.items.value) {
+        if (openId != null) store.items.value.firstOrNull { it.id == openId }?.let { open = it; onOpened() }
+    }
+    open?.let { s -> SeriesDetail(api, s, play) { open = null }; return }
+    VodBrowser(
+        store, "series", Prefs.seriesSort, { Prefs.seriesSort = it },
+        filter = { items, cat, q, blocked ->
+            var l = if (cat == ALL) items.filter { it.categoryId !in blocked } else items.filter { it.categoryId == cat }
+            if (q.isNotBlank()) l = l.filter { it.name.contains(q.trim(), true) }
+            sortSeries(l.distinctBy { it.id }, Prefs.seriesSort)
+        },
+        key = { it.id },
+    ) { s -> Poster(s.name, s.cover, metaLine(s.year, s.rating), 0f) { open = s } }
+}
+
+@Composable
+private fun SeriesDetail(api: XtreamApi, s: Series, play: PlayVod, onBack: () -> Unit) {
+    BackHandler(onBack = onBack)
+    var info by remember { mutableStateOf<SeriesInfo?>(null) }
+    var failed by remember { mutableStateOf(false) }
+    var season by remember { mutableStateOf<Int?>(null) }
+    var picking by remember { mutableStateOf(false) }
+    LaunchedEffect(s.id) {
+        info = runCatching { api.seriesInfo(s.id) }.getOrNull()
+        failed = info == null
+        val seasons = info?.seasons?.keys?.sorted().orEmpty()
+        // Open on the season of the last watched episode, else the first.
+        val last = Library.history.firstOrNull { it.seriesId == s.id }
+        season = seasons.firstOrNull { sn -> info!!.seasons[sn]!!.any { it.id == last?.streamId } } ?: seasons.firstOrNull()
+    }
+    val fr = remember { FocusRequester() }
+    Row(Modifier.fillMaxSize().padding(32.dp)) {
+        Column(Modifier.width(240.dp)) {
+            RemoteImage(s.cover, Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(16.dp)), ContentScale.Crop, sizePx = 480)
+            SpacerH(12.dp)
+            T(s.name, size = 20.sp, weight = FontWeight.Bold, maxLines = 2)
+            T(listOf(metaLine(s.year, s.rating), info?.genre.orEmpty()).filter { it.isNotBlank() }.joinToString(" · "), size = 12.sp, color = C.label, maxLines = 2)
+            SpacerH(8.dp)
+            T(info?.plot?.ifBlank { s.plot } ?: s.plot, size = 12.sp, color = C.dim, maxLines = 7)
+        }
+        SpacerW(28.dp)
+        Column(Modifier.weight(1f)) {
+            val i = info
+            when {
+                failed -> Centered("Couldn't load episodes.")
+                i == null -> Centered("Loading episodes…")
+                i.seasons.isEmpty() -> Centered("No episodes")
+                else -> {
+                    val seasons = i.seasons.keys.sorted()
+                    Pill("Season ${season ?: seasons.first()}  (${seasons.size} seasons)", { picking = true }, Modifier.focusRequester(fr), icon = Icons.Filled.ArrowDropDown)
+                    SpacerH(14.dp)
+                    val eps = i.seasons[season].orEmpty().distinctBy { it.id }
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(eps, key = { it.id }) { e -> EpisodeRow(api, s, e, play) }
+                    }
+                    if (picking) ChoiceDialog("Season", seasons.map { it.toString() to "Season $it  ·  ${i.seasons[it]!!.size} episodes" },
+                        season?.toString(), { season = it.toInt() }) { picking = false }
+                    LaunchedEffect(Unit) { runCatching { fr.requestFocus() } }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EpisodeRow(api: XtreamApi, s: Series, e: Episode, play: PlayVod) {
+    val key = "ep.${e.id}"
+    val h = Library.history.firstOrNull { it.key == key }
+    val resume = Library.resumePosition(key)
+    val item = HistoryItem("episode", e.id, e.container, "${s.name} · S${e.season}E${e.episodeNum}", e.shortTitle,
+        s.cover, seriesId = s.id)
+    var ask by remember { mutableStateOf(false) }
+    Focusable({ if (resume > 0) ask = true else play(item, api.episodeUrl(e), 0) }, Modifier.fillMaxWidth().height(86.dp), radius = 14.dp) {
+        Row(Modifier.fillMaxSize().card(radius = 14.dp).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.width(118.dp).fillMaxHeight().clip(RoundedCornerShape(10.dp)).background(C.surfaceHigh), contentAlignment = Alignment.Center) {
+                T("E${e.episodeNum}", size = 16.sp, weight = FontWeight.Bold, color = C.dim)
+                RemoteImage(e.image, Modifier.fillMaxSize(), ContentScale.Crop, sizePx = 260)
+            }
+            SpacerW(14.dp)
+            Column(Modifier.weight(1f)) {
+                T("${e.episodeNum}. ${e.shortTitle}", size = 15.sp, weight = FontWeight.SemiBold)
+                if (e.plot.isNotBlank()) T(e.plot, size = 12.sp, color = C.dim, maxLines = 2)
+                if (h != null && h.progress > 0f) { SpacerH(5.dp); GradientBar(h.progress, Modifier.width(220.dp)) }
+            }
+            if (e.durationSecs > 0) T("${e.durationSecs / 60} min", size = 12.sp, color = C.dim)
+        }
+    }
+    if (ask) ChoiceDialog(
+        e.shortTitle, listOf("resume" to "Resume from ${clock(resume)}", "start" to "Play from start"), "resume",
+        { play(item, api.episodeUrl(e), if (it == "resume") resume else 0) },
+    ) { ask = false }
+}
