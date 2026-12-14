@@ -2,6 +2,7 @@ import SwiftUI
 
 struct LoginView: View {
     @EnvironmentObject var session: Session
+    @State private var name = ""
     @State private var server = ""
     @State private var username = ""
     @State private var password = ""
@@ -18,6 +19,7 @@ struct LoginView: View {
             }
 
             VStack(spacing: 12) {
+                field("Playlist name (optional)", text: $name)
                 field("Server URL  (http://host:port)", text: $server)
                 field("Username", text: $username)
                 SecureField("Password", text: $password)
@@ -45,6 +47,9 @@ struct LoginView: View {
 
             Text("Your login is stored only in this Mac's Keychain.")
                 .font(.caption).foregroundStyle(Theme.textDim)
+            if session.addingAccount {
+                Button("Cancel") { session.addingAccount = false }.buttonStyle(.plain).foregroundStyle(Theme.accent)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -60,7 +65,7 @@ struct LoginView: View {
         guard !busy else { return }
         busy = true; error = nil
         Task {
-            do { try await session.signIn(Credentials(server: server, username: username, password: password)) }
+            do { try await session.signIn(Credentials(server: server, username: username, password: password), name: name) }
             catch { self.error = error.localizedDescription }
             busy = false
         }

@@ -3,6 +3,7 @@ import SwiftUI
 struct LiveView: View {
     @ObservedObject var store: LiveStore
     @EnvironmentObject var library: Library
+    @EnvironmentObject var settings: AppSettings
     @State private var selection: String?
     @State private var zapTask: Task<Void, Never>?
     @State private var expanded = false
@@ -12,12 +13,13 @@ struct LiveView: View {
         let list = store.visible(favorites: library.favorites)
         VStack(alignment: .leading, spacing: 0) {
             if !expanded {
-                header(list)
-                chips.padding(.top, 14).padding(.bottom, 16)
+                header(list).padding(.bottom, 16)
             }
-            HStack(alignment: .top, spacing: 20) {
+            HStack(alignment: .top, spacing: 16) {
                 if !expanded {
-                    channelList(list).frame(width: 400)
+                    CategorySidebar(items: sidebarItems, selected: $store.selectedCategory)
+                        .frame(width: 210)
+                    channelList(list).frame(width: 370)
                 }
                 VStack(spacing: 16) {
                     playerPane(list)
@@ -45,7 +47,7 @@ struct LiveView: View {
             guard let id, let ch = store.channels.first(where: { $0.id == id }) else { return }
             zapTask?.cancel()
             zapTask = Task {
-                try? await Task.sleep(for: .milliseconds(250))
+                try? await Task.sleep(for: .milliseconds(settings.zapDelay))
                 if !Task.isCancelled { store.play(ch) }
             }
         }
@@ -106,16 +108,16 @@ struct LiveView: View {
         }
     }
 
-    private var chips: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                Chip(title: "All channels", selected: store.selectedCategory == LiveStore.allId) { store.selectedCategory = LiveStore.allId }
-                Chip(title: "★ Favorites", selected: store.selectedCategory == LiveStore.favId) { store.selectedCategory = LiveStore.favId }
-                ForEach(store.categories) { c in
-                    Chip(title: c.name, selected: store.selectedCategory == c.id) { store.selectedCategory = c.id }
-                }
-            }
+    private var sidebarItems: [CategorySidebar.Item] {
+        var items: [CategorySidebar.Item] = [
+            .init(id: LiveStore.allId, name: "All channels", count: store.channels.count, icon: "square.grid.2x2"),
+            .init(id: LiveStore.favId, name: "Favorites", count: library.favorites.count, icon: "star.fill"),
+        ]
+        let counts = Dictionary(grouping: store.channels, by: \.categoryId).mapValues(\.count)
+        items += store.visibleCategories.map {
+            .init(id: $0.id, name: $0.name, count: counts[$0.id], locked: store.isLocked($0))
         }
+        return items
     }
 
     // MARK: Channels
@@ -201,6 +203,7 @@ struct LiveView: View {
 }
 
 struct ChannelRow: View {
+    @EnvironmentObject var settings: AppSettings
     let channel: Channel
     let epg: [Programme]?
     let playing: Bool
@@ -211,13 +214,15 @@ struct ChannelRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            RemoteImage(url: channel.logo, maxPixel: 96)
-                .padding(4)
-                .frame(width: 50, height: 38)
-                .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 9))
+            if settings.showLogos {
+                RemoteImage(url: channel.logo, maxPixel: 96)
+                    .padding(4)
+                    .frame(width: 50, height: 38)
+                    .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 9))
+            }
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
-                    if !channel.num.isEmpty, channel.num != "0" {
+                    if settings.showNumbers, !channel.num.isEmpty, channel.num != "0" {
                         Text(channel.num).font(.system(size: 13, weight: .semibold).monospacedDigit())
                             .foregroundStyle(.white.opacity(0.35))
                     }
@@ -226,15 +231,17 @@ struct ChannelRow: View {
                 }
                 if let now = epg?.first {
                     Text(now.title).lineLimit(1).font(.system(size: 12)).foregroundStyle(Theme.textDim)
-                    GradientBar(value: now.progress).padding(.top, 3)
+                    if settings.showProgress { GradientBar(value: now.progress).padding(.top, 3) }
                 } else {
                     Text(" ").font(.system(size: 12))
                 }
             }
             Spacer(minLength: 0)
-            VStack(alignment: .trailing, spacing: 4) {
-                if let q = quality, q.hasVideo { QualityBadge(stats: q) }
-                if let ping { PingBadge(ms: ping) }
+            if settings.showBadges {
+                VStack(alignment: .trailing, spacing: 4) {
+                    if let q = quality, q.hasVideo { QualityBadge(stats: q) }
+                    if let ping { PingBadge(ms: ping) }
+                }
             }
             if playing {
                 Image(systemName: "waveform").foregroundStyle(Theme.cyan).symbolEffect(.variableColor.iterative)
@@ -251,7 +258,6 @@ struct ChannelRow: View {
 /// Now / Next / Later cards under the player.
 struct ScheduleCards: View {
     let epg: [Programme]
-    private static let time: DateFormatter = { let f = DateFormatter(); f.timeStyle = .short; return f }()
 
     var body: some View {
         if epg.isEmpty {
@@ -261,13 +267,13 @@ struct ScheduleCards: View {
         } else {
             HStack(alignment: .top, spacing: 14) {
                 if let now = epg.first {
-                    card(label: "NOW · \(Self.time.string(from: now.start)) – \(Self.time.string(from: now.end))",
+                    card(label: "NOW · \(Fmt.time(now.start)) – \(Fmt.time(now.end))",
                          p: now, showDescription: true, highlighted: true)
                         .frame(maxWidth: .infinity)
                         .layoutPriority(1)
                 }
                 ForEach(Array(epg.dropFirst().prefix(2).enumerated()), id: \.element.id) { i, p in
-                    card(label: "\(i == 0 ? "NEXT" : "LATER") · \(Self.time.string(from: p.start))",
+                    card(label: "\(i == 0 ? "NEXT" : "LATER") · \(Fmt.time(p.start))",
                          p: p, showDescription: false, highlighted: false)
                         .frame(maxWidth: 260)
                 }

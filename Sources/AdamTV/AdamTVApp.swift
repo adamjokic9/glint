@@ -8,17 +8,23 @@ struct AdamTVApp: App {
         WindowGroup {
             RootView()
                 .environmentObject(session)
+                .environmentObject(AppSettings.shared)
                 .frame(minWidth: 960, minHeight: 600)
                 .preferredColorScheme(.dark)
         }
         .windowStyle(.hiddenTitleBar)
         .commands {
-            CommandGroup(after: .appSettings) {
-                Button("Sign Out") { session.signOut() }
+            CommandGroup(replacing: .appSettings) {
+                Button("Settings…") { NotificationCenter.default.post(name: .openSettings, object: nil) }
+                    .keyboardShortcut(",", modifiers: .command)
                     .disabled(session.api == nil)
             }
         }
     }
+}
+
+extension Notification.Name {
+    static let openSettings = Notification.Name("AdamTV.openSettings")
 }
 
 struct RootView: View {
@@ -26,7 +32,7 @@ struct RootView: View {
 
     var body: some View {
         Group {
-            if let api = session.api {
+            if let api = session.api, !session.addingAccount {
                 MainView(api: api)
                     .id(api.credentials.username + api.credentials.server)
             } else {

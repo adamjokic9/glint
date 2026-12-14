@@ -225,8 +225,10 @@ struct Programme: Decodable, Identifiable, Hashable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        let s = Double(c.flex(.start_timestamp)) ?? 0
-        let e = Double(c.flex(.stop_timestamp)) ?? 0
+        // Optional guide time shift from Settings (hours).
+        let shift = UserDefaults.standard.double(forKey: "epgShiftHours") * 3600
+        let s = (Double(c.flex(.start_timestamp)) ?? 0) + shift
+        let e = (Double(c.flex(.stop_timestamp)) ?? 0) + shift
         start = Date(timeIntervalSince1970: s)
         end = Date(timeIntervalSince1970: e)
         id = c.flex(.id) + "-" + String(Int(s))

@@ -8,11 +8,17 @@ final class ImageLoader {
     static let shared = ImageLoader()
     private let memory = NSCache<NSURL, NSImage>()
     private let session: URLSession
+    private let urlCache = URLCache(memoryCapacity: 16 << 20, diskCapacity: 200 << 20)
+
+    func clear() {
+        memory.removeAllObjects()
+        urlCache.removeAllCachedResponses()
+    }
 
     init() {
         memory.countLimit = 600
         let cfg = URLSessionConfiguration.default
-        cfg.urlCache = URLCache(memoryCapacity: 16 << 20, diskCapacity: 200 << 20)
+        cfg.urlCache = urlCache
         cfg.requestCachePolicy = .returnCacheDataElseLoad
         cfg.timeoutIntervalForRequest = 15
         session = URLSession(configuration: cfg)

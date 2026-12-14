@@ -144,7 +144,10 @@ struct XtreamAPI {
     }
 
     /// MPEG-TS is the format every Xtream panel serves for live; mpv plays it directly.
-    func liveURL(_ ch: Channel, format: String = "ts") -> URL { streamURL("live", ch.id, format) }
+    func liveURL(_ ch: Channel) -> URL {
+        let f = UserDefaults.standard.string(forKey: "streamFormat") ?? "ts"
+        return streamURL("live", ch.id, f == "m3u8" ? "m3u8" : "ts")
+    }
     func movieURL(_ m: Movie) -> URL { streamURL("movie", m.id, m.container) }
     func episodeURL(_ e: Episode) -> URL { streamURL("series", e.id, e.container) }
 }

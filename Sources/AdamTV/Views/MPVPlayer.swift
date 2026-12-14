@@ -39,6 +39,9 @@ final class MPVPlayer: ObservableObject {
         opt("audio-client-name", "AdamTV")
         opt("subs-fallback", "yes")
         mpv_initialize(handle)
+        volume = AppSettings.shared.defaultVolume
+        var v = volume
+        mpv_set_property(handle, "volume", MPV_FORMAT_DOUBLE, &v)
 
         mpv_observe_property(handle, 1, "time-pos", MPV_FORMAT_DOUBLE)
         mpv_observe_property(handle, 2, "duration", MPV_FORMAT_DOUBLE)
@@ -71,7 +74,33 @@ final class MPVPlayer: ObservableObject {
 
     // MARK: Control
 
+    /// Applies the Player settings; called before every stream so changes take effect right away.
+    private func applySettings() {
+        let st = AppSettings.shared
+        prop("hwdec", st.hardwareDecoding ? "auto-safe" : "no")
+        prop("cache-secs", String(st.bufferSeconds))
+        prop("demuxer-readahead-secs", String(st.bufferSeconds))
+        prop("deinterlace", st.deinterlace == "on" ? "yes" : "no")
+        switch st.aspect {
+        case "16:9", "4:3", "21:9":
+            prop("keepaspect", "yes"); prop("panscan", "0"); prop("video-aspect-override", st.aspect)
+        case "stretch":
+            prop("keepaspect", "no"); prop("panscan", "0"); prop("video-aspect-override", "no")
+        case "zoom":
+            prop("keepaspect", "yes"); prop("panscan", "1.0"); prop("video-aspect-override", "no")
+        default:
+            prop("keepaspect", "yes"); prop("panscan", "0"); prop("video-aspect-override", "no")
+        }
+        prop("alang", st.audioLanguage)
+        prop("slang", st.subtitleLanguage)
+        prop("sid", st.subtitlesOn ? "auto" : "no")
+        prop("user-agent", st.userAgent.isEmpty ? "AdamTV/1.0" : st.userAgent)
+    }
+
+    private func prop(_ name: String, _ value: String) { mpv_set_property_string(handle, name, value) }
+
     func load(_ url: URL, start: Double = 0) {
+        applySettings()
         error = nil
         position = 0; duration = 0
         stats = StreamStats()

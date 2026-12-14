@@ -25,29 +25,47 @@ struct PosterCard: View {
     }
 }
 
-struct CategoryBar: View {
+/// Title + search on top, group sidebar on the left, content on the right.
+struct BrowseLayout<Content: View>: View {
+    let title: String
+    let kind: String            // "vod" or "series"
     let categories: [Category]
+    let counts: [String: Int]
+    let total: Int
     @Binding var selected: String
     @Binding var search: String
-    let title: String
+    @ViewBuilder var content: () -> Content
+    @EnvironmentObject var settings: AppSettings
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 18) {
                 Text(title).font(.system(size: 30, weight: .heavy)).tracking(-0.5)
                 SearchField(placeholder: "Search \(title.lowercased())", text: $search).frame(maxWidth: 460)
                 Spacer()
             }
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    Chip(title: "All", selected: selected.isEmpty) { selected = "" }
-                    ForEach(categories) { c in
-                        Chip(title: c.name, selected: selected == c.id) { selected = c.id }
-                    }
-                }
+            .frame(height: 50)
+            HStack(alignment: .top, spacing: 16) {
+                CategorySidebar(items: items, selected: $selected).frame(width: 210)
+                content().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .padding(.horizontal, 24).padding(.top, 32).padding(.bottom, 8)
+        .padding(.horizontal, 20).padding(.top, 32).padding(.bottom, 16)
+    }
+
+    private var items: [CategorySidebar.Item] {
+        [.init(id: "", name: "All", count: total, icon: "square.grid.2x2")]
+        + categories.filter { !settings.isHidden(kind + ":" + $0.id) }.map {
+            .init(id: $0.id, name: $0.name, count: counts[$0.id],
+                  locked: settings.isLocked(kind + ":" + $0.id, name: $0.name))
+        }
+    }
+}
+
+extension AppSettings {
+    /// Category ids hidden or PIN-locked right now, for "All" lists.
+    func blocked(_ kind: String, _ cats: [Category]) -> Set<String> {
+        Set(cats.filter { isHidden(kind + ":" + $0.id) || isLocked(kind + ":" + $0.id, name: $0.name) }.map(\.id))
     }
 }
 
@@ -84,8 +102,8 @@ struct VODPlayer: View {
         .background {
             Group {
                 Button("") { player.togglePause() }.keyboardShortcut(.space, modifiers: [])
-                Button("") { player.seek(by: -10) }.keyboardShortcut(.leftArrow, modifiers: [])
-                Button("") { player.seek(by: 30) }.keyboardShortcut(.rightArrow, modifiers: [])
+                Button("") { player.seek(by: -Double(AppSettings.shared.seekBack)) }.keyboardShortcut(.leftArrow, modifiers: [])
+                Button("") { player.seek(by: Double(AppSettings.shared.seekForward)) }.keyboardShortcut(.rightArrow, modifiers: [])
                 Button("") { NSApp.keyWindow?.toggleFullScreen(nil) }.keyboardShortcut("f", modifiers: [])
             }
             .opacity(0)
@@ -129,6 +147,7 @@ struct PlayRequest: Identifiable {
 struct MoviesView: View {
     let api: XtreamAPI
     @EnvironmentObject var library: Library
+    @EnvironmentObject var settings: AppSettings
     @State private var categories: [Category] = []
     @State private var movies: [Movie] = []
     @State private var category = ""
@@ -139,16 +158,19 @@ struct MoviesView: View {
     private var cacheKey: String { "vod-" + api.credentials.username + "-" + api.credentials.server }
 
     var body: some View {
+        let blocked = settings.blocked("vod", categories)
         let shown = movies.filter {
-            (category.isEmpty || $0.categoryId == category) &&
+            (category.isEmpty ? !blocked.contains($0.categoryId) : $0.categoryId == category) &&
             (search.isEmpty || $0.name.localizedCaseInsensitiveContains(search))
         }
-        VStack(spacing: 0) {
-            CategoryBar(categories: categories, selected: $category, search: $search, title: "Movies")
+        BrowseLayout(title: "Movies", kind: "vod", categories: categories,
+                     counts: Dictionary(grouping: movies, by: \.categoryId).mapValues(\.count),
+                     total: movies.count, selected: $category, search: $search) {
             ScrollView {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 170), spacing: 20)], spacing: 24) {
                     ForEach(shown) { m in
                         Button {
+                            if ExternalPlayer.openIfPreferred(api.movieURL(m)) { return }
                             playback.request = PlayRequest(url: api.movieURL(m), item: HistoryItem(
                                 kind: .movie, streamId: m.id, ext: m.container, title: m.name, subtitle: "Movie", image: m.poster))
                         } label: {
@@ -158,7 +180,7 @@ struct MoviesView: View {
                         .buttonStyle(.plain)
                     }
                 }
-                .padding(24)
+                .padding(.horizontal, 8).padding(.vertical, 10)
             }
         }
         .overlay { if movies.isEmpty && error == nil { ProgressView() } }
@@ -186,6 +208,7 @@ struct CachedSeries: Codable { let categories: [Category]; let series: [Series] 
 struct SeriesView: View {
     let api: XtreamAPI
     @EnvironmentObject var library: Library
+    @EnvironmentObject var settings: AppSettings
     @State private var categories: [Category] = []
     @State private var items: [Series] = []
     @State private var category = ""
@@ -196,16 +219,18 @@ struct SeriesView: View {
     private var cacheKey: String { "series-" + api.credentials.username + "-" + api.credentials.server }
 
     var body: some View {
+        let blocked = settings.blocked("series", categories)
         let shown = items.filter {
-            (category.isEmpty || $0.categoryId == category) &&
+            (category.isEmpty ? !blocked.contains($0.categoryId) : $0.categoryId == category) &&
             (search.isEmpty || $0.name.localizedCaseInsensitiveContains(search))
         }
         Group {
             if let s = open {
                 SeriesDetail(api: api, series: s) { open = nil }
             } else {
-                VStack(spacing: 0) {
-                    CategoryBar(categories: categories, selected: $category, search: $search, title: "Series")
+                BrowseLayout(title: "Series", kind: "series", categories: categories,
+                             counts: Dictionary(grouping: items, by: \.categoryId).mapValues(\.count),
+                             total: items.count, selected: $category, search: $search) {
                     ScrollView {
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 170), spacing: 20)], spacing: 24) {
                             ForEach(shown) { s in
@@ -215,7 +240,7 @@ struct SeriesView: View {
                                 .buttonStyle(.plain)
                             }
                         }
-                        .padding(24)
+                        .padding(.horizontal, 8).padding(.vertical, 10)
                     }
                 }
                 .overlay { if items.isEmpty && error == nil { ProgressView() } }
@@ -279,6 +304,7 @@ struct SeriesDetail: View {
                 ForEach(info?.seasons[season] ?? []) { ep in
                     let key = "ep." + ep.id
                     Button {
+                        if ExternalPlayer.openIfPreferred(api.episodeURL(ep)) { return }
                         playback.request = PlayRequest(url: api.episodeURL(ep), item: HistoryItem(
                             kind: .episode, streamId: ep.id, ext: ep.container, title: series.name,
                             subtitle: "S\(ep.season) E\(ep.episodeNum) · \(ep.shortTitle)", image: series.cover))

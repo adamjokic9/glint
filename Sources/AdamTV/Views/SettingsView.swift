@@ -1,0 +1,475 @@
+import SwiftUI
+import AppKit
+
+/// Settings tab: everything you'd find in the settings of TiviMate / IPTV Smarters, in AdamTV's style.
+struct SettingsView: View {
+    let api: XtreamAPI
+    @ObservedObject var live: LiveStore
+    @EnvironmentObject var settings: AppSettings
+    @EnvironmentObject var session: Session
+    @EnvironmentObject var library: Library
+    @State private var pane = "playlists"
+
+    private let panes: [CategorySidebar.Item] = [
+        .init(id: "playlists", name: "Playlists", icon: "list.bullet.rectangle"),
+        .init(id: "general", name: "General", icon: "gearshape"),
+        .init(id: "live", name: "Live TV", icon: "dot.radiowaves.left.and.right"),
+        .init(id: "groups", name: "Groups", icon: "square.stack.3d.up"),
+        .init(id: "guide", name: "TV Guide", icon: "calendar.day.timeline.left"),
+        .init(id: "player", name: "Player", icon: "play.rectangle"),
+        .init(id: "parental", name: "Parental Control", icon: "lock.shield"),
+        .init(id: "storage", name: "Storage", icon: "internaldrive"),
+        .init(id: "about", name: "About", icon: "info.circle"),
+    ]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Settings").font(.system(size: 30, weight: .heavy)).tracking(-0.5).frame(height: 50)
+            HStack(alignment: .top, spacing: 16) {
+                CategorySidebar(items: panes, selected: $pane).frame(width: 210)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 18) {
+                        switch pane {
+                        case "playlists": PlaylistsPane(live: live)
+                        case "general": GeneralPane()
+                        case "live": LivePane()
+                        case "groups": GroupsPane(api: api, live: live)
+                        case "guide": GuidePane(live: live)
+                        case "player": PlayerPane()
+                        case "parental": ParentalPane()
+                        case "storage": StoragePane(live: live)
+                        default: AboutPane()
+                        }
+                    }
+                    .frame(maxWidth: 760, alignment: .leading)
+                    .padding(.bottom, 30)
+                }
+                .scrollIndicators(.never)
+            }
+        }
+        .padding(.horizontal, 20).padding(.top, 32).padding(.bottom, 16)
+    }
+}
+
+// MARK: - Building blocks
+
+struct SettingsCard<Content: View>: View {
+    let title: String
+    var footer: String? = nil
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title.uppercased()).font(.system(size: 11, weight: .heavy)).tracking(0.6).foregroundStyle(Theme.label)
+                .padding(.leading, 4)
+            VStack(spacing: 0) { content() }
+                .card(radius: 16)
+            if let footer {
+                Text(footer).font(.caption).foregroundStyle(Theme.textDim).padding(.horizontal, 4)
+            }
+        }
+    }
+}
+
+struct SettingRow<Control: View>: View {
+    let title: String
+    var detail: String? = nil
+    var last = false
+    @ViewBuilder var control: () -> Control
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 16) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.system(size: 13.5, weight: .medium))
+                    if let detail { Text(detail).font(.caption).foregroundStyle(Theme.textDim) }
+                }
+                Spacer(minLength: 12)
+                control()
+            }
+            .padding(.horizontal, 16).padding(.vertical, 12)
+            if !last { Divider().overlay(Theme.stroke).padding(.leading, 16) }
+        }
+    }
+}
+
+private func menu<T: Hashable>(_ sel: Binding<T>, _ options: [(T, String)]) -> some View {
+    Picker("", selection: sel) {
+        ForEach(options, id: \.0) { Text($0.1).tag($0.0) }
+    }
+    .labelsHidden().pickerStyle(.menu).fixedSize()
+}
+
+// MARK: - Playlists
+
+private struct PlaylistsPane: View {
+    @ObservedObject var live: LiveStore
+    @EnvironmentObject var settings: AppSettings
+    @EnvironmentObject var session: Session
+    @State private var renaming: String?
+    @State private var newName = ""
+    @State private var refreshing = false
+
+    var body: some View {
+        SettingsCard(title: "Playlists", footer: "Each playlist is an Xtream Codes login. Logins are kept in your Mac's Keychain.") {
+            ForEach(Array(session.accounts.enumerated()), id: \.element.id) { i, acc in
+                SettingRow(title: acc.name, detail: "\(acc.credentials.username) · \(URL(string: acc.credentials.server)?.host ?? acc.credentials.server)",
+                           last: i == session.accounts.count - 1) {
+                    HStack(spacing: 10) {
+                        if renaming == acc.id {
+                            TextField("Name", text: $newName).textFieldStyle(.roundedBorder).frame(width: 160)
+                                .onSubmit { session.rename(acc.id, to: newName); renaming = nil }
+                        }
+                        if acc.id == session.activeId {
+                            Text("Active").font(.caption.weight(.bold))
+                                .padding(.horizontal, 8).padding(.vertical, 3)
+                                .background(Theme.gradient, in: Capsule())
+                        } else {
+                            Button("Switch") { session.switchTo(acc.id) }
+                        }
+                        Menu {
+                            Button("Rename") { newName = acc.name; renaming = acc.id }
+                            Button("Remove", role: .destructive) { session.remove(acc.id) }
+                        } label: { Image(systemName: "ellipsis.circle") }
+                        .menuStyle(.borderlessButton).fixedSize()
+                    }
+                }
+            }
+        }
+        Button { session.addingAccount = true } label: {
+            Label("Add playlist", systemImage: "plus").padding(.horizontal, 14).frame(height: 36)
+                .background(Theme.gradient, in: RoundedRectangle(cornerRadius: 10))
+        }
+        .buttonStyle(.plain)
+
+        SettingsCard(title: "Updating") {
+            SettingRow(title: "Update playlist on startup", detail: "Off opens instantly from the last saved lists.") {
+                Toggle("", isOn: $settings.refreshOnStart).labelsHidden().toggleStyle(.switch)
+            }
+            SettingRow(title: "Update automatically", detail: "While the app is open.") {
+                menu($settings.refreshHours, [(0, "Never"), (1, "Every hour"), (3, "Every 3 hours"), (6, "Every 6 hours"), (12, "Every 12 hours"), (24, "Every day")])
+            }
+            SettingRow(title: "Update now", last: true) {
+                Button(refreshing ? "Updating…" : "Update") {
+                    refreshing = true
+                    Task { await live.load(force: true); refreshing = false }
+                }
+                .disabled(refreshing)
+            }
+        }
+    }
+}
+
+// MARK: - General
+
+private struct GeneralPane: View {
+    @EnvironmentObject var settings: AppSettings
+
+    var body: some View {
+        SettingsCard(title: "Startup") {
+            SettingRow(title: "Open on") {
+                menu($settings.startupScreen, [("live", "Live TV"), ("guide", "TV Guide"), ("movies", "Movies"), ("series", "Series"), ("history", "History")])
+            }
+            SettingRow(title: "Play last channel on startup", last: true) {
+                Toggle("", isOn: $settings.autoplayLast).labelsHidden().toggleStyle(.switch)
+            }
+        }
+        SettingsCard(title: "Clock") {
+            SettingRow(title: "Time format", last: true) {
+                menu($settings.timeFormat, [("system", "System"), ("h12", "12-hour (9:30 PM)"), ("h24", "24-hour (21:30)")])
+            }
+        }
+    }
+}
+
+// MARK: - Live TV
+
+private struct LivePane: View {
+    @EnvironmentObject var settings: AppSettings
+
+    var body: some View {
+        SettingsCard(title: "Streams", footer: "MPEG-TS works with every provider. HLS can be steadier on weak connections if your provider supports it.") {
+            SettingRow(title: "Stream format") {
+                menu($settings.streamFormat, [("ts", "MPEG-TS (.ts)"), ("m3u8", "HLS (.m3u8)")])
+            }
+            SettingRow(title: "Channel switch delay", detail: "Pause before a channel opens while browsing with ↑ ↓.", last: true) {
+                menu($settings.zapDelay, [(0, "None"), (150, "Short"), (250, "Normal"), (500, "Long"), (800, "Very long")])
+            }
+        }
+        SettingsCard(title: "Channel list") {
+            SettingRow(title: "Sort channels") {
+                menu($settings.channelSort, [("provider", "Provider order"), ("number", "Channel number"), ("name", "Name (A–Z)")])
+            }
+            SettingRow(title: "Show channel numbers") { Toggle("", isOn: $settings.showNumbers).labelsHidden().toggleStyle(.switch) }
+            SettingRow(title: "Show channel logos") { Toggle("", isOn: $settings.showLogos).labelsHidden().toggleStyle(.switch) }
+            SettingRow(title: "Show programme progress") { Toggle("", isOn: $settings.showProgress).labelsHidden().toggleStyle(.switch) }
+            SettingRow(title: "Show quality and ping badges", last: true) { Toggle("", isOn: $settings.showBadges).labelsHidden().toggleStyle(.switch) }
+        }
+    }
+}
+
+// MARK: - Groups (hide / reorder / lock)
+
+private struct GroupsPane: View {
+    let api: XtreamAPI
+    @ObservedObject var live: LiveStore
+    @EnvironmentObject var settings: AppSettings
+    @State private var kind = "live"
+    @State private var vod: [Category] = []
+    @State private var series: [Category] = []
+
+    var body: some View {
+        Picker("", selection: $kind) {
+            Text("Live TV").tag("live"); Text("Movies").tag("vod"); Text("Series").tag("series")
+        }
+        .pickerStyle(.segmented).labelsHidden().frame(width: 320)
+
+        let cats: [Category] = kind == "live" ? settings.ordered(live.categories) : (kind == "vod" ? vod : series)
+        SettingsCard(title: "Groups", footer: kind == "live"
+                     ? "Drag to reorder. The eye hides a group everywhere; the lock puts it behind your PIN."
+                     : "The eye hides a group everywhere; the lock puts it behind your PIN.") {
+            HStack {
+                Button("Show all") { for c in cats { settings.hiddenCategories.remove(kind + ":" + c.id) } }
+                Button("Hide all") { for c in cats { settings.hiddenCategories.insert(kind + ":" + c.id) } }
+                Spacer()
+                if kind == "live" && !settings.categoryOrder.isEmpty {
+                    Button("Reset order") { settings.categoryOrder = [] }
+                }
+            }
+            .buttonStyle(.plain).foregroundStyle(Theme.accent).font(.callout)
+            .padding(.horizontal, 16).padding(.vertical, 10)
+            Divider().overlay(Theme.stroke)
+            List {
+                ForEach(cats) { c in groupRow(c) }
+                    .onMove { from, to in
+                        guard kind == "live" else { return }
+                        var ids = cats.map { "live:" + $0.id }
+                        ids.move(fromOffsets: from, toOffset: to)
+                        settings.categoryOrder = ids
+                    }
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .frame(height: 460)
+        }
+        .task {
+            if let c = try? await api.vodCategories() { vod = c }
+            if let c = try? await api.seriesCategories() { series = c }
+        }
+    }
+
+    private func groupRow(_ c: Category) -> some View {
+        let key = kind + ":" + c.id
+        let hidden = settings.hiddenCategories.contains(key)
+        let locked = settings.lockedCategories.contains(key) || (settings.lockAdult && AppSettings.looksAdult(c.name))
+        return HStack(spacing: 12) {
+            if kind == "live" { Image(systemName: "line.3.horizontal").foregroundStyle(Theme.textDim) }
+            Text(c.name).lineLimit(1).foregroundStyle(hidden ? Theme.textDim : .white)
+            Spacer()
+            Button {
+                if locked { settings.lockedCategories.remove(key) } else { settings.lockedCategories.insert(key) }
+            } label: {
+                Image(systemName: locked ? "lock.fill" : "lock.open").foregroundStyle(locked ? Theme.cyan : Theme.textDim)
+            }
+            .buttonStyle(.plain)
+            .disabled(!settings.hasPIN)
+            .help(settings.hasPIN ? "Lock behind PIN" : "Set a PIN under Parental Control first")
+            Button {
+                if hidden { settings.hiddenCategories.remove(key) } else { settings.hiddenCategories.insert(key) }
+            } label: {
+                Image(systemName: hidden ? "eye.slash" : "eye").foregroundStyle(hidden ? Theme.textDim : .white)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.vertical, 4)
+        .listRowBackground(Color.clear)
+    }
+}
+
+// MARK: - Guide
+
+private struct GuidePane: View {
+    @ObservedObject var live: LiveStore
+    @EnvironmentObject var settings: AppSettings
+
+    var body: some View {
+        SettingsCard(title: "TV Guide", footer: "Use the time shift if guide times are off by a few hours compared with what's on.") {
+            SettingRow(title: "Guide time shift", detail: shiftText) {
+                Stepper("", value: $settings.epgShiftHours, in: -12...12, step: 0.5).labelsHidden()
+                    .onChange(of: settings.epgShiftHours) { _, _ in live.resetEPG() }
+            }
+            SettingRow(title: "Hours shown in the guide") {
+                menu($settings.guideHours, [(2, "2 hours"), (3, "3 hours"), (4, "4 hours"), (6, "6 hours")])
+            }
+            SettingRow(title: "Reload guide data", last: true) {
+                Button("Reload") { live.resetEPG() }
+            }
+        }
+    }
+
+    private var shiftText: String {
+        let h = settings.epgShiftHours
+        if h == 0 { return "No shift" }
+        return (h > 0 ? "+" : "") + (h == h.rounded() ? String(Int(h)) : String(h)) + " hours"
+    }
+}
+
+// MARK: - Player
+
+private struct PlayerPane: View {
+    @EnvironmentObject var settings: AppSettings
+    private let langs: [(String, String)] = [("", "Default"), ("eng", "English"), ("fre,fra", "French"), ("spa", "Spanish"),
+        ("ger,deu", "German"), ("ita", "Italian"), ("por", "Portuguese"), ("ara", "Arabic"), ("srp,hrv,bos", "Serbian / Croatian / Bosnian"),
+        ("tur", "Turkish"), ("pol", "Polish"), ("dut,nld", "Dutch"), ("hin", "Hindi")]
+
+    var body: some View {
+        SettingsCard(title: "Playback", footer: "Changes apply the next time a stream opens.") {
+            SettingRow(title: "Hardware decoding", detail: "Uses the Mac's video chip. Turn off if you see glitches.") {
+                Toggle("", isOn: $settings.hardwareDecoding).labelsHidden().toggleStyle(.switch)
+            }
+            SettingRow(title: "Buffer size", detail: "More buffer means fewer stalls but slower start.") {
+                menu($settings.bufferSeconds, [(2, "2 seconds"), (5, "5 seconds"), (10, "10 seconds"), (20, "20 seconds"), (30, "30 seconds"), (60, "60 seconds")])
+            }
+            SettingRow(title: "Deinterlacing", detail: "Smooths older broadcast (interlaced) channels.") {
+                menu($settings.deinterlace, [("auto", "Off"), ("on", "On")])
+            }
+            SettingRow(title: "Aspect ratio", last: true) {
+                menu($settings.aspect, [("auto", "Original"), ("16:9", "16:9"), ("4:3", "4:3"), ("21:9", "21:9"), ("stretch", "Stretch to fill"), ("zoom", "Zoom to fill")])
+            }
+        }
+        SettingsCard(title: "Audio & subtitles") {
+            SettingRow(title: "Preferred audio language") { menu($settings.audioLanguage, langs) }
+            SettingRow(title: "Preferred subtitle language") { menu($settings.subtitleLanguage, langs) }
+            SettingRow(title: "Show subtitles by default") { Toggle("", isOn: $settings.subtitlesOn).labelsHidden().toggleStyle(.switch) }
+            SettingRow(title: "Starting volume", detail: "\(Int(settings.defaultVolume))%", last: true) {
+                Slider(value: $settings.defaultVolume, in: 0...130, step: 5).frame(width: 180)
+            }
+        }
+        SettingsCard(title: "Movies & series") {
+            SettingRow(title: "Skip back") { menu($settings.seekBack, [(5, "5 s"), (10, "10 s"), (15, "15 s"), (30, "30 s")]) }
+            SettingRow(title: "Skip forward", last: true) { menu($settings.seekForward, [(10, "10 s"), (15, "15 s"), (30, "30 s"), (60, "60 s")]) }
+        }
+        SettingsCard(title: "External player", footer: "Hand streams to another app instead of AdamTV's player.") {
+            SettingRow(title: "Play with") {
+                menu($settings.externalPlayer, [("builtin", "AdamTV (built-in)")] + ExternalPlayer.options.map {
+                    ($0.id, $0.name + (ExternalPlayer.isInstalled($0.id) ? "" : " (not installed)"))
+                })
+            }
+            SettingRow(title: "User agent", detail: "Only change this if your provider asks you to.", last: true) {
+                TextField("AdamTV/1.0", text: $settings.userAgent).textFieldStyle(.roundedBorder).frame(width: 220)
+            }
+        }
+    }
+}
+
+// MARK: - Parental control
+
+private struct ParentalPane: View {
+    @EnvironmentObject var settings: AppSettings
+    @State private var mode: Mode?
+
+    enum Mode: String, Identifiable { case set, verifyToChange, verifyToRemove; var id: String { rawValue } }
+
+    var body: some View {
+        SettingsCard(title: "PIN", footer: "Lock groups under Settings → Groups. Locked groups stay hidden from “All” until you enter the PIN.") {
+            if settings.hasPIN {
+                SettingRow(title: "PIN is on", detail: settings.unlocked ? "Unlocked until AdamTV quits" : "Locked groups need the PIN") {
+                    HStack {
+                        if settings.unlocked { Button("Lock now") { settings.unlocked = false } }
+                        Button("Change") { mode = .verifyToChange }
+                        Button("Turn off") { mode = .verifyToRemove }
+                    }
+                }
+            } else {
+                SettingRow(title: "Set a PIN", detail: "4 to 8 digits") {
+                    Button("Set PIN") { mode = .set }
+                }
+            }
+            SettingRow(title: "Lock adult groups automatically", detail: "Groups named Adult, XXX or 18+.", last: true) {
+                Toggle("", isOn: $settings.lockAdult).labelsHidden().toggleStyle(.switch).disabled(!settings.hasPIN)
+            }
+        }
+        .sheet(item: $mode) { m in
+            switch m {
+            case .set:
+                PinSheet(title: "Choose a new PIN", verify: false, onPin: { settings.setPIN($0) }) { _ in mode = nil }
+            case .verifyToChange:
+                PinSheet(title: "Enter your current PIN") { ok in mode = ok ? .set : nil }
+            case .verifyToRemove:
+                PinSheet(title: "Enter your PIN to turn it off") { ok in if ok { settings.setPIN("") }; mode = nil }
+            }
+        }
+    }
+}
+
+// MARK: - Storage
+
+private struct StoragePane: View {
+    @ObservedObject var live: LiveStore
+    @EnvironmentObject var settings: AppSettings
+    @EnvironmentObject var library: Library
+    @State private var done: String?
+    @State private var confirmReset = false
+
+    var body: some View {
+        SettingsCard(title: "Storage", footer: done) {
+            SettingRow(title: "Clear image cache", detail: "Channel logos and posters download again.") {
+                Button("Clear") {
+                    URLCache.shared.removeAllCachedResponses()
+                    ImageLoader.shared.clear()
+                    done = "Image cache cleared."
+                }
+            }
+            SettingRow(title: "Clear saved lists", detail: "Channels, movies and series reload from the server.") {
+                Button("Clear") {
+                    Task { await DiskCache.shared.clear(); await live.load(force: true); done = "Saved lists cleared." }
+                }
+            }
+            SettingRow(title: "Clear watch history") {
+                Button("Clear") { library.clearHistory(); done = "History cleared." }
+            }
+            SettingRow(title: "Forget channel quality and ping data") {
+                Button("Clear") {
+                    live.quality = [:]; live.probes = [:]
+                    UserDefaults.standard.removeObject(forKey: "quality")
+                    done = "Quality data cleared."
+                }
+            }
+            SettingRow(title: "Reset all settings", detail: "Keeps your playlists, favorites and history. AdamTV will quit.", last: true) {
+                Button("Reset…", role: .destructive) { confirmReset = true }
+                    .confirmationDialog("Reset all settings and quit?", isPresented: $confirmReset) {
+                        Button("Reset and Quit", role: .destructive) { settings.resetAll() }
+                    }
+            }
+        }
+    }
+}
+
+// MARK: - About
+
+private struct AboutPane: View {
+    @EnvironmentObject var session: Session
+    private static let date: DateFormatter = { let f = DateFormatter(); f.dateStyle = .long; return f }()
+
+    var body: some View {
+        HStack(spacing: 16) {
+            Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 72, height: 72)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("AdamTV").font(.title2.weight(.heavy))
+                Text("Version \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev")")
+                    .foregroundStyle(Theme.textDim)
+            }
+        }
+        SettingsCard(title: "Account") {
+            SettingRow(title: "Playlist") { Text(session.active?.name ?? "–").foregroundStyle(Theme.textDim) }
+            SettingRow(title: "Username") { Text(session.api?.credentials.username ?? "–").foregroundStyle(Theme.textDim) }
+            SettingRow(title: "Status") { Text(session.account?.status.capitalized ?? "–").foregroundStyle(Theme.textDim) }
+            SettingRow(title: "Expires") {
+                Text(session.account?.expiry.map { Self.date.string(from: $0) } ?? "Never / unknown").foregroundStyle(Theme.textDim)
+            }
+            SettingRow(title: "Connections allowed", last: true) {
+                Text(session.account?.maxConnections ?? "–").foregroundStyle(Theme.textDim)
+            }
+        }
+    }
+}

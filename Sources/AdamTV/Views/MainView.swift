@@ -10,6 +10,7 @@ enum AppSection: String, CaseIterable, Identifiable {
         case .movies: return "film"
         case .series: return "play.square.stack"
         case .history: return "clock.arrow.circlepath"
+        case .settings: return "gearshape"
         }
     }
 }
@@ -19,8 +20,17 @@ struct MainView: View {
     @StateObject private var library = Library()
     @StateObject private var playback = Playback()
     @EnvironmentObject var session: Session
+    @EnvironmentObject var settings: AppSettings
     @StateObject private var live: LiveStore
-    @State private var section: AppSection = .live
+    @State private var section: AppSection = {
+        switch AppSettings.shared.startupScreen {
+        case "guide": return .guide
+        case "movies": return .movies
+        case "series": return .series
+        case "history": return .history
+        default: return .live
+        }
+    }()
 
     init(api: XtreamAPI) {
         self.api = api
@@ -42,6 +52,7 @@ struct MainView: View {
                         live.play(ch); section = .live
                     }
                 }
+                case .settings: SettingsView(api: api, live: live)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -58,6 +69,16 @@ struct MainView: View {
         .environmentObject(library)
         .environmentObject(playback)
         .task { await live.load() }
+        .task(id: settings.refreshHours) {
+            // Optional automatic playlist update while the app is open.
+            guard settings.refreshHours > 0 else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(Double(settings.refreshHours) * 3600))
+                if Task.isCancelled { break }
+                await live.load(force: true)
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .openSettings)) { _ in section = .settings }
         .onReceive(session.$account) { acc in live.maxConnections = Int(acc?.maxConnections ?? "") ?? 1 }
     }
 

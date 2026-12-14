@@ -102,9 +102,9 @@ struct PlayerOverlay: View {
             }
 
             HStack(spacing: 18) {
-                if !isLive { button("gobackward.10") { player.seek(by: -10) } }
+                if !isLive { button("gobackward") { player.seek(by: -Double(AppSettings.shared.seekBack)) } }
                 button(player.paused ? "play.fill" : "pause.fill") { player.togglePause() }
-                if !isLive { button("goforward.30") { player.seek(by: 30) } }
+                if !isLive { button("goforward") { player.seek(by: Double(AppSettings.shared.seekForward)) } }
                 Spacer()
                 Image(systemName: player.volume == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill").font(.caption)
                 Slider(value: $player.volume, in: 0...130).frame(width: 100).tint(.white)

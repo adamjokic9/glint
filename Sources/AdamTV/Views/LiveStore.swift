@@ -52,42 +52,77 @@ final class LiveStore: ObservableObject {
 
     private var cacheKey: String { "live-" + api.credentials.username + "-" + api.credentials.server }
 
-    func load() async {
-        // 1) Instant: last known lists from disk.
+    /// Loads lists: instantly from disk, then from the server (unless "Update on startup" is off).
+    func load(force: Bool = false) async {
+        let hadCache: Bool
         if channels.isEmpty, let cached = await DiskCache.shared.read(cacheKey, as: CachedLive.self) {
             categories = cached.categories
             channels = cached.channels
         }
-        // 2) Refresh from the server in the background.
-        loading = channels.isEmpty
-        do {
-            async let cats = api.liveCategories()
-            async let chans = api.liveStreams()
-            let (c, s) = try await (cats, chans)
-            categories = c
-            channels = s
-            await DiskCache.shared.write(cacheKey, CachedLive(categories: c, channels: s))
-            error = nil
-        } catch {
-            if channels.isEmpty { self.error = error.localizedDescription }
+        hadCache = !channels.isEmpty
+        if force || !hadCache || AppSettings.shared.refreshOnStart {
+            loading = channels.isEmpty
+            do {
+                async let cats = api.liveCategories()
+                async let chans = api.liveStreams()
+                let (c, s) = try await (cats, chans)
+                categories = c
+                channels = s
+                await DiskCache.shared.write(cacheKey, CachedLive(categories: c, channels: s))
+                error = nil
+            } catch {
+                if channels.isEmpty { self.error = error.localizedDescription }
+            }
+            loading = false
         }
-        loading = false
+        autoplayIfWanted()
+    }
+
+    private var didAutoplay = false
+    private func autoplayIfWanted() {
+        guard !didAutoplay, current == nil, AppSettings.shared.autoplayLast,
+              let last = UserDefaults.standard.string(forKey: "lastChannel"),
+              let ch = channels.first(where: { $0.id == last }) else { return }
+        didAutoplay = true
+        play(ch)
+    }
+
+    /// Categories in the user's order, without hidden ones.
+    var visibleCategories: [Category] {
+        let st = AppSettings.shared
+        return st.ordered(categories).filter { !st.isHidden("live:" + $0.id) }
+    }
+
+    func isLocked(_ c: Category) -> Bool { AppSettings.shared.isLocked("live:" + c.id, name: c.name) }
+
+    /// Category ids whose channels shouldn't appear anywhere right now (hidden or PIN-locked).
+    private var blockedCategoryIds: Set<String> {
+        let st = AppSettings.shared
+        return Set(categories.filter { st.isHidden("live:" + $0.id) || isLocked($0) }.map(\.id))
     }
 
     func visible(favorites: Set<String>) -> [Channel] {
         var list: [Channel]
+        let blocked = blockedCategoryIds
         switch selectedCategory {
-        case Self.allId: list = channels
+        case Self.allId: list = blocked.isEmpty ? channels : channels.filter { !blocked.contains($0.categoryId) }
         case Self.favId: list = channels.filter { favorites.contains($0.id) }
         default: list = channels.filter { $0.categoryId == selectedCategory }
         }
         let q = search.trimmingCharacters(in: .whitespaces)
         if !q.isEmpty { list = list.filter { $0.name.localizedCaseInsensitiveContains(q) } }
+        switch AppSettings.shared.channelSort {
+        case "name": list.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        case "number": list.sort { (Int($0.num) ?? .max) < (Int($1.num) ?? .max) }
+        default: break
+        }
         return list
     }
 
     func play(_ ch: Channel) {
         guard ch.id != current?.id else { return }
+        UserDefaults.standard.set(ch.id, forKey: "lastChannel")
+        if ExternalPlayer.openIfPreferred(api.liveURL(ch)) { return }
         previous = current
         current = ch
         player.load(api.liveURL(ch))
@@ -111,6 +146,9 @@ final class LiveStore: ObservableObject {
     /// Leaving the Live TV screen stops the stream; coming back picks it up again.
     func suspend() { player.stop() }
     func resume() { if let ch = current { player.load(api.liveURL(ch)) } }
+
+    /// Re-reads guide data (after a time-shift change, for example).
+    func resetEPG() { nowNext = [:] ; if let c = current { loadEPG(c) } }
 
     func loadEPG(_ ch: Channel) {
         if let cached = nowNext[ch.id], let first = cached.first, first.end > Date() { return }

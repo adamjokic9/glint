@@ -4,13 +4,14 @@ import SwiftUI
 struct GuideView: View {
     @ObservedObject var store: LiveStore
     @EnvironmentObject var library: Library
+    @EnvironmentObject var settings: AppSettings
     var onPlay: (Channel) -> Void
 
     @State private var windowStart = GuideView.roundedNow()
     @State private var schedules: [String: [Programme]] = [:]
     @State private var selected: Programme?
 
-    private let span: TimeInterval = 3 * 3600
+    private var span: TimeInterval { Double(max(settings.guideHours, 1)) * 3600 }
     private let rowHeight: CGFloat = 58
     private let channelWidth: CGFloat = 200
 
@@ -19,13 +20,16 @@ struct GuideView: View {
         return Date(timeIntervalSince1970: (t / 1800).rounded(.down) * 1800)
     }
 
-    private static let time: DateFormatter = { let f = DateFormatter(); f.timeStyle = .short; return f }()
     private static let day: DateFormatter = { let f = DateFormatter(); f.dateFormat = "EEEE d MMM"; return f }()
 
     var body: some View {
         let list = store.visible(favorites: library.favorites)
         VStack(spacing: 0) {
             header
+            HStack(alignment: .top, spacing: 14) {
+            CategorySidebar(items: sidebarItems, selected: $store.selectedCategory)
+                .frame(width: 200)
+                .padding(.leading, 20).padding(.bottom, 16)
             GeometryReader { geo in
                 let gridWidth = geo.size.width - channelWidth
                 let ppSec = gridWidth / span
@@ -42,9 +46,16 @@ struct GuideView: View {
                     .overlay(alignment: .topLeading) { nowLine(ppSec: ppSec) }
                 }
             }
+            }
             if let p = selected { detail(p) }
         }
         .padding(.top, 28)
+    }
+
+    private var sidebarItems: [CategorySidebar.Item] {
+        [.init(id: LiveStore.allId, name: "All channels", icon: "square.grid.2x2"),
+         .init(id: LiveStore.favId, name: "Favorites", icon: "star.fill")]
+        + store.visibleCategories.map { .init(id: $0.id, name: $0.name, locked: store.isLocked($0)) }
     }
 
     private var header: some View {
@@ -52,12 +63,6 @@ struct GuideView: View {
             Text("TV Guide").font(.system(size: 30, weight: .heavy)).tracking(-0.5)
             Text(Self.day.string(from: windowStart)).foregroundStyle(Theme.textDim)
             Spacer()
-            Picker("", selection: $store.selectedCategory) {
-                Text("All channels").tag(LiveStore.allId)
-                Text("Favorites").tag(LiveStore.favId)
-                ForEach(store.categories) { Text($0.name).tag($0.id) }
-            }
-            .frame(width: 240)
             Button { windowStart -= 3600 } label: { Image(systemName: "chevron.left") }
                 .keyboardShortcut(.leftArrow, modifiers: .command)
             Button("Now") { windowStart = Self.roundedNow() }
@@ -71,10 +76,12 @@ struct GuideView: View {
         HStack(spacing: 0) {
             Color.clear.frame(width: channelWidth)
             ZStack(alignment: .leading) {
-                ForEach(0..<6, id: \.self) { i in
-                    Text(Self.time.string(from: windowStart + Double(i) * 1800))
+                let step: Double = span <= 3 * 3600 ? 1800 : 3600
+                let n = Int(span / step)
+                ForEach(0..<n, id: \.self) { i in
+                    Text(Fmt.time(windowStart + Double(i) * step))
                         .font(.caption.monospacedDigit()).foregroundStyle(Theme.textDim)
-                        .offset(x: CGFloat(i) * width / 6 + 6)
+                        .offset(x: CGFloat(i) * width / CGFloat(n) + 6)
                 }
             }
             .frame(width: width, height: 24, alignment: .leading)
@@ -110,7 +117,7 @@ struct GuideView: View {
                     Button { selected = p; if live { onPlay(ch) } } label: {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(p.title).lineLimit(1).font(.system(size: 12, weight: live ? .semibold : .regular))
-                            Text("\(Self.time.string(from: p.start)) – \(Self.time.string(from: p.end))")
+                            Text("\(Fmt.time(p.start)) – \(Fmt.time(p.end))")
                                 .font(.system(size: 10)).foregroundStyle(Theme.textDim)
                         }
                         .padding(.horizontal, 8)
@@ -145,7 +152,7 @@ struct GuideView: View {
                 Spacer()
                 Button { selected = nil } label: { Image(systemName: "xmark") }.buttonStyle(.plain)
             }
-            Text("\(Self.time.string(from: p.start)) – \(Self.time.string(from: p.end))").font(.caption).foregroundStyle(Theme.accent)
+            Text("\(Fmt.time(p.start)) – \(Fmt.time(p.end))").font(.caption).foregroundStyle(Theme.accent)
             if !p.description.isEmpty { Text(p.description).foregroundStyle(Theme.textDim).lineLimit(4) }
         }
         .padding(16)
