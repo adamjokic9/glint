@@ -15,13 +15,13 @@ cp "$BIN" "$APP/Contents/MacOS/Glint"
 strip -x "$APP/Contents/MacOS/Glint" || true
 
 # Embed any dynamic frameworks the build produced (most of mpv/FFmpeg links statically).
-mkdir -p "$APP/Contents/Frameworks"
-for fw in .build/apple/Products/Release/*.framework; do
-  [ -e "$fw" ] && cp -R "$fw" "$APP/Contents/Frameworks/"
-done
-install_name_tool -add_rpath @executable_path/../Frameworks "$APP/Contents/MacOS/Glint" 2>/dev/null || true
-echo "Linked libraries:"; otool -L "$APP/Contents/MacOS/Glint"
-ls "$APP/Contents/Frameworks"
+shopt -s nullglob
+FWS=(.build/apple/Products/Release/*.framework)
+if [ ${#FWS[@]} -gt 0 ]; then
+  mkdir -p "$APP/Contents/Frameworks"
+  cp -R "${FWS[@]}" "$APP/Contents/Frameworks/"
+  install_name_tool -add_rpath @executable_path/../Frameworks "$APP/Contents/MacOS/Glint" || true
+fi
 
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
