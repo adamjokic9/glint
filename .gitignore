@@ -4,3 +4,19 @@ dist/
 *.xcodeproj/
 DerivedData/
 .DS_Store
+
+# Never commit credentials, signing keys or local secrets (public repo).
+# Xtream logins live only in the macOS Keychain / Android encrypted prefs at runtime.
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+*.key
+.env
+.env.*
+local.properties
+credentials.json
+secrets.*
+*.m3u
+*.m3u8

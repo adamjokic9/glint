@@ -1,0 +1,32 @@
+# Secret scanning for AdamTV. Runs on every build (see .github/workflows/build.yml).
+# Extends gitleaks' built-in rules with Xtream Codes patterns so a real login can never be committed.
+title = "AdamTV gitleaks config"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "xtream-stream-url"
+description = "Xtream stream link with a real username and password in it"
+regex = '''https?://[A-Za-z0-9.\-]+(?::\d+)?/(?:live|movie|series|timeshift)/[^/\s"'$\\(){}<>]+/[^/\s"'$\\(){}<>]+/\d+(?:\.(?:ts|m3u8|mp4|mkv|avi))?'''
+keywords = ["/live/", "/movie/", "/series/", "/timeshift/"]
+
+[[rules]]
+id = "xtream-api-login"
+description = "Xtream player_api / get.php / xmltv link with username and password"
+regex = '''(?:player_api|get|xmltv)\.php\?[^\s"']*username=[^&\s"'$\\(){}]+[^\s"']*password=[^&\s"'$\\(){}]+'''
+keywords = ["username="]
+
+[[rules]]
+id = "android-keystore-file"
+description = "Signing keystore or certificate file"
+path = '''(?i)\.(?:jks|keystore|p12|pfx|pem|key)$'''
+
+[[rules]]
+id = "credentials-file"
+description = "Local credentials / env file"
+path = '''(?i)(?:^|/)(?:\.env(?:\..*)?|credentials\.json|secrets?\.(?:json|ya?ml|properties)|local\.properties)$'''
+
+[allowlist]
+description = "Docs that only show placeholder examples"
+regexes = ['''(?i)(?:example\.com|host:port|your-server|<user>|<pass>)''']

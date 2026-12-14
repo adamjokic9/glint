@@ -21,7 +21,23 @@ env:
   UPDATE_REPO: ${{ vars.RELEASE_REPO || github.repository }}
 
 jobs:
+  # Blocks every build and release if anything that looks like an Xtream login,
+  # stream URL with credentials, keystore or secrets file is anywhere in git history.
+  secret-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Scan full history with gitleaks
+        run: |
+          curl -sSfL -o gl.tgz https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  gl.tgz" | sha256sum -c -
+          tar -xzf gl.tgz gitleaks
+          ./gitleaks git --config .gitleaks.toml --redact --no-banner --verbose .
+
   mac:
+    needs: secret-scan
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v5
@@ -48,6 +64,7 @@ jobs:
           path: dist/AdamTV-mac.zip
 
   android:
+    needs: secret-scan
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -85,7 +102,7 @@ jobs:
           path: android/app/build/outputs/apk/release/AdamTV-firestick.apk
 
   publish:
-    needs: [mac, android]
+    needs: [secret-scan, mac, android]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
