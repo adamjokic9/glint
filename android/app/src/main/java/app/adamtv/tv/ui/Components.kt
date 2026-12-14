@@ -33,6 +33,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -168,17 +170,39 @@ fun CategorySidebar(
     modifier: Modifier = Modifier,
     onUnlock: (Category) -> Unit = {},
     width: Dp = 210.dp,
+    /** Long-press a group, then ▲▼ to move it, OK or Back to finish. */
+    onMove: ((String, Int) -> Unit)? = null,
 ) {
     val state = rememberLazyListState()
+    var moving by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    if (moving != null) androidx.activity.compose.BackHandler { moving = null }
     Column(modifier.width(width).fillMaxHeight().card(radius = 20.dp).padding(vertical = 12.dp)) {
-        Caption(title, Modifier.padding(start = 18.dp, bottom = 8.dp))
+        Caption(if (moving != null) "Moving: ▲▼ then OK" else title, Modifier.padding(start = 18.dp, bottom = 8.dp))
         LazyColumn(state = state, contentPadding = PaddingValues(horizontal = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             item(key = allId) { GroupRow("All", selected == allId, null, false) { onSelect(allId) } }
             if (favId != null) item(key = favId) { GroupRow("Favorites", selected == favId, null, false, star = true) { onSelect(favId) } }
             items(categories, key = { it.id }) { c ->
                 val locked = isLocked(c)
-                GroupRow(c.name, selected == c.id, counts?.get(c.id), locked) {
-                    if (locked) onUnlock(c) else onSelect(c.id)
+                val isMoving = moving == c.id
+                GroupRow(
+                    c.name, selected == c.id, counts?.get(c.id), locked, moving = isMoving,
+                    modifier = Modifier.onPreviewKeyEvent { e ->
+                        if (!isMoving || e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        val d = when (e.key) { Key.DirectionUp -> -1; Key.DirectionDown -> 1; else -> 0 }
+                        if (d == 0) return@onPreviewKeyEvent false
+                        onMove?.invoke(c.id, d)
+                        val i = categories.indexOfFirst { it.id == c.id } + d + (if (favId != null) 2 else 1)
+                        scope.launch { state.animateScrollToItem(maxOf(0, i - 4)) }
+                        true
+                    },
+                    onLongClick = if (onMove != null) ({ moving = c.id }) else null,
+                ) {
+                    when {
+                        isMoving -> moving = null
+                        locked -> onUnlock(c)
+                        else -> onSelect(c.id)
+                    }
                 }
             }
         }
@@ -186,9 +210,13 @@ fun CategorySidebar(
 }
 
 @Composable
-private fun GroupRow(name: String, selected: Boolean, count: Int?, locked: Boolean, star: Boolean = false, onClick: () -> Unit) {
-    Focusable(onClick, Modifier.fillMaxWidth().height(34.dp), selected = selected, radius = 10.dp) { f ->
-        Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+private fun GroupRow(
+    name: String, selected: Boolean, count: Int?, locked: Boolean, star: Boolean = false, moving: Boolean = false,
+    modifier: Modifier = Modifier, onLongClick: (() -> Unit)? = null, onClick: () -> Unit,
+) {
+    Focusable(onClick, modifier.fillMaxWidth().height(34.dp), onLongClick = onLongClick, selected = selected, radius = 10.dp) { f ->
+        Row(Modifier.fillMaxSize().then(if (moving) Modifier.background(C.gradient) else Modifier).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (moving) { T("⇅", size = 14.sp, weight = FontWeight.Bold); SpacerW(6.dp) }
             if (star) { Icon(Icons.Filled.Star, tint = C.warn, size = 14.dp); Spacer(Modifier.width(6.dp)) }
             T(name, Modifier.weight(1f), size = 14.sp, weight = if (selected) FontWeight.Bold else FontWeight.Medium,
                 color = if (selected || f) Color.White else Color.White.copy(alpha = 0.75f))

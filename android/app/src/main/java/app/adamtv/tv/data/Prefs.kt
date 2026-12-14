@@ -120,6 +120,17 @@ object Prefs {
         return cats.withIndex().sortedBy { rank["$kind:${it.value.id}"] ?: (100_000 + it.index) }.map { it.value }
     }
 
+    /** Moves a group up (-1) or down (+1) past its visible neighbour. */
+    fun moveCategory(kind: String, all: List<Category>, id: String, delta: Int) {
+        val keys = ordered(kind, all).map { "$kind:${it.id}" }.toMutableList()
+        val vis = keys.filter { !isHidden(it) }
+        val me = "$kind:$id"
+        val vi = vis.indexOf(me)
+        val other = vis.getOrNull(vi + delta) ?: return
+        java.util.Collections.swap(keys, keys.indexOf(me), keys.indexOf(other))
+        categoryOrder = categoryOrder.filter { !it.startsWith("$kind:") } + keys
+    }
+
     fun visible(kind: String, cats: List<Category>) = ordered(kind, cats).filter { !isHidden("$kind:${it.id}") }
 
     fun resetAll() {

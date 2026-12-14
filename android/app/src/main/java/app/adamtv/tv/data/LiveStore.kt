@@ -188,7 +188,7 @@ class LiveStore(val api: XtreamApi, private val scope: CoroutineScope) {
 /** Movies or series lists for one playlist. */
 class VodStore<T>(
     private val cacheKey: String,
-    private val kind: String,                 // vod | series
+    val kind: String,                         // vod | series
     private val fetch: suspend () -> Pair<List<Category>, List<T>>,
     private val read: suspend (String) -> Pair<List<Category>, List<T>>?,
     private val write: suspend (String, List<Category>, List<T>) -> Unit,

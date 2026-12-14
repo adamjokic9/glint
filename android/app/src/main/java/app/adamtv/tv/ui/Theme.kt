@@ -4,6 +4,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
@@ -196,6 +197,11 @@ fun GradientBar(value: Float, modifier: Modifier = Modifier, height: Dp = 3.dp) 
         Box(Modifier.fillMaxWidth(value.coerceIn(0f, 1f)).height(height).clip(RoundedCornerShape(50)).background(C.gradient))
     }
 }
+
+/** Slowly scrolls text that doesn't fit, only while focused. */
+@OptIn(ExperimentalFoundationApi::class)
+fun marquee(on: Boolean): Modifier =
+    if (on) Modifier.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 700, velocity = 28.dp) else Modifier
 
 /** Small uppercase label like the Mac app's section captions. */
 @Composable

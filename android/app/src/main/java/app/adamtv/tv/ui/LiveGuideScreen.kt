@@ -37,6 +37,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -122,6 +123,7 @@ fun LiveGuide(
         CategorySidebar(
             "Groups", store.visibleCategories(), category, LiveStore.ALL, LiveStore.FAV, counts,
             isLocked = store::isLocked, onSelect = { category = it }, onUnlock = { unlock = it }, width = 190.dp,
+            onMove = { id, d -> Prefs.moveCategory("live", store.categories.value, id, d) },
         )
         Column(Modifier.weight(1f).fillMaxHeight()) {
             if (mode is GuideMode.Pick) {
@@ -251,17 +253,18 @@ private fun GuideRow(
         if (e.type == KeyEventType.KeyDown && e.key == Key.Menu) { Library.toggleFavorite(ch.id); true } else false
     }
     Library.qualityVersion.value
+    var focusedCell by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().height(36.dp)) {
         Focusable(
             onActivate, Modifier.width(chW).fillMaxHeight().then(menuFav).then(if (fr != null) Modifier.focusRequester(fr) else Modifier),
             onLongClick = { Library.toggleFavorite(ch.id) }, selected = playing, radius = 10.dp,
-            onFocus = { if (it) { onFocusProgramme(progs?.firstOrNull { p -> p.isNow() }); store.loadEpg(ch); store.focusProbe(ch) } },
+            onFocus = { focusedCell = it; if (it) { onFocusProgramme(progs?.firstOrNull { p -> p.isNow() }); store.loadEpg(ch); store.focusProbe(ch) } },
         ) {
             // One compact line per channel so more fit on screen.
             Row(Modifier.fillMaxSize().background(if (playing) Color.Transparent else C.surface).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (Prefs.showNumbers && ch.num.isNotBlank()) { T(ch.num, Modifier.width(28.dp), size = 11.sp, color = C.dim, weight = FontWeight.SemiBold) }
                 if (Prefs.showLogos) { RemoteImage(ch.logo, Modifier.size(24.dp), sizePx = 64); SpacerW(6.dp) }
-                T(ch.name, Modifier.weight(1f), size = 12.sp, weight = FontWeight.SemiBold)
+                Box(Modifier.weight(1f).clipToBounds()) { T(ch.name, marquee(focusedCell), size = 12.sp, weight = FontWeight.SemiBold) }
                 if (Library.isFavorite(ch.id)) { SpacerW(3.dp); Icon(Icons.Filled.Star, tint = C.warn, size = 10.dp) }
                 if (Prefs.showBadges) {
                     Library.quality(ch.id)?.let { SpacerW(4.dp); Badge(it.substringBefore(" "), C.cyan) }
@@ -293,7 +296,7 @@ private fun GuideRow(
                         Modifier.fillMaxSize().background(if (now) C.surfaceHigh else C.surface).padding(horizontal = 8.dp),
                         verticalArrangement = Arrangement.Center,
                     ) {
-                        T(p.title, size = 12.sp, weight = if (now) FontWeight.SemiBold else FontWeight.Normal,
+                        T(p.title, marquee(f), size = 12.sp, weight = if (now) FontWeight.SemiBold else FontWeight.Normal,
                             color = if (f || now) Color.White else Color.White.copy(alpha = if (past) 0.45f else 0.75f))
                         if (now) { SpacerH(3.dp); GradientBar(p.progress(), height = 2.dp) }
                     }
