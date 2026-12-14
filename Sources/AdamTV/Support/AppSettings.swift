@@ -26,6 +26,8 @@ final class AppSettings: ObservableObject {
     @Published var showProgress: Bool { didSet { d.set(showProgress, forKey: "showProgress") } }
     @Published var showBadges: Bool { didSet { d.set(showBadges, forKey: "showBadges") } }
     @Published var zapDelay: Int { didSet { d.set(zapDelay, forKey: "zapDelay") } }
+    @Published var vodSort: String { didSet { d.set(vodSort, forKey: "vodSort") } }
+    @Published var seriesSort: String { didSet { d.set(seriesSort, forKey: "seriesSort") } }
     /// "live:12", "vod:7", "series:3"
     @Published var hiddenCategories: Set<String> { didSet { d.set(Array(hiddenCategories), forKey: "hiddenCategories") } }
     @Published var categoryOrder: [String] { didSet { d.set(categoryOrder, forKey: "categoryOrder") } }
@@ -63,7 +65,7 @@ final class AppSettings: ObservableObject {
             "epgShiftHours": 0.0, "guideHours": 3, "hwdec": true, "bufferSeconds": 10, "deinterlace": "auto",
             "aspect": "auto", "audioLanguage": "", "subtitleLanguage": "", "subtitlesOn": false,
             "defaultVolume": 100.0, "userAgent": "", "externalPlayer": "builtin", "seekBack": 10,
-            "seekForward": 30, "pinHash": "", "lockAdult": false, "autoUpdateCheck": true,
+            "seekForward": 30, "pinHash": "", "lockAdult": false, "autoUpdateCheck": true, "vodSort": "provider", "seriesSort": "provider",
         ])
         startupScreen = d.string(forKey: "startupScreen")!
         autoplayLast = d.bool(forKey: "autoplayLast")
@@ -78,6 +80,8 @@ final class AppSettings: ObservableObject {
         showProgress = d.bool(forKey: "showProgress")
         showBadges = d.bool(forKey: "showBadges")
         zapDelay = d.integer(forKey: "zapDelay")
+        vodSort = d.string(forKey: "vodSort")!
+        seriesSort = d.string(forKey: "seriesSort")!
         hiddenCategories = Set(d.stringArray(forKey: "hiddenCategories") ?? [])
         categoryOrder = d.stringArray(forKey: "categoryOrder") ?? []
         epgShiftHours = d.double(forKey: "epgShiftHours")

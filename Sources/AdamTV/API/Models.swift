@@ -100,9 +100,11 @@ struct Movie: Codable, Identifiable, Hashable {
     let categoryId: String
     let rating: String
     let container: String
+    let added: Double     // unix time the provider added it
+    let year: Int         // release year (0 = unknown)
 
     enum CodingKeys: String, CodingKey {
-        case stream_id, name, stream_icon, category_id, rating, container_extension
+        case stream_id, name, stream_icon, category_id, rating, container_extension, added, year, release_date, releaseDate
     }
 
     init(from decoder: Decoder) throws {
@@ -114,6 +116,8 @@ struct Movie: Codable, Identifiable, Hashable {
         rating = c.flex(.rating)
         let ext = c.str(.container_extension)
         container = ext.isEmpty ? "mp4" : ext
+        added = Double(c.flex(.added)) ?? 0
+        year = releaseYear(c.flex(.year), c.str(.release_date), c.str(.releaseDate), name: name)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -124,6 +128,8 @@ struct Movie: Codable, Identifiable, Hashable {
         try c.encode(categoryId, forKey: .category_id)
         try c.encode(rating, forKey: .rating)
         try c.encode(container, forKey: .container_extension)
+        try c.encode(String(Int(added)), forKey: .added)
+        try c.encode(String(year), forKey: .year)
     }
 }
 
@@ -134,8 +140,12 @@ struct Series: Codable, Identifiable, Hashable {
     let categoryId: String
     let plot: String
     let rating: String
+    let added: Double     // last_modified from the provider
+    let year: Int
 
-    enum CodingKeys: String, CodingKey { case series_id, name, cover, category_id, plot, rating }
+    enum CodingKeys: String, CodingKey {
+        case series_id, name, cover, category_id, plot, rating, last_modified, year, release_date, releaseDate
+    }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -145,6 +155,8 @@ struct Series: Codable, Identifiable, Hashable {
         categoryId = c.flex(.category_id)
         plot = c.str(.plot)
         rating = c.flex(.rating)
+        added = Double(c.flex(.last_modified)) ?? 0
+        year = releaseYear(c.flex(.year), c.str(.release_date), c.str(.releaseDate), name: name)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -155,6 +167,49 @@ struct Series: Codable, Identifiable, Hashable {
         try c.encode(categoryId, forKey: .category_id)
         try c.encode(plot, forKey: .plot)
         try c.encode(rating, forKey: .rating)
+        try c.encode(String(Int(added)), forKey: .last_modified)
+        try c.encode(String(year), forKey: .year)
+    }
+}
+
+/// Best guess at a release year: explicit year, a release date, or "(2005)" in the title.
+func releaseYear(_ candidates: String..., name: String) -> Int {
+    for c in candidates {
+        if let r = c.range(of: #"(19|20)\d{2}"#, options: .regularExpression), let y = Int(c[r]) { return y }
+    }
+    if let r = name.range(of: #"\((19|20)\d{2}\)"#, options: .regularExpression) {
+        return Int(name[r].dropFirst().dropLast()) ?? 0
+    }
+    return 0
+}
+
+/// Sort orders offered in Movies and Series.
+enum VODSort: String, CaseIterable, Identifiable {
+    case provider, added, newest, oldest, rating, az, za
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .provider: return "Default order"
+        case .added: return "Recently added"
+        case .newest: return "Release year (newest)"
+        case .oldest: return "Release year (oldest)"
+        case .rating: return "Rating (highest)"
+        case .az: return "Name (A–Z)"
+        case .za: return "Name (Z–A)"
+        }
+    }
+
+    /// Sorts any list given accessors for its fields. Unknown values go last.
+    func apply<T>(_ list: [T], name: (T) -> String, added: (T) -> Double, year: (T) -> Int, rating: (T) -> Double) -> [T] {
+        switch self {
+        case .provider: return list
+        case .added: return list.sorted { added($0) > added($1) }
+        case .newest: return list.sorted { year($0) > year($1) }
+        case .oldest: return list.sorted { (year($0) == 0 ? Int.max : year($0)) < (year($1) == 0 ? Int.max : year($1)) }
+        case .rating: return list.sorted { rating($0) > rating($1) }
+        case .az: return list.sorted { name($0).localizedStandardCompare(name($1)) == .orderedAscending }
+        case .za: return list.sorted { name($0).localizedStandardCompare(name($1)) == .orderedDescending }
+        }
     }
 }
 

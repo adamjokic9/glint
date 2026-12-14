@@ -25,6 +25,14 @@ struct PosterCard: View {
     }
 }
 
+/// "2005 · ★ 7.8"
+func meta(year: Int, rating: String) -> String {
+    var parts: [String] = []
+    if year > 0 { parts.append(String(year)) }
+    if let r = Double(rating), r > 0 { parts.append("★ " + (r == r.rounded() ? String(Int(r)) : String(format: "%.1f", r))) }
+    return parts.joined(separator: " · ")
+}
+
 /// Title + search on top, group sidebar on the left, content on the right.
 struct BrowseLayout<Content: View>: View {
     let title: String
@@ -34,6 +42,7 @@ struct BrowseLayout<Content: View>: View {
     let total: Int
     @Binding var selected: String
     @Binding var search: String
+    @Binding var sort: String
     @ViewBuilder var content: () -> Content
     @EnvironmentObject var settings: AppSettings
 
@@ -43,6 +52,19 @@ struct BrowseLayout<Content: View>: View {
                 Text(title).font(.system(size: 30, weight: .heavy)).tracking(-0.5)
                 SearchField(placeholder: "Search \(title.lowercased())", text: $search).frame(maxWidth: 460)
                 Spacer()
+                Menu {
+                    Picker("Sort by", selection: $sort) {
+                        ForEach(VODSort.allCases) { Text($0.title).tag($0.rawValue) }
+                    }
+                    .pickerStyle(.inline)
+                } label: {
+                    Label(VODSort(rawValue: sort)?.title ?? "Sort", systemImage: "arrow.up.arrow.down")
+                        .font(.system(size: 12, weight: .semibold))
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .padding(.horizontal, 12).frame(height: 36)
+                .card(radius: 12)
             }
             .frame(height: 50)
             HStack(alignment: .top, spacing: 16) {
@@ -159,13 +181,15 @@ struct MoviesView: View {
 
     var body: some View {
         let blocked = settings.blocked("vod", categories)
-        let shown = movies.filter {
+        let filtered = movies.filter {
             (category.isEmpty ? !blocked.contains($0.categoryId) : $0.categoryId == category) &&
             (search.isEmpty || $0.name.localizedCaseInsensitiveContains(search))
         }
+        let shown = (VODSort(rawValue: settings.vodSort) ?? .provider).apply(filtered,
+            name: \.name, added: \.added, year: \.year, rating: { Double($0.rating) ?? 0 })
         BrowseLayout(title: "Movies", kind: "vod", categories: categories,
                      counts: Dictionary(grouping: movies, by: \.categoryId).mapValues(\.count),
-                     total: movies.count, selected: $category, search: $search) {
+                     total: movies.count, selected: $category, search: $search, sort: $settings.vodSort) {
             ScrollView {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 170), spacing: 20)], spacing: 24) {
                     ForEach(shown) { m in
@@ -175,7 +199,7 @@ struct MoviesView: View {
                                 kind: .movie, streamId: m.id, ext: m.container, title: m.name, subtitle: "Movie", image: m.poster))
                         } label: {
                             PosterCard(title: m.name, image: m.poster,
-                                       subtitle: library.resumePosition("movie." + m.id) > 0 ? "Resume" : (m.rating.isEmpty || m.rating == "0" ? "" : "★ " + m.rating))
+                                       subtitle: library.resumePosition("movie." + m.id) > 0 ? "Resume" : meta(year: m.year, rating: m.rating))
                         }
                         .buttonStyle(.plain)
                     }
@@ -220,22 +244,24 @@ struct SeriesView: View {
 
     var body: some View {
         let blocked = settings.blocked("series", categories)
-        let shown = items.filter {
+        let filtered = items.filter {
             (category.isEmpty ? !blocked.contains($0.categoryId) : $0.categoryId == category) &&
             (search.isEmpty || $0.name.localizedCaseInsensitiveContains(search))
         }
+        let shown = (VODSort(rawValue: settings.seriesSort) ?? .provider).apply(filtered,
+            name: \.name, added: \.added, year: \.year, rating: { Double($0.rating) ?? 0 })
         Group {
             if let s = open {
                 SeriesDetail(api: api, series: s) { open = nil }
             } else {
                 BrowseLayout(title: "Series", kind: "series", categories: categories,
                              counts: Dictionary(grouping: items, by: \.categoryId).mapValues(\.count),
-                             total: items.count, selected: $category, search: $search) {
+                             total: items.count, selected: $category, search: $search, sort: $settings.seriesSort) {
                     ScrollView {
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 170), spacing: 20)], spacing: 24) {
                             ForEach(shown) { s in
                                 Button { open = s } label: {
-                                    PosterCard(title: s.name, image: s.cover, subtitle: s.rating.isEmpty || s.rating == "0" ? "" : "★ " + s.rating)
+                                    PosterCard(title: s.name, image: s.cover, subtitle: meta(year: s.year, rating: s.rating))
                                 }
                                 .buttonStyle(.plain)
                             }
