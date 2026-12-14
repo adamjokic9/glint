@@ -7,7 +7,7 @@ actor DiskCache {
 
     init() {
         let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-        dir = base.appendingPathComponent("Glint", isDirectory: true)
+        dir = base.appendingPathComponent("AdamTV", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     }
 

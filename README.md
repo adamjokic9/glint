@@ -1,4 +1,4 @@
-# Glint
+# AdamTV
 
 A fast, lightweight IPTV player for macOS that signs in with Xtream Codes.
 
@@ -9,9 +9,9 @@ A fast, lightweight IPTV player for macOS that signs in with Xtream Codes.
 
 ## Install
 
-1. Open the repo's **Releases** page and download `Glint.zip` from the `latest` release.
-2. Unzip it and drag **Glint** into **Applications**.
-3. The first time, right-click Glint and choose **Open** (the app isn't signed with a paid Apple developer account).
+1. Open the repo's **Releases** page and download `AdamTV.zip` from the `latest` release.
+2. Unzip it and drag **AdamTV** into **Applications**.
+3. The first time, right-click AdamTV and choose **Open** (the app isn't signed with a paid Apple developer account).
 
 Requires macOS 14 Sonoma or later. Works on Apple silicon and Intel Macs.
 
@@ -32,5 +32,5 @@ Requires macOS 14 Sonoma or later. Works on Apple silicon and Intel Macs.
 Every push to `main` builds the app on GitHub Actions. To build locally on a Mac with Xcode 16+:
 
 ```
-./scripts/bundle.sh   # produces dist/Glint.app and dist/Glint.zip
+./scripts/bundle.sh   # produces dist/AdamTV.app and dist/AdamTV.zip
 ```

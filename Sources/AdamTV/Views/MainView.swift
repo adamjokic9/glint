@@ -16,6 +16,7 @@ enum AppSection: String, CaseIterable, Identifiable {
 struct MainView: View {
     let api: XtreamAPI
     @StateObject private var library = Library()
+    @StateObject private var playback = Playback()
     @StateObject private var live: LiveStore
     @State private var section: AppSection = .live
 
@@ -38,7 +39,15 @@ struct MainView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .overlay {
+            if let r = playback.request {
+                VODPlayer(url: r.url, title: r.title, resumeKey: r.key) { playback.request = nil }
+                    .id(r.id)
+                    .transition(.opacity)
+            }
+        }
         .environmentObject(library)
+        .environmentObject(playback)
         .task { await live.load() }
     }
 

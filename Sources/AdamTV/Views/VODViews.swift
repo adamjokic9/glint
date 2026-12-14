@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 // MARK: Shared pieces
@@ -55,9 +56,10 @@ struct VODPlayer: View {
     let url: URL
     let title: String
     let resumeKey: String
+    var onClose: () -> Void
     @EnvironmentObject var library: Library
-    @Environment(\.dismiss) private var dismiss
     @StateObject private var player = MPVPlayer()
+    @State private var startedFullScreen = false
 
     var body: some View {
         ZStack {
@@ -65,7 +67,7 @@ struct VODPlayer: View {
             VideoSurface(player: player)
             PlayerOverlay(player: player, isLive: false)
         }
-        .frame(minWidth: 960, minHeight: 560)
+        .ignoresSafeArea()
         .overlay(alignment: .topLeading) {
             HStack(spacing: 12) {
                 Button { close() } label: {
@@ -84,18 +86,34 @@ struct VODPlayer: View {
                 Button("") { player.togglePause() }.keyboardShortcut(.space, modifiers: [])
                 Button("") { player.seek(by: -10) }.keyboardShortcut(.leftArrow, modifiers: [])
                 Button("") { player.seek(by: 30) }.keyboardShortcut(.rightArrow, modifiers: [])
+                Button("") { NSApp.keyWindow?.toggleFullScreen(nil) }.keyboardShortcut("f", modifiers: [])
             }
             .opacity(0)
         }
-        .onAppear { player.load(url, start: library.resumePosition(resumeKey)) }
+        .onAppear {
+            startedFullScreen = NSApp.keyWindow?.styleMask.contains(.fullScreen) ?? false
+            player.load(url, start: library.resumePosition(resumeKey))
+        }
         .onDisappear { saveProgress(); player.stop() }
     }
 
-    private func close() { saveProgress(); player.stop(); dismiss() }
+    private func close() {
+        saveProgress()
+        player.stop()
+        // Leave full screen again if the player is what put the window there.
+        if let w = NSApp.keyWindow, w.styleMask.contains(.fullScreen), !startedFullScreen { w.toggleFullScreen(nil) }
+        onClose()
+    }
 
     private func saveProgress() {
         library.saveResume(resumeKey, seconds: player.position, duration: player.duration)
     }
+}
+
+/// Movies and episodes play inside the main window (not a sheet), so the window can go full screen.
+@MainActor
+final class Playback: ObservableObject {
+    @Published var request: PlayRequest?
 }
 
 struct PlayRequest: Identifiable {
@@ -114,7 +132,7 @@ struct MoviesView: View {
     @State private var movies: [Movie] = []
     @State private var category = ""
     @State private var search = ""
-    @State private var playing: PlayRequest?
+    @EnvironmentObject var playback: Playback
     @State private var error: String?
 
     private var cacheKey: String { "vod-" + api.credentials.username + "-" + api.credentials.server }
@@ -130,7 +148,7 @@ struct MoviesView: View {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 170), spacing: 20)], spacing: 24) {
                     ForEach(shown) { m in
                         Button {
-                            playing = PlayRequest(url: api.movieURL(m), title: m.name, key: "movie." + m.id)
+                            playback.request = PlayRequest(url: api.movieURL(m), title: m.name, key: "movie." + m.id)
                         } label: {
                             PosterCard(title: m.name, image: m.poster,
                                        subtitle: library.resumePosition("movie." + m.id) > 0 ? "Resume" : (m.rating.isEmpty || m.rating == "0" ? "" : "★ " + m.rating))
@@ -143,7 +161,6 @@ struct MoviesView: View {
         }
         .overlay { if movies.isEmpty && error == nil { ProgressView() } }
         .overlay { if let error { Text(error).foregroundStyle(Theme.textDim) } }
-        .sheet(item: $playing) { r in VODPlayer(url: r.url, title: r.title, resumeKey: r.key).environmentObject(library) }
         .task { await load() }
     }
 
@@ -226,7 +243,7 @@ struct SeriesDetail: View {
     @EnvironmentObject var library: Library
     @State private var info: SeriesInfo?
     @State private var season = 1
-    @State private var playing: PlayRequest?
+    @EnvironmentObject var playback: Playback
 
     var body: some View {
         let seasons = (info?.seasons.keys.sorted()) ?? []
@@ -253,7 +270,7 @@ struct SeriesDetail: View {
                 ForEach(info?.seasons[season] ?? []) { ep in
                     let key = "ep." + ep.id
                     Button {
-                        playing = PlayRequest(url: api.episodeURL(ep), title: ep.title, key: key)
+                        playback.request = PlayRequest(url: api.episodeURL(ep), title: ep.title, key: key)
                     } label: {
                         HStack(spacing: 14) {
                             Text("\(ep.episodeNum)").font(.title3.monospacedDigit()).foregroundStyle(Theme.textDim).frame(width: 34)
@@ -274,7 +291,6 @@ struct SeriesDetail: View {
             }
             .padding(24).padding(.top, 10)
         }
-        .sheet(item: $playing) { r in VODPlayer(url: r.url, title: r.title, resumeKey: r.key).environmentObject(library) }
         .task {
             info = try? await api.seriesInfo(series.id)
             if let first = info?.seasons.keys.sorted().first { season = first }

@@ -1,7 +1,7 @@
 import SwiftUI
 
 @main
-struct GlintApp: App {
+struct AdamTVApp: App {
     @StateObject private var session = Session()
 
     var body: some Scene {

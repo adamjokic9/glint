@@ -2,7 +2,7 @@
 import PackageDescription
 
 let package = Package(
-    name: "Glint",
+    name: "AdamTV",
     platforms: [.macOS(.v14)],
     dependencies: [
         // libmpv + FFmpeg (LGPL build), linked statically.
@@ -10,9 +10,9 @@ let package = Package(
     ],
     targets: [
         .executableTarget(
-            name: "Glint",
+            name: "AdamTV",
             dependencies: [.product(name: "MPVKit", package: "MPVKit")],
-            path: "Sources/Glint"
+            path: "Sources/AdamTV"
         )
     ]
 )

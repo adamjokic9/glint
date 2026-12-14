@@ -54,7 +54,7 @@ struct XtreamAPI {
 
     private func fetch<T: Decodable>(_ params: [String: String], as: T.Type) async throws -> T {
         var req = URLRequest(url: apiURL(params))
-        req.setValue("Glint/1.0", forHTTPHeaderField: "User-Agent")
+        req.setValue("AdamTV/1.0", forHTTPHeaderField: "User-Agent")
         let (data, resp) = try await Self.session.data(for: req)
         if let http = resp as? HTTPURLResponse {
             if http.statusCode == 401 || http.statusCode == 403 { throw XtreamError.unauthorized }

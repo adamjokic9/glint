@@ -14,7 +14,7 @@ struct LoginView: View {
                 Image(systemName: "sparkles.tv")
                     .font(.system(size: 44, weight: .light))
                     .foregroundStyle(Theme.accent)
-                Text("Glint").font(.system(size: 34, weight: .semibold, design: .rounded))
+                Text("AdamTV").font(.system(size: 34, weight: .semibold, design: .rounded))
                 Text("Sign in with your Xtream Codes details").foregroundStyle(Theme.textDim)
             }
 

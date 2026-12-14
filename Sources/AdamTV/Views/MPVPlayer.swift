@@ -34,8 +34,8 @@ final class MPVPlayer: ObservableObject {
         opt("demuxer-max-bytes", "64MiB")
         opt("demuxer-max-back-bytes", "16MiB")
         opt("network-timeout", "15")
-        opt("user-agent", "Glint/1.0")
-        opt("audio-client-name", "Glint")
+        opt("user-agent", "AdamTV/1.0")
+        opt("audio-client-name", "AdamTV")
         opt("subs-fallback", "yes")
         mpv_initialize(handle)
 
