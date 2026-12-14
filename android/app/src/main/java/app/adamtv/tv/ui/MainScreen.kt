@@ -116,6 +116,8 @@ private fun MainScreen(account: Account) {
         live.load()
         live.autoplayChannel()?.let { live.play(it) }
     }
+    // Start with the menu focused so the remote works right away.
+    LaunchedEffect(Unit) { delay(150); runCatching { railFocus[section]!!.requestFocus() } }
     // Update check: at start, then every 6 hours.
     LaunchedEffect(Unit) {
         while (true) { Updater.check(); Updater.message.value = null; delay(6 * 3_600_000L) }
@@ -196,7 +198,7 @@ private fun MainScreen(account: Account) {
         }
     }
 
-    fullscreen?.let { list -> LiveFullscreen(live, list) { fullscreen = null } }
+    fullscreen?.let { list -> LiveFullscreen(live, list) { fullscreen = null; scope.launch { delay(100); runCatching { railFocus[section]!!.requestFocus() } } } }
     vod?.let { r -> androidx.compose.runtime.key(r) { VodPlayer(r) { vod = null } } }
 }
 

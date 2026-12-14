@@ -41,7 +41,7 @@ import java.util.Date
 fun HistoryScreen(onOpen: (HistoryItem) -> Unit) {
     val history = Library.history
     var confirmClear by remember { mutableStateOf(false) }
-    val cont = history.filter { it.inProgress }
+    val cont = history.filter { it.inProgress }.distinctBy { it.key }
     val channels = history.filter { it.kind == "live" }.take(20)
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 24.dp), contentPadding = PaddingValues(vertical = 20.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
         item {

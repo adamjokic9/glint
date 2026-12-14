@@ -123,7 +123,7 @@ class XtreamApi(input: Credentials) {
     // MARK: Lists
 
     private fun cats(r: java.io.Reader) = readFlatArray(r, setOf("category_id", "category_name"))
-        .map { Category(it["category_id"].orEmpty(), it["category_name"].orEmpty()) }
+        .map { Category(it["category_id"].orEmpty(), it["category_name"].orEmpty()) }.distinctBy { it.id }
 
     suspend fun liveCategories() = call(mapOf("action" to "get_live_categories"), ::cats)
     suspend fun vodCategories() = call(mapOf("action" to "get_vod_categories"), ::cats)

@@ -151,7 +151,7 @@ fun MoviesScreen(api: XtreamApi, store: VodStore<Movie>, play: PlayVod) {
         filter = { items, cat, q, blocked ->
             var l = if (cat == ALL) items.filter { it.categoryId !in blocked } else items.filter { it.categoryId == cat }
             if (q.isNotBlank()) l = l.filter { it.name.contains(q.trim(), true) }
-            sortMovies(l, Prefs.movieSort)
+            sortMovies(l.distinctBy { it.id }, Prefs.movieSort)
         },
         key = { it.id },
     ) { m ->
@@ -215,7 +215,7 @@ fun SeriesScreen(api: XtreamApi, store: VodStore<Series>, play: PlayVod, openId:
         filter = { items, cat, q, blocked ->
             var l = if (cat == ALL) items.filter { it.categoryId !in blocked } else items.filter { it.categoryId == cat }
             if (q.isNotBlank()) l = l.filter { it.name.contains(q.trim(), true) }
-            sortSeries(l, Prefs.seriesSort)
+            sortSeries(l.distinctBy { it.id }, Prefs.seriesSort)
         },
         key = { it.id },
     ) { s -> Poster(s.name, s.cover, metaLine(s.year, s.rating), 0f) { open = s } }
@@ -257,7 +257,7 @@ private fun SeriesDetail(api: XtreamApi, s: Series, play: PlayVod, onBack: () ->
                     val seasons = i.seasons.keys.sorted()
                     Pill("Season ${season ?: seasons.first()}  (${seasons.size} seasons)", { picking = true }, Modifier.focusRequester(fr), icon = Icons.Filled.ArrowDropDown)
                     SpacerH(14.dp)
-                    val eps = i.seasons[season].orEmpty()
+                    val eps = i.seasons[season].orEmpty().distinctBy { it.id }
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(eps, key = { it.id }) { e -> EpisodeRow(api, s, e, play) }
                     }

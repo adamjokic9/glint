@@ -74,6 +74,8 @@ class LiveStore(val api: XtreamApi, private val scope: CoroutineScope) {
         }
         val q = search.trim()
         if (q.isNotEmpty()) l = l.filter { it.name.contains(q, ignoreCase = true) }
+        // Some panels list the same stream twice; lists need unique ids.
+        l = l.distinctBy { it.id }
         return when (Prefs.channelSort) {
             "name" -> l.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
             "number" -> l.sortedBy { it.num.toIntOrNull() ?: Int.MAX_VALUE }
