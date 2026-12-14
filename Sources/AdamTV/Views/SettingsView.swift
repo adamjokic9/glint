@@ -447,8 +447,24 @@ private struct StoragePane: View {
 
 // MARK: - About
 
+extension AboutPane {
+    var updateStatus: String {
+        if let a = updater.available { return "Version \(a.version) is available" }
+        switch updater.state {
+        case .checking: return "Checking…"
+        case .upToDate: return "You're up to date"
+        case .downloading(let p): return "Downloading… \(Int(p * 100))%"
+        case .installing: return "Installing…"
+        case .failed(let m): return m
+        case .idle: return "Version \(Updater.currentVersion)"
+        }
+    }
+}
+
 private struct AboutPane: View {
     @EnvironmentObject var session: Session
+    @EnvironmentObject var settings: AppSettings
+    @ObservedObject var updater = Updater.shared
     private static let date: DateFormatter = { let f = DateFormatter(); f.dateStyle = .long; return f }()
 
     var body: some View {
@@ -458,6 +474,20 @@ private struct AboutPane: View {
                 Text("AdamTV").font(.title2.weight(.heavy))
                 Text("Version \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev")")
                     .foregroundStyle(Theme.textDim)
+            }
+        }
+        SettingsCard(title: "Updates", footer: "Updates download from the AdamTV release page and install in place. The Fire Stick app gets the same releases.") {
+            SettingRow(title: "Check for updates automatically") {
+                Toggle("", isOn: $settings.autoUpdateCheck).labelsHidden().toggleStyle(.switch)
+            }
+            SettingRow(title: updateStatus, last: true) {
+                HStack {
+                    if updater.available != nil {
+                        Button("Update & Restart") { updater.install() }
+                    }
+                    Button("Check now") { Task { await updater.check(manual: true); updater.dismissed = false } }
+                        .disabled(updater.state == .checking)
+                }
             }
         }
         SettingsCard(title: "Account") {

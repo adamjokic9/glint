@@ -5,6 +5,7 @@ cd "$(dirname "$0")/.."
 
 VERSION="${VERSION:-0.1.0}"
 BUILD="${BUILD:-1}"
+UPDATE_REPO="${UPDATE_REPO:-adamjokic9/glint}"
 
 swift build -c release --arch arm64 --arch x86_64
 BIN=".build/apple/Products/Release/AdamTV"
@@ -43,6 +44,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>${VERSION}</string>
   <key>CFBundleVersion</key><string>${BUILD}</string>
+  <key>AdamTVUpdateRepo</key><string>${UPDATE_REPO}</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.entertainment</string>
   <key>NSHighResolutionCapable</key><true/>

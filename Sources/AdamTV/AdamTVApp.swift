@@ -14,6 +14,11 @@ struct AdamTVApp: App {
         }
         .windowStyle(.hiddenTitleBar)
         .commands {
+            CommandGroup(after: .appInfo) {
+                Button("Check for Updates…") {
+                    Task { await Updater.shared.check(manual: true); Updater.shared.dismissed = false }
+                }
+            }
             CommandGroup(replacing: .appSettings) {
                 Button("Settings…") { NotificationCenter.default.post(name: .openSettings, object: nil) }
                     .keyboardShortcut(",", modifiers: .command)
@@ -40,5 +45,13 @@ struct RootView: View {
             }
         }
         .background(GlowBackground())
+        .overlay(alignment: .top) { UpdateBanner().animation(.snappy, value: Updater.shared.available) }
+        .task {
+            // Check on launch, then every 6 hours.
+            while !Task.isCancelled {
+                if AppSettings.shared.autoUpdateCheck { await Updater.shared.check() }
+                try? await Task.sleep(for: .seconds(6 * 3600))
+            }
+        }
     }
 }

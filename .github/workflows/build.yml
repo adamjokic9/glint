@@ -1,4 +1,12 @@
-name: Build Mac app
+name: Build and release AdamTV
+
+# One push to main builds the Mac app and the Fire Stick app and publishes them together
+# as a single versioned release. Both apps check that release feed for updates.
+#
+# Optional settings (repo Settings > Secrets and variables > Actions):
+#   vars.RELEASE_REPO      owner/name to publish to (default: this repo)
+#   secrets.RELEASE_TOKEN  token that can write releases there (only needed if RELEASE_REPO is another repo)
+#   secrets.ANDROID_KEYSTORE_B64 / ANDROID_KEYSTORE_PASSWORD / ANDROID_KEY_ALIAS / ANDROID_KEY_PASSWORD
 
 on:
   push:
@@ -8,15 +16,18 @@ on:
 permissions:
   contents: write
 
+env:
+  VERSION: 0.2.${{ github.run_number }}
+  UPDATE_REPO: ${{ vars.RELEASE_REPO || github.repository }}
+
 jobs:
-  build:
+  mac:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v5
 
       - name: Build AdamTV.app
         env:
-          VERSION: 0.1.${{ github.run_number }}
           BUILD: ${{ github.run_number }}
         run: bash scripts/bundle.sh
 
@@ -29,18 +40,77 @@ jobs:
           sleep 10
           if kill -0 $PID 2>/dev/null; then echo "AdamTV is running"; kill $PID; else echo "AdamTV exited early"; cat launch.log; exit 1; fi
 
-      - name: Upload build
+      - run: mv dist/AdamTV.zip dist/AdamTV-mac.zip
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: mac
+          path: dist/AdamTV-mac.zip
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Is there an Android app yet?
+        id: has
+        run: |
+          if [ -f android/gradlew ]; then echo "yes=true" >> "$GITHUB_OUTPUT"; else echo "yes=false" >> "$GITHUB_OUTPUT"; fi
+
+      - if: steps.has.outputs.yes == 'true'
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Build Fire Stick APK
+        if: steps.has.outputs.yes == 'true'
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleRelease \
+            -PversionCode=${{ github.run_number }} \
+            -PversionName=${{ env.VERSION }} \
+            -PupdateRepo=${{ env.UPDATE_REPO }}
+
+      - if: steps.has.outputs.yes == 'true'
         uses: actions/upload-artifact@v5
         with:
-          name: AdamTV-mac
-          path: dist/AdamTV.zip
+          name: android
+          path: android/app/build/outputs/apk/release/AdamTV-firestick.apk
 
-      - name: Publish as latest release
+  publish:
+    needs: [mac, android]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+
+      - uses: actions/download-artifact@v5
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Publish release v${{ env.VERSION }}
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
         run: |
-          gh release delete latest --yes --cleanup-tag || true
-          gh release create latest dist/AdamTV.zip \
-            --title "AdamTV 0.1.${{ github.run_number }}" \
-            --notes "Built from ${{ github.sha }}. Download AdamTV.zip, unzip, drag AdamTV to Applications, then right-click > Open the first time." \
-            --prerelease
+          ls -la dist
+          NOTES=$(git log -1 --pretty=%B | grep -vE '^(Co-Authored-By|Claude-Session):' | sed '/^$/N;/^\n$/D')
+          gh release create "v${VERSION}" dist/* \
+            --repo "${UPDATE_REPO}" \
+            --target "${{ github.sha }}" \
+            --title "AdamTV ${VERSION}" \
+            --notes "${NOTES}
+
+          **Mac:** download AdamTV-mac.zip, unzip, move AdamTV to Applications. After that, updates install from inside the app.
+          **Fire Stick:** in Downloader, enter the AdamTV-firestick.apk link." \
+            --latest
+          # Remove the old rolling prerelease from before versioned releases.
+          gh release delete latest --repo "${UPDATE_REPO}" --yes --cleanup-tag 2>/dev/null || true
