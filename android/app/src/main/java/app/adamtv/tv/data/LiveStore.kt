@@ -104,7 +104,7 @@ class LiveStore(val api: XtreamApi, private val scope: CoroutineScope) {
     fun autoplayChannel(): Channel? =
         if (Prefs.autoplayLast) channels.value.firstOrNull { it.id == Prefs.lastChannel } else null
 
-    fun resetEpg() { nowNext.clear(); current.value?.let { loadEpg(it) } }
+    fun resetEpg() = refreshEpg()
 
     fun loadEpg(ch: Channel) {
         val cached = nowNext[ch.id]
@@ -115,6 +115,24 @@ class LiveStore(val api: XtreamApi, private val scope: CoroutineScope) {
             nowNext[ch.id] = l
             epgInFlight.remove(ch.id)
         }
+    }
+
+    /** Full schedules for the guide grid, loaded as rows come into view. */
+    val schedules = mutableStateMapOf<String, List<Programme>>()
+    private val schedInFlight = HashSet<String>()
+
+    fun loadSchedule(ch: Channel) {
+        if (ch.id in schedules || !schedInFlight.add(ch.id)) return
+        scope.launch {
+            schedules[ch.id] = guide(ch)
+            schedInFlight.remove(ch.id)
+        }
+    }
+
+    /** Throws away guide data so it's fetched fresh (automatic EPG update, time shift change). */
+    fun refreshEpg() {
+        nowNext.clear(); schedules.clear()
+        current.value?.let { loadEpg(it) }
     }
 
     suspend fun guide(ch: Channel): List<Programme> {
@@ -170,7 +188,7 @@ class LiveStore(val api: XtreamApi, private val scope: CoroutineScope) {
 /** Movies or series lists for one playlist. */
 class VodStore<T>(
     private val cacheKey: String,
-    private val kind: String,                 // vod | series
+    val kind: String,                         // vod | series
     private val fetch: suspend () -> Pair<List<Category>, List<T>>,
     private val read: suspend (String) -> Pair<List<Category>, List<T>>?,
     private val write: suspend (String, List<Category>, List<T>) -> Unit,

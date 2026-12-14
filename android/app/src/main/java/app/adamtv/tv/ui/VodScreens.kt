@@ -91,7 +91,8 @@ private fun <T> VodBrowser(
 
     Row(Modifier.fillMaxSize().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         CategorySidebar("Groups", store.visibleCategories(), category, ALL, null, null,
-            isLocked = store::isLocked, onSelect = { category = it }, onUnlock = { unlock = it })
+            isLocked = store::isLocked, onSelect = { category = it }, onUnlock = { unlock = it },
+            onMove = { id, d -> Prefs.moveCategory(store.kind, store.categories.value, id, d) })
         Column(Modifier.weight(1f).fillMaxHeight()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TvTextField(search, { search = it }, "Search $kindLabel", Modifier.weight(1f), leading = true)

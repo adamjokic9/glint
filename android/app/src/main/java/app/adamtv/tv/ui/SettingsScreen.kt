@@ -169,7 +169,10 @@ private fun PlaylistsPane(account: AccountInfo?, onAdd: () -> Unit) {
     }
 }
 
-private val screens = listOf("live" to "Live TV", "guide" to "TV Guide", "movies" to "Movies", "series" to "Series", "history" to "History")
+private val screens = listOf("live" to "Live TV Guide", "movies" to "Movies", "series" to "Series", "history" to "History")
+
+private val refreshChoices = listOf("0" to "Off", "1" to "Every hour", "2" to "Every 2 hours", "3" to "Every 3 hours",
+    "6" to "Every 6 hours", "12" to "Every 12 hours", "24" to "Every day")
 
 @Composable
 private fun GeneralPane() = Pane {
@@ -177,6 +180,14 @@ private fun GeneralPane() = Pane {
     item { ChoiceRow("Open on", screens, Prefs.startupScreen) { Prefs.startupScreen = it } }
     item { ToggleRow("Play last channel on start", Prefs.autoplayLast) { Prefs.autoplayLast = it } }
     item { ToggleRow("Update playlist on start", Prefs.refreshOnStart, "Off opens faster using the saved list") { Prefs.refreshOnStart = it } }
+    item {
+        ChoiceRow("Update playlist automatically", refreshChoices, Prefs.playlistRefreshHours.toString(),
+            "Reloads channels, movies and series while AdamTV is open") { Prefs.playlistRefreshHours = it.toInt() }
+    }
+    item {
+        ChoiceRow("Update TV guide automatically", refreshChoices, Prefs.epgRefreshHours.toString(),
+            "Fetches fresh programme info while AdamTV is open") { Prefs.epgRefreshHours = it.toInt() }
+    }
     item { ChoiceRow("Time format", listOf("system" to "System", "h12" to "12-hour", "h24" to "24-hour"), Prefs.timeFormat) { Prefs.timeFormat = it } }
 }
 
@@ -264,6 +275,10 @@ private fun GuidePane(live: LiveStore) = Pane {
             Prefs.epgShiftHours = it.toFloat(); live.resetEpg()
         }
     }
+    item {
+        ChoiceRow("Update TV guide automatically", refreshChoices, Prefs.epgRefreshHours.toString()) { Prefs.epgRefreshHours = it.toInt() }
+    }
+    item { SettingRow("Update TV guide now", subtitle = "Fetches fresh programme info for every channel") { live.refreshEpg() } }
     item { ChoiceRow("Hours shown in the guide", (1..6).map { "$it" to "$it hours" }, Prefs.guideHours.toString()) { Prefs.guideHours = it.toInt() } }
 }
 

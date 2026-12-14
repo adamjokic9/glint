@@ -65,8 +65,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 enum class Section(val label: String, val icon: ImageVector, val pref: String) {
-    Live("Live", Icons.Filled.LiveTv, "live"),
-    Guide("Guide", Icons.Filled.ViewTimeline, "guide"),
+    Live("Live TV Guide", Icons.Filled.LiveTv, "live"),
     Movies("Movies", Icons.Filled.Movie, "movies"),
     Series("Series", Icons.Filled.VideoLibrary, "series"),
     History("History", Icons.Filled.History, "history"),
@@ -95,6 +94,8 @@ private fun MainScreen(account: Account) {
     var info by remember { mutableStateOf<AccountInfo?>(null) }
     var section by remember { mutableStateOf(Section.entries.firstOrNull { it.pref == Prefs.startupScreen } ?: Section.Live) }
     var fullscreen by remember { mutableStateOf<List<Channel>?>(null) }
+    var multiview by remember { mutableStateOf<Channel?>(null) }
+    var guideFocusKey by remember { mutableIntStateOf(0) }
     var vod by remember { mutableStateOf<VodRequest?>(null) }
     var adding by remember { mutableStateOf(false) }
     var openSeries by remember { mutableStateOf<String?>(null) }
@@ -118,6 +119,15 @@ private fun MainScreen(account: Account) {
     }
     // Start with the menu focused so the remote works right away.
     LaunchedEffect(Unit) { delay(150); runCatching { railFocus[section]!!.requestFocus() } }
+    // Automatic playlist and guide updates while the app is open.
+    LaunchedEffect(Prefs.playlistRefreshHours) {
+        val h = Prefs.playlistRefreshHours
+        if (h > 0) while (true) { delay(h * 3_600_000L); live.load(force = true); movies.load(force = true); series.load(force = true) }
+    }
+    LaunchedEffect(Prefs.epgRefreshHours) {
+        val h = Prefs.epgRefreshHours
+        if (h > 0) while (true) { delay(h * 3_600_000L); live.refreshEpg() }
+    }
     // Update check: at start, then every 6 hours.
     LaunchedEffect(Unit) {
         while (true) { Updater.check(); Updater.message.value = null; delay(6 * 3_600_000L) }
@@ -125,7 +135,7 @@ private fun MainScreen(account: Account) {
 
     // Live playback follows the selected channel while Live, Guide or full screen is showing.
     val ch = live.current.value
-    val liveVisible = vod == null && (fullscreen != null || section == Section.Live || section == Section.Guide)
+    val liveVisible = vod == null && multiview == null && (fullscreen != null || section == Section.Live)
     LaunchedEffect(ch?.id, liveVisible, resumed, Prefs.streamFormat) {
         if (ch != null && liveVisible) {
             if (!openExternal(ctx, api.liveUrl(ch), ch.name)) PlayerHost.play(api.liveUrl(ch), live = true)
@@ -144,7 +154,7 @@ private fun MainScreen(account: Account) {
         }
     }
 
-    BackHandler(enabled = !railFocused && fullscreen == null && vod == null && !adding) {
+    BackHandler(enabled = !railFocused && fullscreen == null && multiview == null && vod == null && !adding) {
         runCatching { railFocus[section]!!.requestFocus() }
     }
 
@@ -164,14 +174,15 @@ private fun MainScreen(account: Account) {
                 SpacerH(10.dp)
                 for (s in Section.entries) {
                     val on = s == section
-                    Focusable({ section = s }, Modifier.size(68.dp, 58.dp).focusRequester(railFocus[s]!!), radius = 16.dp) { f ->
+                    Focusable({ section = s }, Modifier.size(68.dp, if (s == Section.Live) 66.dp else 58.dp).focusRequester(railFocus[s]!!), radius = 16.dp) { f ->
                         Column(
                             Modifier.fillMaxSize().then(if (on) Modifier.background(C.gradient) else Modifier),
                             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
                         ) {
                             Icon(s.icon, tint = if (on || f) Color.White else C.dim, size = 20.dp)
                             SpacerH(3.dp)
-                            T(s.label, size = 10.sp, weight = FontWeight.SemiBold, color = if (on || f) Color.White else C.dim)
+                            T(s.label, size = 10.sp, weight = FontWeight.SemiBold, color = if (on || f) Color.White else C.dim, maxLines = 2,
+                                align = androidx.compose.ui.text.style.TextAlign.Center)
                         }
                     }
                 }
@@ -180,8 +191,10 @@ private fun MainScreen(account: Account) {
                 Updater.available.value?.let { u -> UpdateBanner(u.version) { scope.launch { Updater.install(ctx, u) } } }
                 Box(Modifier.weight(1f)) {
                     when (section) {
-                        Section.Live -> LiveScreen(live) { fullscreen = it }
-                        Section.Guide -> GuideScreen(live) { fullscreen = it }
+                        Section.Live -> LiveGuide(
+                            live, GuideMode.Browse(showPreview = fullscreen == null && multiview == null && vod == null, focusKey = guideFocusKey),
+                            onPick = {}, onFullscreen = { fullscreen = it },
+                        )
                         Section.Movies -> MoviesScreen(api, movies, play)
                         Section.Series -> SeriesScreen(api, series, play, openSeries) { openSeries = null }
                         Section.History -> HistoryScreen { h ->
@@ -198,7 +211,18 @@ private fun MainScreen(account: Account) {
         }
     }
 
-    fullscreen?.let { list -> LiveFullscreen(live, list) { fullscreen = null; scope.launch { delay(100); runCatching { railFocus[section]!!.requestFocus() } } } }
+    fullscreen?.let { list ->
+        if (multiview == null) LiveFullscreen(live, list, onMultiview = { multiview = live.current.value }) {
+            fullscreen = null; guideFocusKey++
+        }
+    }
+    multiview?.let { first ->
+        MultiView(live, first, info?.maxConnections ?: 0) { ch ->
+            // Leaving multiview goes back to full screen on the channel you were listening to.
+            multiview = null
+            live.play(ch)
+        }
+    }
     vod?.let { r -> androidx.compose.runtime.key(r) { VodPlayer(r) { vod = null } } }
 }
 

@@ -52,6 +52,9 @@ object Prefs {
     var autoplayLast by Pref("autoplayLast", false)
     var refreshOnStart by Pref("refreshOnStart", true)
     var timeFormat by Pref("timeFormat", "system")   // system | h12 | h24
+    /** Automatic updates while the app is open, in hours (0 = off). */
+    var playlistRefreshHours by Pref("playlistRefreshHours", 0)
+    var epgRefreshHours by Pref("epgRefreshHours", 1)
 
     // Live TV
     var streamFormat by Pref("streamFormat", "ts")   // ts | m3u8
@@ -70,7 +73,7 @@ object Prefs {
 
     // Guide
     var epgShiftHours by Pref("epgShiftHours", 0f)
-    var guideHours by Pref("guideHours", 3)
+    var guideHours by Pref("guideHours", 2)
 
     // Player
     var bufferSeconds by Pref("bufferSeconds", 10)
@@ -115,6 +118,17 @@ object Prefs {
         if (order.isEmpty()) return cats
         val rank = order.withIndex().associate { it.value to it.index }
         return cats.withIndex().sortedBy { rank["$kind:${it.value.id}"] ?: (100_000 + it.index) }.map { it.value }
+    }
+
+    /** Moves a group up (-1) or down (+1) past its visible neighbour. */
+    fun moveCategory(kind: String, all: List<Category>, id: String, delta: Int) {
+        val keys = ordered(kind, all).map { "$kind:${it.id}" }.toMutableList()
+        val vis = keys.filter { !isHidden(it) }
+        val me = "$kind:$id"
+        val vi = vis.indexOf(me)
+        val other = vis.getOrNull(vi + delta) ?: return
+        java.util.Collections.swap(keys, keys.indexOf(me), keys.indexOf(other))
+        categoryOrder = categoryOrder.filter { !it.startsWith("$kind:") } + keys
     }
 
     fun visible(kind: String, cats: List<Category>) = ordered(kind, cats).filter { !isHidden("$kind:${it.id}") }
