@@ -240,16 +240,14 @@ private struct GroupsPane: View {
         }
         .pickerStyle(.segmented).labelsHidden().frame(width: 320)
 
-        let cats: [Category] = kind == "live" ? settings.ordered(live.categories) : (kind == "vod" ? vod : series)
-        SettingsCard(title: "Groups", footer: kind == "live"
-                     ? "Drag to reorder. The eye hides a group everywhere; the lock puts it behind your PIN."
-                     : "The eye hides a group everywhere; the lock puts it behind your PIN.") {
+        let cats: [Category] = settings.ordered(kind == "live" ? live.categories : (kind == "vod" ? vod : series), kind: kind)
+        SettingsCard(title: "Groups", footer: "Drag to reorder (or long-press a group in the sidebar). The eye hides a group everywhere; the lock puts it behind your PIN.") {
             HStack {
                 Button("Show all") { for c in cats { settings.hiddenCategories.remove(kind + ":" + c.id) } }
                 Button("Hide all") { for c in cats { settings.hiddenCategories.insert(kind + ":" + c.id) } }
                 Spacer()
-                if kind == "live" && !settings.categoryOrder.isEmpty {
-                    Button("Reset order") { settings.categoryOrder = [] }
+                if settings.hasCustomOrder(kind) {
+                    Button("Reset order") { settings.resetOrder(kind) }
                 }
             }
             .buttonStyle(.plain).foregroundStyle(Theme.accent).font(.callout)
@@ -258,10 +256,9 @@ private struct GroupsPane: View {
             List {
                 ForEach(cats) { c in groupRow(c) }
                     .onMove { from, to in
-                        guard kind == "live" else { return }
-                        var ids = cats.map { "live:" + $0.id }
+                        var ids = cats.map(\.id)
                         ids.move(fromOffsets: from, toOffset: to)
-                        settings.categoryOrder = ids
+                        settings.setOrder(kind, ids: ids)
                     }
             }
             .listStyle(.plain)
