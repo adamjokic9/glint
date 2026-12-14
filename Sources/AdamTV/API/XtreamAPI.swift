@@ -108,7 +108,7 @@ struct XtreamAPI {
 
     // MARK: Stream URLs
 
-    private func streamURL(_ kind: String, _ id: String, _ ext: String) -> URL {
+    func streamURL(_ kind: String, _ id: String, _ ext: String) -> URL {
         let u = credentials.username.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? credentials.username
         let p = credentials.password.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? credentials.password
         return URL(string: "\(base.absoluteString)/\(kind)/\(u)/\(p)/\(id).\(ext)")!

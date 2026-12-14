@@ -118,8 +118,9 @@ final class Playback: ObservableObject {
 
 struct PlayRequest: Identifiable {
     let url: URL
-    let title: String
-    let key: String
+    let item: HistoryItem
+    var title: String { item.title }
+    var key: String { item.key }
     var id: String { key }
 }
 
@@ -148,7 +149,8 @@ struct MoviesView: View {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 170), spacing: 20)], spacing: 24) {
                     ForEach(shown) { m in
                         Button {
-                            playback.request = PlayRequest(url: api.movieURL(m), title: m.name, key: "movie." + m.id)
+                            playback.request = PlayRequest(url: api.movieURL(m), item: HistoryItem(
+                                kind: .movie, streamId: m.id, ext: m.container, title: m.name, subtitle: "Movie", image: m.poster))
                         } label: {
                             PosterCard(title: m.name, image: m.poster,
                                        subtitle: library.resumePosition("movie." + m.id) > 0 ? "Resume" : (m.rating.isEmpty || m.rating == "0" ? "" : "★ " + m.rating))
@@ -277,7 +279,9 @@ struct SeriesDetail: View {
                 ForEach(info?.seasons[season] ?? []) { ep in
                     let key = "ep." + ep.id
                     Button {
-                        playback.request = PlayRequest(url: api.episodeURL(ep), title: ep.title, key: key)
+                        playback.request = PlayRequest(url: api.episodeURL(ep), item: HistoryItem(
+                            kind: .episode, streamId: ep.id, ext: ep.container, title: series.name,
+                            subtitle: "S\(ep.season) E\(ep.episodeNum) · \(ep.shortTitle)", image: series.cover))
                     } label: {
                         HStack(spacing: 14) {
                             Text("\(ep.episodeNum)").font(.title3.monospacedDigit()).foregroundStyle(Theme.textDim).frame(width: 34)

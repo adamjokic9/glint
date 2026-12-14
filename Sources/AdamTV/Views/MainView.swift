@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum AppSection: String, CaseIterable, Identifiable {
-    case live = "Live TV", guide = "TV Guide", movies = "Movies", series = "Series"
+    case live = "Live TV", guide = "TV Guide", movies = "Movies", series = "Series", history = "History"
     var id: String { rawValue }
     var icon: String {
         switch self {
@@ -9,6 +9,7 @@ enum AppSection: String, CaseIterable, Identifiable {
         case .guide: return "calendar.day.timeline.left"
         case .movies: return "film"
         case .series: return "play.square.stack"
+        case .history: return "clock.arrow.circlepath"
         }
     }
 }
@@ -35,6 +36,11 @@ struct MainView: View {
                 case .guide: GuideView(store: live) { ch in live.play(ch); section = .live }
                 case .movies: MoviesView(api: api)
                 case .series: SeriesView(api: api)
+                case .history: HistoryView(api: api) { item in
+                    if let ch = live.channels.first(where: { $0.id == item.streamId }) {
+                        live.play(ch); section = .live
+                    }
+                }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -42,6 +48,7 @@ struct MainView: View {
         .overlay {
             if let r = playback.request {
                 VODPlayer(url: r.url, title: r.title, resumeKey: r.key) { playback.request = nil }
+                    .onAppear { library.record(r.item) }
                     .id(r.id)
                     .transition(.opacity)
             }

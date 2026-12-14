@@ -36,7 +36,13 @@ struct LiveView: View {
                 if !Task.isCancelled { store.play(ch) }
             }
         }
-        .onChange(of: store.current) { _, ch in if selection != ch?.id { selection = ch?.id } }
+        .onChange(of: store.current) { _, ch in
+            if selection != ch?.id { selection = ch?.id }
+            if let ch {
+                library.record(HistoryItem(kind: .live, streamId: ch.id, ext: "ts", title: ch.name,
+                                           subtitle: "Live TV", image: ch.logo))
+            }
+        }
         .onAppear { store.resume() }
         .onDisappear { store.suspend() }
     }

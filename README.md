@@ -19,7 +19,7 @@ Requires macOS 14 Sonoma or later. Works on Apple silicon and Intel Macs.
 
 | Keys | Action |
 | --- | --- |
-| ⌘1 – ⌘4 | Live TV, TV Guide, Movies, Series |
+| ⌘1 – ⌘5 | Live TV, TV Guide, Movies, Series, History |
 | ↑ ↓ in the channel list | Zap through channels |
 | ⌘↑ / ⌘↓ | Next / previous channel |
 | ⌘L | Last channel |
