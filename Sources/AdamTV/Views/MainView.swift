@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum AppSection: String, CaseIterable, Identifiable {
-    case live = "Live", guide = "Guide", movies = "Movies", series = "Series", history = "History"
+    case live = "Live", guide = "Guide", movies = "Movies", series = "Series", history = "History", settings = "Settings"
     var id: String { rawValue }
     var icon: String {
         switch self {
@@ -41,20 +41,7 @@ struct MainView: View {
         HStack(spacing: 0) {
             rail
                 .padding(.leading, 14).padding(.vertical, 14)
-            Group {
-                switch section {
-                case .live: LiveView(store: live)
-                case .guide: GuideView(store: live) { ch in live.play(ch); section = .live }
-                case .movies: MoviesView(api: api)
-                case .series: SeriesView(api: api)
-                case .history: HistoryView(api: api) { item in
-                    if let ch = live.channels.first(where: { $0.id == item.streamId }) {
-                        live.play(ch); section = .live
-                    }
-                }
-                case .settings: SettingsView(api: api, live: live)
-                }
-            }
+            content
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(GlowBackground())
@@ -80,6 +67,22 @@ struct MainView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .openSettings)) { _ in section = .settings }
         .onReceive(session.$account) { acc in live.maxConnections = Int(acc?.maxConnections ?? "") ?? 1 }
+    }
+
+    @ViewBuilder private var content: some View {
+        switch section {
+        case .live: LiveView(store: live)
+        case .guide: GuideView(store: live) { ch in live.play(ch); section = .live }
+        case .movies: MoviesView(api: api)
+        case .series: SeriesView(api: api)
+        case .history:
+            HistoryView(api: api) { item in
+                if let ch = live.channels.first(where: { $0.id == item.streamId }) {
+                    live.play(ch); section = .live
+                }
+            }
+        case .settings: SettingsView(api: api, live: live)
+        }
     }
 
     private var rail: some View {
