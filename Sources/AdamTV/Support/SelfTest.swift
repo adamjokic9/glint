@@ -42,7 +42,7 @@ struct SelfTestView: View {
         try? await Task.sleep(for: .seconds(6))
         let fs = last
         let screen = (AppWindow.main?.screen ?? NSScreen.main).map { s in
-            (w: Int(s.frame.width * s.backingScaleFactor), h: Int(s.frame.height * s.backingScaleFactor)) } ?? (0, 0)
+            (w: Int(s.frame.width * s.backingScaleFactor), h: Int(s.frame.height * s.backingScaleFactor)) } ?? (w: 0, h: 0)
         print("SELFTEST fullscreen: \(fs.w)x\(fs.h) brightness \(String(format: "%.2f", fs.light)) screen \(screen.w)x\(screen.h) windowFS \(AppWindow.isFullScreen)")
 
         let ok = windowed.light > 0.05 && fs.light > 0.05 && fs.w >= screen.w * 9 / 10 && fs.h >= screen.h * 9 / 10
