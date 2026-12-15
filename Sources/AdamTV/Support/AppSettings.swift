@@ -68,7 +68,7 @@ final class AppSettings: ObservableObject {
             "startupScreen": "live", "autoplayLast": false, "refreshOnStart": true, "epgRefreshMinutes": 720,
             "timeFormat": "system", "streamFormat": "ts", "channelSort": "provider", "showNumbers": true,
             "showLogos": true, "showProgress": true, "showBadges": true, "zapDelay": 250,
-            "epgShiftHours": 0.0, "guideHours": 3, "hwdec": true, "bufferSeconds": 10, "deinterlace": "auto",
+            "epgShiftHours": 0.0, "guideHours": 2, "hwdec": true, "bufferSeconds": 10, "deinterlace": "auto",
             "aspect": "auto", "audioLanguage": "", "subtitleLanguage": "", "subtitlesOn": false,
             "defaultVolume": 100.0, "userAgent": "", "externalPlayer": "builtin", "seekBack": 10,
             "seekForward": 30, "pinHash": "", "lockAdult": false, "autoUpdateCheck": true, "collapseSidebars": true, "vodSort": "provider", "seriesSort": "provider",

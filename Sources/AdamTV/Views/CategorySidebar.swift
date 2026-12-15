@@ -21,6 +21,9 @@ struct CategorySidebar: View {
     var onMove: ((String, String) -> Void)? = nil
     /// Move a group by a number of places (Move up / down in the right-click menu).
     var onShift: ((String, Int) -> Void)? = nil
+    /// Resting the pointer on a group for a moment switches to it (Live TV Guide), like the Fire Stick.
+    var hoverSelects = false
+    @State private var hoverTask: Task<Void, Never>?
     @EnvironmentObject var settings: AppSettings
     @State private var pending: String?
     @State private var follow: String?
@@ -82,6 +85,15 @@ struct CategorySidebar: View {
     @ViewBuilder private func row(_ item: Item) -> some View {
         let base = label(item)
             .contentShape(Rectangle())
+            .onHover { inside in
+                guard hoverSelects else { return }
+                hoverTask?.cancel()
+                guard inside, !item.locked, !reordering, selected != item.id else { return }
+                hoverTask = Task {
+                    try? await Task.sleep(for: .milliseconds(220))
+                    if !Task.isCancelled { selected = item.id }
+                }
+            }
             .onTapGesture {
                 if reordering { return }
                 if item.locked { pending = item.id } else { selected = item.id }

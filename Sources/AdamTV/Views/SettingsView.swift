@@ -184,7 +184,7 @@ private struct GeneralPane: View {
     var body: some View {
         SettingsCard(title: "Startup") {
             SettingRow(title: "Open on") {
-                menu($settings.startupScreen, [("live", "Live TV"), ("guide", "TV Guide"), ("movies", "Movies"), ("series", "Series"), ("history", "History")])
+                menu($settings.startupScreen, [("live", "Live TV Guide"), ("movies", "Movies"), ("series", "Series"), ("history", "History")])
             }
             SettingRow(title: "Play last channel on startup") {
                 Toggle("", isOn: $settings.autoplayLast).labelsHidden().toggleStyle(.switch)
@@ -342,7 +342,7 @@ private struct GuidePane: View {
                     .onChange(of: settings.epgShiftHours) { _, _ in live.resetEPG() }
             }
             SettingRow(title: "Hours shown in the guide") {
-                menu($settings.guideHours, [(2, "2 hours"), (3, "3 hours"), (4, "4 hours"), (6, "6 hours")])
+                menu($settings.guideHours, [(1, "1 hour"), (2, "2 hours"), (3, "3 hours"), (4, "4 hours"), (6, "6 hours")])
             }
             SettingRow(title: "Update guide automatically") {
                 menu($settings.epgRefreshMinutes, refreshIntervals)

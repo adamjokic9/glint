@@ -255,7 +255,7 @@ struct GuideView: View {
 }
 
 /// Buffering spinner, error and stream info over the guide preview.
-private struct PreviewStatus: View {
+struct PreviewStatus: View {
     @ObservedObject var player: MPVPlayer
 
     var body: some View {

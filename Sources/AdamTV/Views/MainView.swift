@@ -1,12 +1,11 @@
 import SwiftUI
 
 enum AppSection: String, CaseIterable, Identifiable {
-    case live = "Live", guide = "Guide", movies = "Movies", series = "Series", history = "History", settings = "Settings"
+    case live = "Live TV Guide", movies = "Movies", series = "Series", history = "History", settings = "Settings"
     var id: String { rawValue }
     var icon: String {
         switch self {
         case .live: return "dot.radiowaves.left.and.right"
-        case .guide: return "calendar.day.timeline.left"
         case .movies: return "film"
         case .series: return "play.square.stack"
         case .history: return "clock.arrow.circlepath"
@@ -24,7 +23,6 @@ struct MainView: View {
     @StateObject private var live: LiveStore
     @State private var section: AppSection = {
         switch AppSettings.shared.startupScreen {
-        case "guide": return .guide
         case "movies": return .movies
         case "series": return .series
         case "history": return .history
@@ -113,8 +111,7 @@ struct MainView: View {
 
     @ViewBuilder private var content: some View {
         switch section {
-        case .live: LiveView(store: live)
-        case .guide: GuideView(store: live) { section = .live }
+        case .live: LiveGuideView(store: live)
         case .movies: MoviesView(api: api)
         case .series: SeriesView(api: api)
         case .history:
@@ -137,9 +134,12 @@ struct MainView: View {
                 Button { withAnimation(.snappy(duration: 0.2)) { section = s } } label: {
                     VStack(spacing: 4) {
                         Image(systemName: s.icon).font(.system(size: 17, weight: .semibold))
-                        if !compact { Text(s.rawValue).font(.system(size: 10, weight: .semibold)) }
+                        if !compact {
+                            Text(s.rawValue).font(.system(size: 9.5, weight: .semibold))
+                                .multilineTextAlignment(.center).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                        }
                     }
-                    .frame(width: compact ? 42 : 70, height: compact ? 42 : 56)
+                    .frame(width: compact ? 42 : 72, height: compact ? 42 : 60)
                     .foregroundStyle(on ? .white : Theme.textDim)
                     .background {
                         if on {
