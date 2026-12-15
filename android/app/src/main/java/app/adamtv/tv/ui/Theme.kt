@@ -6,6 +6,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Box
@@ -152,14 +157,34 @@ fun Focusable(
                 },
                 shape,
             )
+            .then(if (onLongClick != null) Modifier.holdToLongClick(onLongClick) else Modifier)
             .combinedClickable(
                 interactionSource = src,
                 indication = null,
                 onClick = onClick,
-                onLongClick = onLongClick,
+                onLongClick = null,   // long press comes from holdToLongClick (remote OK held)
             ),
         contentAlignment = Alignment.CenterStart,
     ) { content(focused) }
+}
+
+/**
+ * Holding OK on the remote: the key repeats while held, so the first repeat counts as a long
+ * press and the release is swallowed (no normal click afterwards).
+ */
+@Composable
+private fun Modifier.holdToLongClick(onLongClick: () -> Unit): Modifier {
+    var fired by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    return this.onPreviewKeyEvent { e ->
+        val ok = e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter
+        if (!ok) return@onPreviewKeyEvent false
+        when {
+            e.type == KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0 -> { fired = false; false }
+            e.type == KeyEventType.KeyDown -> { if (!fired) { fired = true; onLongClick() }; true }
+            e.type == KeyEventType.KeyUp && fired -> { fired = false; true }
+            else -> false
+        }
+    }
 }
 
 /** Pill button. */

@@ -43,6 +43,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key
@@ -108,15 +110,31 @@ fun TvTextField(
     onDone: () -> Unit = {},
 ) {
     val fr = remember { FocusRequester() }
+    val outer = remember { FocusRequester() }
     val kb = LocalSoftwareKeyboardController.current
+    // The keyboard only opens when you press OK on the field, never just by moving onto it.
     var editing by remember { mutableStateOf(false) }
-    var focused by remember { mutableStateOf(false) }
+    var boxFocused by remember { mutableStateOf(false) }
+    var fieldFocused by remember { mutableStateOf(false) }
+    val focused = boxFocused || fieldFocused
+    LaunchedEffect(editing) {
+        if (editing) { runCatching { fr.requestFocus() }; kb?.show() }
+    }
+    fun finish() { kb?.hide(); editing = false; runCatching { outer.requestFocus() } }
     Box(
         modifier
             .height(44.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(C.surface)
             .border(if (focused) 2.dp else 1.dp, if (focused) Color.White else C.stroke, RoundedCornerShape(12.dp))
+            .focusRequester(outer)
+            .onFocusChanged { boxFocused = it.isFocused }
+            .onKeyEvent { e ->
+                if (!editing && e.type == KeyEventType.KeyUp && (e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter)) {
+                    editing = true; true
+                } else false
+            }
+            .focusable()
             .padding(horizontal = 14.dp),
         contentAlignment = Alignment.CenterStart,
     ) {
@@ -128,16 +146,16 @@ fun TvTextField(
                     value, onChange,
                     Modifier
                         .fillMaxWidth()
+                        .focusProperties { canFocus = editing }
                         .focusRequester(fr)
                         .onFocusChanged {
-                            focused = it.isFocused
-                            if (it.isFocused) { editing = true }
-                            else editing = false
+                            fieldFocused = it.isFocused
+                            if (!it.isFocused && editing) { editing = false; kb?.hide() }
                         }
                         .onPreviewKeyEvent { e ->
                             // Up/Down leave the field instead of moving the cursor.
                             if (e.type == KeyEventType.KeyDown && (e.key == Key.DirectionDown || e.key == Key.DirectionUp)) {
-                                kb?.hide(); false
+                                kb?.hide(); editing = false; false
                             } else if (e.type == KeyEventType.KeyUp && (e.key == Key.DirectionCenter || e.key == Key.Enter)) {
                                 kb?.show(); true
                             } else false
@@ -150,7 +168,7 @@ fun TvTextField(
                         keyboardType = when { number -> KeyboardType.NumberPassword; password -> KeyboardType.Password; else -> KeyboardType.Text },
                         imeAction = ImeAction.Done,
                     ),
-                    keyboardActions = KeyboardActions(onDone = { kb?.hide(); onDone() }),
+                    keyboardActions = KeyboardActions(onDone = { finish(); onDone() }),
                 )
             }
         }
