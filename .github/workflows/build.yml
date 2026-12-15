@@ -12,6 +12,12 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      platforms:
+        description: "Which apps to release"
+        type: choice
+        options: [both, firestick]
+        default: both
 
 permissions:
   contents: write
@@ -38,6 +44,7 @@ jobs:
 
   mac:
     needs: secret-scan
+    if: inputs.platforms != 'firestick'
     # GitHub's Mac runner pools take turns being short on capacity (queued jobs get cancelled
     # unstarted). Either pool builds the same universal app; switch here or set vars.MAC_RUNNER.
     runs-on: ${{ vars.MAC_RUNNER || 'macos-26' }}
@@ -124,7 +131,11 @@ jobs:
     needs: [secret-scan, mac, android]
     # Releases are on hold at Adam's request (waiting for the redesign). Pushes still build and test;
     # to publish, run this workflow by hand (Actions > Build and release AdamTV > Run workflow).
-    if: github.event_name == 'workflow_dispatch'
+    # platforms=firestick releases the Fire Stick app alone (the Mac app ignores a release without its zip).
+    if: >-
+      always() && github.event_name == 'workflow_dispatch' &&
+      needs.secret-scan.result == 'success' && needs.android.result == 'success' &&
+      (needs.mac.result == 'success' || inputs.platforms == 'firestick')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
