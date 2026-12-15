@@ -21,7 +21,7 @@ final class AppSettings: ObservableObject {
     @Published var lastEPGUpdate: Date? { didSet { d.set(lastEPGUpdate, forKey: "lastEPGUpdate") } }
     @Published var timeFormat: String { didSet { d.set(timeFormat, forKey: "timeFormat"); Fmt.reset() } }
     @Published var autoUpdateCheck: Bool { didSet { d.set(autoUpdateCheck, forKey: "autoUpdateCheck") } }
-    /// Group sidebars shrink to a slim strip while you browse channels, the guide, movies or series.
+    /// The main menu shrinks to icons while you're in the groups or content; hover it to open it again.
     @Published var collapseSidebars: Bool { didSet { d.set(collapseSidebars, forKey: "collapseSidebars") } }
 
     // MARK: Live TV

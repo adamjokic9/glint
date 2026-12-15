@@ -48,8 +48,6 @@ struct BrowseLayout<Content: View>: View {
     @Binding var sort: String
     @ViewBuilder var content: () -> Content
     @EnvironmentObject var settings: AppSettings
-    @State private var groupsFolded = false
-    private var folded: Bool { settings.collapseSidebars && groupsFolded }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -75,20 +73,14 @@ struct BrowseLayout<Content: View>: View {
             HStack(alignment: .top, spacing: 16) {
                 CategorySidebar(items: items, selected: $selected,
                                 onMove: { settings.moveCategory(kind, in: categories, from: $0, to: $1) },
-                                onShift: { settings.shiftCategory(kind, in: categories, id: $0, step: $1) },
-                                collapsed: folded,
-                                onExpand: { withAnimation(.snappy(duration: 0.25)) { groupsFolded = false } })
-                    .frame(width: folded ? CategorySidebar.collapsedWidth : 210)
+                                onShift: { settings.shiftCategory(kind, in: categories, id: $0, step: $1) })
+                    .frame(width: 210)
                 ScrollViewReader { proxy in
                     content().frame(maxWidth: .infinity, maxHeight: .infinity)
                         .onChange(of: selected) { _, _ in
                             // A new group starts from its first title.
                             proxy.scrollTo(browseTopId, anchor: .top)
-                            if settings.collapseSidebars { withAnimation(.snappy(duration: 0.25)) { groupsFolded = true } }
                         }
-                }
-                .onHover { inside in
-                    if inside && !groupsFolded { withAnimation(.snappy(duration: 0.25)) { groupsFolded = true } }
                 }
             }
         }
