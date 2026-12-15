@@ -106,7 +106,13 @@ private fun MainScreen(account: Account) {
     // Pick live playback back up after returning to the app.
     val owner = LocalLifecycleOwner.current
     DisposableEffect(owner) {
-        val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_START) resumed++ }
+        val obs = LifecycleEventObserver { _, e ->
+            if (e == Lifecycle.Event.ON_START) resumed++
+            // Back from Fire TV settings with "Install unknown apps" now on: carry on with the update.
+            if (e == Lifecycle.Event.ON_RESUME) Updater.needsPermission.value?.let { u ->
+                if (Updater.canInstall(ctx)) scope.launch { Updater.install(ctx, u) }
+            }
+        }
         owner.lifecycle.addObserver(obs)
         onDispose { owner.lifecycle.removeObserver(obs) }
     }
@@ -225,6 +231,36 @@ private fun MainScreen(account: Account) {
         }
     }
     vod?.let { r -> androidx.compose.runtime.key(r) { VodPlayer(r) { vod = null } } }
+    Updater.needsPermission.value?.let { u -> InstallPermissionDialog(u) { Updater.needsPermission.value = null } }
+}
+
+/** Fire OS won't open AdamTV's own permission page, so spell out where the switch is. */
+@Composable
+private fun InstallPermissionDialog(u: app.adamtv.tv.UpdateInfo, onDismiss: () -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
+        val fr = remember { FocusRequester() }
+        Column(
+            Modifier.width(560.dp).clip(RoundedCornerShape(20.dp)).background(Color(0xFF111633)).padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            T("One-time step to install updates", size = 20.sp, weight = FontWeight.Bold)
+            T("Fire TV needs your OK before AdamTV can install version ${u.version}:", size = 14.sp, color = C.dim, maxLines = 2)
+            T("1.  Open Fire TV Settings, then My Fire TV", size = 15.sp)
+            T("2.  Developer options, then Install unknown apps", size = 15.sp)
+            T("3.  Find AdamTV and turn it On", size = 15.sp)
+            T("4.  Press Home and open AdamTV again. The update installs by itself.", size = 15.sp, maxLines = 2)
+            T("If you don't see Developer options: My Fire TV > About, press OK on your Fire TV's name 7 times.", size = 12.sp, color = C.dim, maxLines = 2)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Pill("Open Fire TV settings", { Updater.openPermissionSettings(ctx) }, Modifier.focusRequester(fr), icon = Icons.Filled.Settings, primary = true)
+                Pill("Try again", { scope.launch { Updater.install(ctx, u) } })
+                Pill("Later", onDismiss)
+            }
+            T("Or reinstall with Downloader: ${Updater.downloadLink}", size = 11.sp, color = C.dim, maxLines = 2)
+        }
+        LaunchedEffect(Unit) { delay(80); runCatching { fr.requestFocus() } }
+    }
 }
 
 @Composable
