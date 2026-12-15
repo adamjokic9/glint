@@ -572,7 +572,7 @@ struct LiveFullscreen: View {
                 }
                 Text(p?.title ?? " ").font(.system(size: 12)).foregroundStyle(.white.opacity(0.68)).lineLimit(1)
                 HStack(spacing: 6) {
-                    if playing { LiveDot() }
+                    if playing { LiveBadge() }
                     if let p { Text("\(Fmt.time(p.start)) – \(Fmt.time(p.end))").font(.system(size: 10.5).monospacedDigit()).foregroundStyle(.white.opacity(0.45)) }
                 }
                 if let p { GradientBar(value: p.progress, height: 3).frame(width: 200) }
@@ -625,7 +625,7 @@ struct LiveFullscreen: View {
                                 }
                                 Text(p?.title ?? "Live").font(.system(size: 13)).foregroundStyle(.white.opacity(0.75)).lineLimit(1)
                                 HStack(spacing: 6) {
-                                    LiveDot()
+                                    LiveBadge()
                                     if let p { Text("\(Fmt.time(p.start)) – \(Fmt.time(p.end))") }
                                     if let next { Text("·  Next: \(next.title)").lineLimit(1) }
                                 }
@@ -644,7 +644,7 @@ struct LiveFullscreen: View {
                         roundButton("Subtitles", "captions.bubble") { toast = store.player.cycleSubtitles() }
                         roundButton("Multiview", "rectangle.split.2x2") { onMultiview() }
                         if let ch {
-                            round(library.isFavorite(ch.id) ? "Unfavourite" : "Favourite",
+                            roundButton(library.isFavorite(ch.id) ? "Unfavourite" : "Favourite",
                                   library.isFavorite(ch.id) ? "star.fill" : "star") { toast = library.toggleFavoriteWithMessage(ch) }
                         }
                         roundButton("Last channel", "arrow.uturn.backward") { store.lastChannel() }
@@ -656,7 +656,7 @@ struct LiveFullscreen: View {
                     GradientBar(value: p?.progress ?? 1, height: 4)
                     HStack(spacing: 6) {
                         if let p { Text(Fmt.time(p.end)).foregroundStyle(.white.opacity(0.6)) }
-                        LiveDot()
+                        LiveBadge()
                     }
                     .font(.system(size: 11.5).monospacedDigit())
                 }
@@ -761,7 +761,7 @@ struct StatsPill: View {
 }
 
 /// Small red "● LIVE".
-struct LiveDot: View {
+struct LiveBadge: View {
     var body: some View {
         HStack(spacing: 4) {
             Circle().fill(Color(red: 1, green: 0.3, blue: 0.39)).frame(width: 6, height: 6)
