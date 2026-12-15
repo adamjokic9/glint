@@ -9,6 +9,7 @@ import android.view.ViewGroup
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -233,7 +234,7 @@ private fun ChannelPanel(store: LiveStore, list: List<Channel>, name: String, cu
                 weight = FontWeight.Bold, color = Color.White.copy(alpha = 0.65f))
             SpacerH(8.dp)
             androidx.compose.foundation.lazy.LazyColumn(Modifier.weight(1f), state = state, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                androidx.compose.foundation.lazy.itemsIndexed(list, key = { _, c -> c.id }) { i, c ->
+                itemsIndexed(list, key = { _, c -> c.id }) { i, c ->
                     LaunchedEffect(c.id) { store.loadEpg(c) }
                     val now = store.nowNext[c.id].orEmpty().firstOrNull { it.isNow() }
                     val sel = i == cursor
