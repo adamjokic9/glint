@@ -30,11 +30,13 @@ struct SelfTestView: View {
 
     @MainActor private func run() async {
         var last = (w: 0, h: 0, light: 0.0)
-        MPVVideoLayer.probe = { w, h, light in DispatchQueue.main.async { last = (w, h, light) } }
+        var draws = 0
+        MPVVideoLayer.probe = { w, h, light in DispatchQueue.main.async { last = (w, h, light); draws += 1 } }
         player.prop("image-display-duration", "inf")
         player.load(URL(fileURLWithPath: path))
         try? await Task.sleep(for: .seconds(5))
         let windowed = last
+        print("SELFTEST info: \(MPVVideoLayer.probeInfo) video \(player.stats.width)x\(player.stats.height) error \(player.error ?? "none") draws \(draws)")
         print("SELFTEST windowed: \(windowed.w)x\(windowed.h) brightness \(String(format: "%.2f", windowed.light))")
 
         full = true

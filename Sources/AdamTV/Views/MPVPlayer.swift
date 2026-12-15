@@ -308,6 +308,19 @@ final class MPVGLView: NSView {
 final class MPVVideoLayer: CAOpenGLLayer {
     /// Self-test hook (CI only): reports the drawn size in pixels and the average brightness (0...1).
     nonisolated(unsafe) static var probe: ((Int, Int, Double) -> Void)?
+    nonisolated(unsafe) static var probeInfo = ""
+
+    private static func sampleBrightness(_ viewport: [GLint], fbo: GLint) -> Double {
+        glBindFramebuffer(GLenum(GL_READ_FRAMEBUFFER), GLuint(fbo))
+        var sum = 0.0
+        for gx in 1...3 { for gy in 1...3 {
+            var px = [UInt8](repeating: 0, count: 4)
+            glReadPixels(viewport[2] * GLint(gx) / 4, viewport[3] * GLint(gy) / 4, 1, 1,
+                         GLenum(GL_RGBA), GLenum(GL_UNSIGNED_BYTE), &px)
+            sum += (Double(px[0]) + Double(px[1]) + Double(px[2])) / (3 * 255)
+        } }
+        return sum / 9
+    }
     fileprivate(set) var renderCtx: OpaquePointer?
     private let pixelFormat: CGLPixelFormatObj
     private let glContext: CGLContextObj
@@ -362,11 +375,17 @@ final class MPVVideoLayer: CAOpenGLLayer {
         CGLSetCurrentContext(ctx)
         var viewport = [GLint](repeating: 0, count: 4)
         glGetIntegerv(GLenum(GL_VIEWPORT), &viewport)
+        var fboId: GLint = 0
+        glGetIntegerv(GLenum(GL_DRAW_FRAMEBUFFER_BINDING), &fboId)
+        if Self.probe != nil {
+            // Self-test: prove read-back works by clearing to grey first.
+            glClearColor(0.5, 0.5, 0.5, 1)
+            glClear(GLbitfield(GL_COLOR_BUFFER_BIT))
+            Self.probeInfo = "fbo \(fboId) viewport \(viewport) grey \(String(format: "%.2f", Self.sampleBrightness(viewport, fbo: fboId))) ctx \(renderCtx != nil)"
+        }
         glClearColor(0, 0, 0, 1)
         glClear(GLbitfield(GL_COLOR_BUFFER_BIT))
         if let renderCtx {
-            var fboId: GLint = 0
-            glGetIntegerv(GLenum(GL_DRAW_FRAMEBUFFER_BINDING), &fboId)
             var fbo = mpv_opengl_fbo(fbo: Int32(fboId), w: Int32(viewport[2]), h: Int32(viewport[3]), internal_format: 0)
             var flip: Int32 = 1
             withUnsafeMutablePointer(to: &fbo) { fboPtr in
@@ -380,15 +399,7 @@ final class MPVVideoLayer: CAOpenGLLayer {
                 }
             }
             if let probe = Self.probe {
-                // Sample a 3x3 grid of pixels across the frame.
-                var sum = 0.0
-                for gx in 1...3 { for gy in 1...3 {
-                    var px = [UInt8](repeating: 0, count: 4)
-                    glReadPixels(viewport[2] * GLint(gx) / 4, viewport[3] * GLint(gy) / 4, 1, 1,
-                                 GLenum(GL_RGBA), GLenum(GL_UNSIGNED_BYTE), &px)
-                    sum += (Double(px[0]) + Double(px[1]) + Double(px[2])) / (3 * 255)
-                } }
-                probe(Int(viewport[2]), Int(viewport[3]), sum / 9)
+                probe(Int(viewport[2]), Int(viewport[3]), Self.sampleBrightness(viewport, fbo: fboId))
             }
         }
         glFlush()
