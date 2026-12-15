@@ -24,6 +24,18 @@ final class AppSettings: ObservableObject {
     /// The main menu shrinks to icons while you're in the groups or content; hover it to open it again.
     @Published var collapseSidebars: Bool { didSet { d.set(collapseSidebars, forKey: "collapseSidebars") } }
 
+    // MARK: Appearance
+    /// Current colours; setting it saves them and redraws the app.
+    @Published var palette: Palette = Palette.current {
+        didSet {
+            Palette.current = palette
+            d.set(palette.background, forKey: "themeBackground")
+            d.set(palette.highlight1, forKey: "themeHighlight1")
+            d.set(palette.highlight2, forKey: "themeHighlight2")
+            d.set(palette.text, forKey: "themeText")
+        }
+    }
+
     // MARK: Live TV
     @Published var streamFormat: String { didSet { d.set(streamFormat, forKey: "streamFormat") } }
     @Published var channelSort: String { didSet { d.set(channelSort, forKey: "channelSort") } }

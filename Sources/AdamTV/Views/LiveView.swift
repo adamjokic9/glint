@@ -98,7 +98,7 @@ struct LiveView: View {
                         .card(radius: 12)
                 }
                 .buttonStyle(.plain)
-                .foregroundStyle(store.canProbe ? .white.opacity(0.85) : Theme.textDim)
+                .foregroundStyle(store.canProbe ? Theme.text.opacity(0.85) : Theme.textDim)
                 .disabled(!store.canProbe)
                 .help(store.canProbe
                       ? "Measure how fast each channel in this list responds (first 60)."
@@ -109,7 +109,7 @@ struct LiveView: View {
                     .shadow(color: PingBadge.color(store.serverPing ?? -1), radius: 5)
                 Text("Server \(store.serverPing.map { "\(Int($0)) ms" } ?? "–")")
                     .font(.system(size: 12, weight: .medium).monospacedDigit())
-                    .foregroundStyle(.white.opacity(0.75))
+                    .foregroundStyle(Theme.text.opacity(0.75))
             }
             .padding(.horizontal, 14).frame(height: 36)
             .card(radius: 12)
@@ -253,13 +253,13 @@ struct ChannelRow: View {
                 RemoteImage(url: channel.logo, maxPixel: 96)
                     .padding(4)
                     .frame(width: 50, height: 38)
-                    .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 9))
+                    .background(Theme.text.opacity(0.06), in: RoundedRectangle(cornerRadius: 9))
             }
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     if settings.showNumbers, !channel.num.isEmpty, channel.num != "0" {
                         Text(channel.num).font(.system(size: 13, weight: .semibold).monospacedDigit())
-                            .foregroundStyle(.white.opacity(0.35))
+                            .foregroundStyle(Theme.text.opacity(0.35))
                     }
                     Text(channel.name).lineLimit(1).font(.system(size: 14, weight: .bold))
                     if favorite { Image(systemName: "star.fill").font(.system(size: 9)).foregroundStyle(.yellow) }
@@ -284,7 +284,7 @@ struct ChannelRow: View {
         }
         .padding(.horizontal, 12).padding(.vertical, 10)
         .card(radius: 16, highlighted: playing)
-        .background(hover && !playing ? RoundedRectangle(cornerRadius: 16).fill(Color.white.opacity(0.03)) : nil)
+        .background(hover && !playing ? RoundedRectangle(cornerRadius: 16).fill(Theme.text.opacity(0.03)) : nil)
         .contentShape(Rectangle())
         .onHover { hover = $0 }
     }
@@ -322,7 +322,7 @@ struct ScheduleCards: View {
             Text(label).font(.system(size: 11, weight: .heavy)).tracking(0.5).foregroundStyle(Theme.label)
             Text(p.title).font(.system(size: 16, weight: .bold)).lineLimit(2)
             if showDescription, !p.description.isEmpty {
-                Text(p.description).font(.system(size: 13)).foregroundStyle(.white.opacity(0.6)).lineLimit(3)
+                Text(p.description).font(.system(size: 13)).foregroundStyle(Theme.text.opacity(0.6)).lineLimit(3)
             }
             Spacer(minLength: 0)
         }

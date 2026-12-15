@@ -8,11 +8,12 @@ struct SettingsView: View {
     @EnvironmentObject var settings: AppSettings
     @EnvironmentObject var session: Session
     @EnvironmentObject var library: Library
-    @State private var pane = "playlists"
+    @AppStorage("settingsPane") private var pane = "playlists"
 
     private let panes: [CategorySidebar.Item] = [
         .init(id: "playlists", name: "Playlists", icon: "list.bullet.rectangle"),
         .init(id: "general", name: "General", icon: "gearshape"),
+        .init(id: "appearance", name: "Appearance", icon: "paintpalette"),
         .init(id: "live", name: "Live TV", icon: "dot.radiowaves.left.and.right"),
         .init(id: "groups", name: "Groups", icon: "square.stack.3d.up"),
         .init(id: "guide", name: "TV Guide", icon: "calendar.day.timeline.left"),
@@ -32,6 +33,7 @@ struct SettingsView: View {
                         switch pane {
                         case "playlists": PlaylistsPane(live: live)
                         case "general": GeneralPane()
+                        case "appearance": AppearancePane()
                         case "live": LivePane()
                         case "groups": GroupsPane(api: api, live: live)
                         case "guide": GuidePane(live: live)
@@ -298,7 +300,7 @@ private struct GroupsPane: View {
         let isMoving = moving == c.id
         return HStack(spacing: 12) {
             Image(systemName: "line.3.horizontal").foregroundStyle(isMoving ? Theme.accent : Theme.textDim)
-            Text(c.name).lineLimit(1).foregroundStyle(hidden ? Theme.textDim : .white)
+            Text(c.name).lineLimit(1).foregroundStyle(hidden ? Theme.textDim : Theme.text)
                 .fontWeight(isMoving ? .semibold : .regular)
             Spacer()
             Button { shift(c, -1, cats: cats, proxy: proxy) } label: { Image(systemName: "chevron.up") }
@@ -318,7 +320,7 @@ private struct GroupsPane: View {
             Button {
                 if hidden { settings.hiddenCategories.remove(key) } else { settings.hiddenCategories.insert(key) }
             } label: {
-                Image(systemName: hidden ? "eye.slash" : "eye").foregroundStyle(hidden ? Theme.textDim : .white)
+                Image(systemName: hidden ? "eye.slash" : "eye").foregroundStyle(hidden ? Theme.textDim : Theme.text)
             }
             .buttonStyle(.plain)
         }
@@ -547,6 +549,63 @@ private struct AboutPane: View {
             SettingRow(title: "Connections allowed", last: true) {
                 Text(session.account?.maxConnections ?? "–").foregroundStyle(Theme.textDim)
             }
+        }
+    }
+}
+
+
+// MARK: - Appearance
+
+private struct AppearancePane: View {
+    @EnvironmentObject var settings: AppSettings
+
+    var body: some View {
+        SettingsCard(title: "Colour themes", footer: "Pick a theme, then fine-tune any colour below.") {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 12)], spacing: 12) {
+                ForEach(Palette.presets, id: \.name) { preset in
+                    Button { withAnimation(.easeInOut(duration: 0.2)) { settings.palette = preset.palette } } label: {
+                        VStack(spacing: 8) {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 10).fill(Color(hex: preset.palette.background))
+                                RoundedRectangle(cornerRadius: 6)
+                                    .fill(LinearGradient(colors: [Color(hex: preset.palette.highlight1), Color(hex: preset.palette.highlight2)],
+                                                         startPoint: .topLeading, endPoint: .bottomTrailing))
+                                    .frame(width: 54, height: 20)
+                                Text("Aa").font(.system(size: 11, weight: .bold))
+                                    .foregroundStyle(Color(hex: preset.palette.text))
+                                    .offset(y: 20)
+                            }
+                            .frame(height: 70)
+                            .overlay(RoundedRectangle(cornerRadius: 10)
+                                .stroke(settings.palette == preset.palette ? Theme.accent : Theme.stroke,
+                                        lineWidth: settings.palette == preset.palette ? 2 : 1))
+                            Text(preset.name).font(.caption.weight(.semibold))
+                        }
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(16)
+        }
+
+        SettingsCard(title: "Custom colours", footer: "Highlights colour the selected tab, buttons, the playing channel and progress bars.") {
+            colorRow("Highlight", detail: "Main highlight colour", key: \.highlight1)
+            colorRow("Second highlight", detail: "Blends with the first in gradients", key: \.highlight2)
+            colorRow("Background", detail: "Behind every screen", key: \.background)
+            colorRow("Text", detail: "Titles and labels (faded for secondary text)", key: \.text)
+            SettingRow(title: "Reset to the original colours", last: true) {
+                Button("Reset") { settings.palette = Palette.standard }
+            }
+        }
+    }
+
+    private func colorRow(_ title: String, detail: String, key: WritableKeyPath<Palette, String>) -> some View {
+        SettingRow(title: title, detail: detail) {
+            ColorPicker("", selection: Binding(
+                get: { Color(hex: settings.palette[keyPath: key]) },
+                set: { settings.palette[keyPath: key] = $0.hex }
+            ), supportsOpacity: false)
+            .labelsHidden()
         }
     }
 }

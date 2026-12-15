@@ -44,12 +44,15 @@ struct MainView: View {
         HStack(spacing: 0) {
             if !(live.fullScreen && section == .live) {
             rail
+                .id(settings.palette)
                 .padding(.leading, 14).padding(.vertical, 14)
                 .onHover { inside in
                     if inside && railCompact { withAnimation(.snappy(duration: 0.25)) { railCompact = false } }
                 }
             }
             content
+            // New colours redraw everything (Settings keeps its own state while you pick them).
+            .id(section == .settings ? Palette.standard : settings.palette)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .ignoresSafeArea(.all, edges: live.fullScreen ? .all : [])
             .onHover { inside in
@@ -58,7 +61,7 @@ struct MainView: View {
                 }
             }
         }
-        .background(GlowBackground())
+        .background(GlowBackground().id(settings.palette))
         .overlay {
             if let r = playback.request {
                 VODPlayer(url: r.url, title: r.title, resumeKey: r.key) { playback.request = nil }

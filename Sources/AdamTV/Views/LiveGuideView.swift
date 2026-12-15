@@ -193,7 +193,7 @@ struct LiveGuideView: View {
             HStack(spacing: 7) {
                 Circle().fill(PingBadge.color(store.serverPing ?? -1)).frame(width: 8, height: 8)
                 Text("Server \(store.serverPing.map { "\(Int($0)) ms" } ?? "–")")
-                    .font(.system(size: 12, weight: .medium).monospacedDigit()).foregroundStyle(.white.opacity(0.75))
+                    .font(.system(size: 12, weight: .medium).monospacedDigit()).foregroundStyle(Theme.text.opacity(0.75))
             }
             .padding(.horizontal, 12).frame(height: 32).card(radius: 10)
             if store.scanning {

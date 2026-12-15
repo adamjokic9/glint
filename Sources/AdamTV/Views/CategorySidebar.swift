@@ -145,13 +145,13 @@ struct CategorySidebar: View {
             }
         }
         .padding(.horizontal, 10).padding(.vertical, 8)
-        .foregroundStyle(on ? .white : .white.opacity(reordering && !item.movable ? 0.4 : 0.72))
+        .foregroundStyle(on ? Color.white : Theme.text.opacity(reordering && !item.movable ? 0.4 : 0.72))
         .background {
             if on {
                 RoundedRectangle(cornerRadius: 10).fill(Theme.gradient)
                     .shadow(color: Theme.violet.opacity(0.35), radius: 8, y: 3)
             } else if reordering && item.movable {
-                RoundedRectangle(cornerRadius: 10).fill(.white.opacity(lifted ? 0.14 : 0.05))
+                RoundedRectangle(cornerRadius: 10).fill(Theme.text.opacity(lifted ? 0.14 : 0.05))
                     .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.stroke))
             }
         }

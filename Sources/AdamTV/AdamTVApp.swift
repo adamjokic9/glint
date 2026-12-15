@@ -10,7 +10,6 @@ struct AdamTVApp: App {
                 .environmentObject(session)
                 .environmentObject(AppSettings.shared)
                 .frame(minWidth: 960, minHeight: 600)
-                .preferredColorScheme(.dark)
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(AppWindow.comfortableSize)
@@ -35,6 +34,7 @@ extension Notification.Name {
 
 struct RootView: View {
     @EnvironmentObject var session: Session
+    @EnvironmentObject var settings: AppSettings
 
     var body: some View {
         Group {
@@ -47,7 +47,10 @@ struct RootView: View {
                 LoginView()
             }
         }
-        .background(GlowBackground())
+        .background(GlowBackground().id(settings.palette))
+        .foregroundStyle(Theme.text)
+        .tint(Theme.accent)
+        .preferredColorScheme(settings.palette.isLight ? .light : .dark)
         .overlay(alignment: .top) { UpdateBanner().animation(.snappy, value: Updater.shared.available).animation(.snappy, value: Updater.shared.showStatus) }
         .task {
             AppWindow.fitIfTooSmall()

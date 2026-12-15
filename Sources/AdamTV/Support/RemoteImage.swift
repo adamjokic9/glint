@@ -57,7 +57,7 @@ struct RemoteImage: View {
             if let image {
                 Image(nsImage: image).resizable().aspectRatio(contentMode: contentMode)
             } else {
-                Color.white.opacity(0.04)
+                Theme.text.opacity(0.04)
             }
         }
         .task(id: url) {
