@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
 jobs:
   mac:
-    runs-on: ${{ vars.MAC_RUNNER || 'macos-26' }}
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v5
       - name: Build AdamTV.app
