@@ -14,7 +14,7 @@
         android:allowBackup="false"
         android:banner="@drawable/banner"
         android:icon="@mipmap/ic_launcher"
-        android:label="AdamTV"
+        android:label="ATV"
         android:largeHeap="true"
         android:supportsRtl="true"
         android:theme="@style/Theme.AdamTV"
