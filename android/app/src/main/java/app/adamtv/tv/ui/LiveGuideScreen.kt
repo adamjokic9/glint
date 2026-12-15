@@ -128,6 +128,16 @@ fun LiveGuide(
             "Groups", store.visibleCategories(), category, LiveStore.ALL, LiveStore.FAV, counts,
             isLocked = store::isLocked, onSelect = { category = it; jump++ }, onUnlock = { unlock = it }, width = 190.dp,
             onMove = { id, d -> Prefs.moveCategory("live", store.categories.value, id, d) },
+            onRight = {
+                // Into the guide: the playing channel if it's in view, otherwise the first channel.
+                val vis = listState.layoutInfo.visibleItemsInfo
+                when {
+                    list.isEmpty() -> false
+                    vis.any { it.key == store.current.value?.id } -> runCatching { currentFr.requestFocus() }.isSuccess
+                    vis.any { it.key == list.first().id } -> runCatching { firstFr.requestFocus() }.isSuccess
+                    else -> { jump++; true }   // scrolls to the top, then focuses the first channel
+                }
+            },
         )
         Column(Modifier.weight(1f).fillMaxHeight()) {
             if (mode is GuideMode.Pick) {
@@ -252,15 +262,22 @@ private fun GuideRow(
     onActivate: () -> Unit, onFocusProgramme: (Programme?) -> Unit, onSelectFuture: (Programme) -> Unit,
 ) {
     val span = (end - start).toFloat()
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val toggleFav = {
+        Library.toggleFavorite(ch.id)
+        android.widget.Toast.makeText(ctx,
+            if (Library.isFavorite(ch.id)) "${ch.name} added to Favorites" else "${ch.name} removed from Favorites",
+            android.widget.Toast.LENGTH_SHORT).show()
+    }
     val menuFav = Modifier.onPreviewKeyEvent { e ->
-        if (e.type == KeyEventType.KeyDown && e.key == Key.Menu) { Library.toggleFavorite(ch.id); true } else false
+        if (e.type == KeyEventType.KeyDown && e.key == Key.Menu) { toggleFav(); true } else false
     }
     Library.qualityVersion.value
     var focusedCell by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().height(36.dp)) {
         Focusable(
             onActivate, Modifier.width(chW).fillMaxHeight().then(menuFav).then(fr),
-            onLongClick = { Library.toggleFavorite(ch.id) }, selected = playing, radius = 10.dp,
+            onLongClick = toggleFav, selected = playing, radius = 10.dp,
             onFocus = { focusedCell = it; if (it) { onFocusProgramme(progs?.firstOrNull { p -> p.isNow() }); store.loadEpg(ch); store.focusProbe(ch) } },
         ) {
             // One compact line per channel so more fit on screen.
@@ -278,7 +295,7 @@ private fun GuideRow(
         Box(Modifier.padding(start = 6.dp).width(lineW).fillMaxHeight()) {
             val visible = progs?.filter { it.end > start && it.start < end }.orEmpty()
             if (visible.isEmpty()) {
-                Focusable(onActivate, Modifier.fillMaxSize().then(menuFav), radius = 10.dp, onFocus = { if (it) onFocusProgramme(null) }) {
+                Focusable(onActivate, Modifier.fillMaxSize().then(menuFav), onLongClick = toggleFav, radius = 10.dp, onFocus = { if (it) onFocusProgramme(null) }) {
                     Box(Modifier.fillMaxSize().background(C.surface).padding(horizontal = 10.dp), contentAlignment = Alignment.CenterStart) {
                         T(if (progs == null) "Loading…" else ch.name, size = 12.sp, color = C.dim)
                     }
@@ -292,7 +309,7 @@ private fun GuideRow(
                 Focusable(
                     { if (now || past) onActivate() else onSelectFuture(p) },
                     Modifier.offset(x = x).width(maxOf(w - 3.dp, 8.dp)).fillMaxHeight().then(menuFav),
-                    radius = 10.dp, selected = now && playing,
+                    onLongClick = toggleFav, radius = 10.dp, selected = now && playing,
                     onFocus = { if (it) onFocusProgramme(p) },
                 ) { f ->
                     Column(

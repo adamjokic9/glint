@@ -59,6 +59,7 @@ import app.adamtv.tv.data.XtreamApi
 import app.adamtv.tv.data.sortMovies
 import app.adamtv.tv.data.sortOptions
 import app.adamtv.tv.data.sortSeries
+import kotlinx.coroutines.launch
 
 private const val ALL = "__all"
 
@@ -89,6 +90,7 @@ private fun <T> VodBrowser(
     val list = remember(items, category, search, sort, blocked) { filter(items, category, search, blocked) }
     LaunchedEffect(Unit) { store.load() }
     val gridState = rememberLazyGridState()
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     val firstFr = remember { FocusRequester() }
     var jump by remember { mutableStateOf(0) }
     LaunchedEffect(jump) {
@@ -98,7 +100,12 @@ private fun <T> VodBrowser(
     Row(Modifier.fillMaxSize().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         CategorySidebar("Groups", store.visibleCategories(), category, ALL, null, null,
             isLocked = store::isLocked, onSelect = { category = it; jump++ }, onUnlock = { unlock = it },
-            onMove = { id, d -> Prefs.moveCategory(store.kind, store.categories.value, id, d) })
+            onMove = { id, d -> Prefs.moveCategory(store.kind, store.categories.value, id, d) },
+            onRight = {
+                val firstVisible = gridState.firstVisibleItemIndex == 0
+                if (!firstVisible) scope.launch { gridState.scrollToItem(0); kotlinx.coroutines.delay(60); runCatching { firstFr.requestFocus() } }
+                firstVisible && runCatching { firstFr.requestFocus() }.isSuccess || !firstVisible
+            })
         Column(Modifier.weight(1f).fillMaxHeight()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TvTextField(search, { search = it }, "Search $kindLabel", Modifier.weight(1f), leading = true)

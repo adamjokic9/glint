@@ -48,8 +48,10 @@ class TilePlayer(val url: String) {
 
     fun setAudio(on: Boolean) { player.volume = if (on) 1f else 0f }
 
+    /** Stops right away; the heavy release happens a moment later so leaving multiview never stalls. */
     fun release() {
         main.removeCallbacksAndMessages(null)
-        player.release()
+        runCatching { player.volume = 0f; player.stop(); player.clearVideoSurface() }
+        main.postDelayed({ runCatching { player.release() } }, 300)
     }
 }
