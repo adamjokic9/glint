@@ -64,8 +64,8 @@ jobs:
           # Plays a test clip through the real mpv video surface, goes full screen, and checks
           # the picture isn't black and covers the screen.
           # A short test clip in MPEG-TS/H.264, like an IPTV stream (ffmpeg from the imageio-ffmpeg wheel).
-          python3 -m pip install --quiet imageio-ffmpeg
-          FF=$(python3 -c "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())")
+          python3 -m venv "$RUNNER_TEMP/ff" && "$RUNNER_TEMP/ff/bin/pip" install --quiet imageio-ffmpeg
+          FF=$("$RUNNER_TEMP/ff/bin/python" -c "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())")
           "$FF" -loglevel error -f lavfi -i testsrc2=size=1280x720:rate=30 -t 5 -c:v libx264 -pix_fmt yuv420p -f mpegts test.ts
           ADAMTV_SELFTEST="$PWD/test.ts" dist/AdamTV.app/Contents/MacOS/AdamTV > selftest.log 2>&1 &
           PID=$!
