@@ -7,6 +7,7 @@ import android.graphics.LinearGradient
 import android.graphics.Shader
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
+import android.media.MediaPlayer
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
@@ -26,6 +27,7 @@ class EasterEgg(private val activity: Activity) {
     )
     private val recent = ArrayDeque<Int>()
     private var dialog: Dialog? = null
+    private var sound: MediaPlayer? = null
 
     fun onKey(e: KeyEvent) {
         if (e.action != KeyEvent.ACTION_DOWN || e.repeatCount > 0) return
@@ -89,8 +91,13 @@ class EasterEgg(private val activity: Activity) {
                     d.dismiss(); true
                 } else false
             }
-            setOnDismissListener { dialog = null }
+            setOnDismissListener { dialog = null; sound?.release(); sound = null }
             show()
+        }
+        // Short wild-west jingle (William Tell galop, public domain, synthesized for the app).
+        sound = MediaPlayer.create(activity, R.raw.egg)?.apply {
+            setOnCompletionListener { it.release(); if (sound === it) sound = null }
+            start()
         }
     }
 }
