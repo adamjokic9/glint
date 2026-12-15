@@ -57,14 +57,19 @@ fun MultiView(
     maxConnections: Int,
     onExit: (Channel) -> Unit,
     onHome: (Channel) -> Unit,
+    /** Extra screens to open with (Multiview from Sports); empty = pick screen 2 straight away. */
+    more: List<Channel> = emptyList(),
 ) {
     val tiles = remember { mutableStateListOf<Tile>() }
     var audio by remember { mutableIntStateOf(0) }
-    var picking by remember { mutableStateOf<Int?>(1) }   // slot being filled; opens straight away for screen 2
+    var picking by remember { mutableStateOf<Int?>(if (more.isEmpty()) 1 else null) }   // slot being filled; opens straight away for screen 2
     var menuFor by remember { mutableStateOf<Int?>(null) }
     val focus = remember { List(4) { FocusRequester() } }
 
-    if (tiles.isEmpty()) tiles.add(Tile(first, TilePlayer(store.api.liveUrl(first))))
+    if (tiles.isEmpty()) {
+        tiles.add(Tile(first, TilePlayer(store.api.liveUrl(first))))
+        for (ch in more.take(3)) tiles.add(Tile(ch, TilePlayer(store.api.liveUrl(ch))))
+    }
     DisposableEffect(Unit) { onDispose { tiles.forEach { it.player.release() } } }
     LaunchedEffect(audio, tiles.size) {
         if (audio >= tiles.size) audio = tiles.size - 1
