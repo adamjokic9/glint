@@ -61,17 +61,13 @@ jobs:
       - name: Video test (windowed and full screen)
         continue-on-error: true   # informational while the test media is sorted out; never blocks a release
         run: |
-          # Plays the app icon through the real mpv video surface, goes full screen, and checks
+          # Plays a test clip through the real mpv video surface, goes full screen, and checks
           # the picture isn't black and covers the screen.
-          # A short bright test clip in raw YUV4MPEG (no encoder needed).
-          python3 -c "
-          import sys
-          w,h=320,180
-          out=open('test.y4m','wb'); out.write(b'YUV4MPEG2 W%d H%d F30:1 Ip A1:1 C420jpeg\\n'%(w,h))
-          for i in range(90):
-              out.write(b'FRAME\\n'); out.write(bytes([200])*(w*h)); out.write(bytes([90])*(w*h//4)); out.write(bytes([160])*(w*h//4))
-          "
-          ADAMTV_SELFTEST="$PWD/test.y4m" dist/AdamTV.app/Contents/MacOS/AdamTV > selftest.log 2>&1 &
+          # A short test clip in MPEG-TS/H.264, like an IPTV stream (ffmpeg from the imageio-ffmpeg wheel).
+          python3 -m pip install --quiet imageio-ffmpeg
+          FF=$(python3 -c "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())")
+          "$FF" -loglevel error -f lavfi -i testsrc2=size=1280x720:rate=30 -t 5 -c:v libx264 -pix_fmt yuv420p -f mpegts test.ts
+          ADAMTV_SELFTEST="$PWD/test.ts" dist/AdamTV.app/Contents/MacOS/AdamTV > selftest.log 2>&1 &
           PID=$!
           for i in $(seq 1 60); do kill -0 $PID 2>/dev/null || break; sleep 1; done
           kill $PID 2>/dev/null || true
