@@ -47,7 +47,7 @@ jobs:
     if: inputs.platforms != 'firestick'
     # GitHub's Mac runner pools take turns being short on capacity (queued jobs get cancelled
     # unstarted). Either pool builds the same universal app; switch here or set vars.MAC_RUNNER.
-    runs-on: ${{ vars.MAC_RUNNER || 'macos-26' }}
+    runs-on: ${{ vars.MAC_RUNNER || 'macos-15-intel' }}
     steps:
       - uses: actions/checkout@v5
 
