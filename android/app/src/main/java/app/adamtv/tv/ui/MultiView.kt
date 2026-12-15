@@ -56,6 +56,7 @@ fun MultiView(
     first: Channel,
     maxConnections: Int,
     onExit: (Channel) -> Unit,
+    onHome: (Channel) -> Unit,
 ) {
     val tiles = remember { mutableStateListOf<Tile>() }
     var audio by remember { mutableIntStateOf(0) }
@@ -82,7 +83,8 @@ fun MultiView(
         if (audio >= tiles.size) audio = tiles.size - 1
     }
 
-    BackHandler(enabled = picking == null && menuFor == null) { onExit(tiles[audio.coerceIn(0, tiles.size - 1)].channel) }
+    // Back leaves multiview straight to the guide, keeping the channel you were listening to.
+    BackHandler(enabled = picking == null && menuFor == null) { onHome(tiles[audio.coerceIn(0, tiles.size - 1)].channel) }
 
     val n = tiles.size
     val showAdd = n == 3

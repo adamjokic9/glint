@@ -237,11 +237,13 @@ private fun MainScreen(account: Account) {
         }
     }
     multiview?.let { first ->
-        MultiView(live, first, info?.maxConnections ?: 0) { ch ->
-            // Leaving multiview goes back to full screen on the channel you were listening to.
-            multiview = null
-            live.play(ch)
-        }
+        MultiView(
+            live, first, info?.maxConnections ?: 0,
+            // "Full screen" on a screen: back to single full screen on that channel.
+            onExit = { ch -> multiview = null; live.play(ch) },
+            // Back: straight to the guide, previewing the channel you were listening to.
+            onHome = { ch -> multiview = null; fullscreen = null; live.play(ch); guideFocusKey++ },
+        )
     }
     vod?.let { r -> androidx.compose.runtime.key(r) { VodPlayer(r) { vod = null } } }
     Updater.needsPermission.value?.let { u -> InstallPermissionDialog(u) { Updater.needsPermission.value = null } }
