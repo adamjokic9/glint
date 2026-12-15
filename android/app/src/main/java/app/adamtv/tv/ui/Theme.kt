@@ -188,6 +188,24 @@ private fun Modifier.holdToLongClick(onLongClick: () -> Unit): Modifier {
     }
 }
 
+/**
+ * Holding Back on the remote: the first key repeat runs [action] (if it returns true) and the
+ * release is swallowed, so a short press of Back still works as usual.
+ */
+@Composable
+fun Modifier.holdBack(action: () -> Boolean): Modifier {
+    var fired by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    return this.onPreviewKeyEvent { e ->
+        if (e.key != Key.Back && e.key != Key.Escape) return@onPreviewKeyEvent false
+        when {
+            e.type == KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0 -> { fired = false; false }
+            e.type == KeyEventType.KeyDown -> { if (!fired) fired = action(); fired }
+            e.type == KeyEventType.KeyUp && fired -> { fired = false; true }
+            else -> false
+        }
+    }
+}
+
 /** Pill button. */
 @Composable
 fun Pill(
