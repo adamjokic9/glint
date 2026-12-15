@@ -38,7 +38,8 @@ struct LiveGuideView: View {
                 guide
             }
         }
-        .onAppear { store.attachViewer() }
+        .onAppear { store.attachViewer(); openPendingMulti() }
+        .onChange(of: store.pendingMulti) { _, _ in openPendingMulti() }
         .onDisappear { store.detachViewer() }
         .overlay(alignment: .bottom) { FavoriteToast(message: $toast) }
         .sheet(item: $picking) { purpose in
@@ -411,6 +412,16 @@ struct LiveGuideView: View {
     }
 
     // MARK: Multiview
+
+    /// Multiview from Sports: open the games' channels together.
+    private func openPendingMulti() {
+        guard let list = store.pendingMulti, !list.isEmpty else { return }
+        store.pendingMulti = nil
+        store.player.stop()
+        multi.start(with: list, api: store.api)
+        if let first = list.first { store.current = first }
+        withAnimation(.snappy) { store.fullScreen = true }
+    }
 
     private func startMulti() {
         multi.start(with: store.current, api: store.api)

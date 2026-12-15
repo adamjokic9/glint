@@ -33,6 +33,13 @@ final class MultiViewModel: ObservableObject {
         if let ch { add(ch, api: api) }
     }
 
+    /// Opens several channels at once (Multiview from Sports).
+    func start(with list: [Channel], api: XtreamAPI) {
+        stopAll()
+        active = true
+        for ch in list.prefix(Self.maxTiles) { add(ch, api: api) }
+    }
+
     func connectionWarning(adding: Bool, max: Int) -> String? {
         let count = tiles.count + (adding ? 1 : 0)
         guard count > max else { return nil }

@@ -8,6 +8,8 @@ final class LiveStore: ObservableObject {
     @Published var channels: [Channel] = []
     @Published var selectedCategory: String = LiveStore.allId
     @Published var search = ""
+    /// Channels to open together in Multiview (from Sports).
+    @Published var pendingMulti: [Channel]?
     @Published var current: Channel?
     @Published var nowNext: [String: [Programme]] = [:]
     /// Full schedules shown in the TV guide, kept here so a guide update refreshes them in place.

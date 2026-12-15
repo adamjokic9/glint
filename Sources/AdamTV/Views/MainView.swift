@@ -68,6 +68,19 @@ struct MainView: View {
         .environmentObject(library)
         .environmentObject(playback)
         .task { await live.load() }
+        // Scores for alerts in any tab (and for Sports itself).
+        .task { await sports.run() }
+        .overlay(alignment: .top) {
+            if let a = sports.alert {
+                SportsAlertBanner(alert: a, onWatch: {
+                    sports.alert = nil
+                    sports.pendingWatch = a.game
+                    section = .sports
+                }, onDismiss: { if sports.alert?.id == a.id { sports.alert = nil } })
+                .transition(.move(edge: .top).combined(with: .opacity))
+            }
+        }
+        .animation(.snappy(duration: 0.3), value: sports.alert)
         .task {
             // Automatic playlist and TV Guide updates while the app is open. Checked every minute
             // against the last update time, so they also catch up after the Mac wakes from sleep.
@@ -124,10 +137,14 @@ struct MainView: View {
                 live.play(ch)
                 section = .live
                 live.fullScreen = true
-            }) { network in
-                // "Find channel": show the channels whose names match the game's TV network.
+            }, onFind: { network in
+                // Nothing certain: show the channels whose names match the game's TV network.
                 live.selectedCategory = LiveStore.allId
                 live.search = network
+                section = .live
+            }) { chans in
+                // Multiview from Sports: the Live TV Guide opens these together.
+                live.pendingMulti = chans
                 section = .live
             }
         case .history:

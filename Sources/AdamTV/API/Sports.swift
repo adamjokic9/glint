@@ -10,6 +10,8 @@ struct League: Identifiable, Hashable {
     /// ESPN path: sport/league.
     let path: String
     let icon: String
+    /// TheSportsDB league id, for leagues ESPN doesn't cover (OHL, QMJHL). Empty = ESPN.
+    var tsdb: String = ""
 
     /// Words that identify this league's package groups in a playlist ("NHL Center Ice", "NBA League Pass").
     var packageKeys: [String] {
@@ -22,6 +24,7 @@ struct League: Identifiable, Hashable {
         case "seriea": return ["seriea"]
         case "bundesliga": return ["bundesliga"]
         case "ligue1": return ["ligue1"]
+        case "qmjhl": return ["qmjhl", "lhjmq"]
         default: return [id]
         }
     }
@@ -31,6 +34,8 @@ struct League: Identifiable, Hashable {
         League(id: "nhl", name: "NHL", short: "NHL", sport: "Hockey", path: "hockey/nhl", icon: "hockey.puck.fill"),
         League(id: "nfl", name: "NFL", short: "NFL", sport: "Football", path: "football/nfl", icon: "football.fill"),
         League(id: "mlb", name: "MLB", short: "MLB", sport: "Baseball", path: "baseball/mlb", icon: "baseball.fill"),
+        League(id: "ohl", name: "OHL", short: "OHL", sport: "Hockey", path: "", icon: "hockey.puck.fill", tsdb: "5159"),
+        League(id: "qmjhl", name: "QMJHL", short: "QMJHL", sport: "Hockey", path: "", icon: "hockey.puck.fill", tsdb: "5161"),
         League(id: "ncaab", name: "College Basketball", short: "NCAAB", sport: "Basketball", path: "basketball/mens-college-basketball", icon: "basketball.fill"),
         League(id: "ncaaf", name: "College Football", short: "NCAAF", sport: "Football", path: "football/college-football", icon: "football.fill"),
         League(id: "wnba", name: "WNBA", short: "WNBA", sport: "Basketball", path: "basketball/wnba", icon: "basketball.fill"),
@@ -45,9 +50,21 @@ struct League: Identifiable, Hashable {
     ]
 
     static let byId: [String: League] = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0) })
+
+    /// Standings columns to show (ESPN stat names), per sport.
+    var standingsStats: [String] {
+        switch sport {
+        case "Hockey": return ["gamesPlayed", "wins", "losses", "otLosses", "points"]
+        case "Basketball": return ["wins", "losses", "winPercent", "gamesBehind"]
+        case "Football": return ["wins", "losses", "ties", "winPercent"]
+        case "Baseball": return ["wins", "losses", "winPercent", "gamesBehind"]
+        default: return ["gamesPlayed", "wins", "ties", "losses", "points"]
+        }
+    }
 }
 
-struct SportsTeam: Hashable {
+struct SportsTeam: Hashable, Codable {
+    var id: String = ""
     var abbr: String
     var name: String
     var record: String?
@@ -56,10 +73,12 @@ struct SportsTeam: Hashable {
     var color: String?
     /// Names to look for in channel names and guide titles ("Celtics", "Boston Celtics", "Blue Devils").
     var keywords: [String] = []
+    /// Score per period / quarter / half / inning.
+    var lines: [String] = []
 }
 
-struct SportsGame: Identifiable, Hashable {
-    enum State: Int { case live = 0, pre = 1, final = 2 }
+struct SportsGame: Identifiable, Hashable, Codable {
+    enum State: Int, Codable { case live = 0, pre = 1, final = 2 }
     let id: String
     let league: String
     let start: Date
@@ -69,12 +88,51 @@ struct SportsGame: Identifiable, Hashable {
     let away: SportsTeam
     let home: SportsTeam
     let networks: [String]
+    var period: Int = 0
+    /// Seconds left in the period (elapsed seconds for soccer).
+    var clock: Double = 0
+
+    var title: String { "\(away.name) at \(home.name)" }
 
     /// Live first, then upcoming by start time, then finished.
     static func order(_ a: SportsGame, _ b: SportsGame) -> Bool {
         if a.state != b.state { return a.state.rawValue < b.state.rawValue }
         return a.start < b.start
     }
+
+    /// A tight finish worth an alert: one goal late in hockey or soccer, a few points late in
+    /// basketball or football, one run from the 8th inning in baseball.
+    var isClose: Bool {
+        guard state == .live, let a = Double(away.score ?? ""), let h = Double(home.score ?? "") else { return false }
+        let diff = abs(a - h)
+        switch League.byId[league]?.sport {
+        case "Hockey": return diff <= 1 && (period > 3 || (period == 3 && clock <= 300))
+        case "Basketball":
+            let last = league == "ncaab" ? 2 : 4
+            return diff <= 5 && (period > last || (period == last && clock <= 300))
+        case "Football": return diff <= 8 && (period > 4 || (period == 4 && clock <= 300))
+        case "Baseball": return diff <= 1 && period >= 8
+        case "Soccer": return diff <= 1 && period >= 2 && clock >= 75 * 60
+        default: return false
+        }
+    }
+}
+
+struct BoxScore {
+    /// Period labels ("1", "2", "3", "OT").
+    var periods: [String] = []
+    /// Team stat rows: label, away, home.
+    var stats: [(String, String, String)] = []
+    /// Goals, touchdowns, runs: "2nd 11:03 · TOR · Matthews (12) …".
+    var plays: [String] = []
+}
+
+struct StandingsGroup: Identifiable {
+    struct Row: Identifiable { let id: String; let abbr: String; let name: String; let logo: String?; let values: [String] }
+    let id: String
+    let name: String
+    let columns: [String]
+    let rows: [Row]
 }
 
 enum ESPN {
@@ -86,14 +144,96 @@ enum ESPN {
         return URLSession(configuration: cfg)
     }()
 
-    /// Games of one league on one day (yyyyMMdd).
-    static func scoreboard(_ league: League, day: String) async throws -> [SportsGame] {
-        var c = URLComponents(string: "https://site.api.espn.com/apis/site/v2/sports/\(league.path)/scoreboard")!
-        c.queryItems = [URLQueryItem(name: "dates", value: day), URLQueryItem(name: "limit", value: "200")]
+    private static func json(_ url: String, _ query: [String: String] = [:]) async throws -> [String: Any] {
+        var c = URLComponents(string: url)!
+        if !query.isEmpty { c.queryItems = query.map { URLQueryItem(name: $0.key, value: $0.value) } }
         let (data, resp) = try await session.data(from: c.url!)
         guard (resp as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
-        let id = league.id
-        return try await Task.detached(priority: .utility) { try parse(data, league: id) }.value
+        return try await Task.detached(priority: .utility) {
+            (try JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+        }.value
+    }
+
+    private static func base(_ league: League) -> String { "https://site.api.espn.com/apis/site/v2/sports/\(league.path)" }
+
+    /// Games of one league on one day (yyyyMMdd).
+    static func scoreboard(_ league: League, day: String) async throws -> [SportsGame] {
+        if !league.tsdb.isEmpty { return try await SportsDB.day(league, day: day) }
+        let root = try await json(base(league) + "/scoreboard", ["dates": day, "limit": "200"])
+        return parse(root, league: league.id)
+    }
+
+    /// A team's coming games (next five).
+    static func teamSchedule(_ league: League, team: String) async throws -> [SportsGame] {
+        if !league.tsdb.isEmpty { return try await SportsDB.next(league, team: team) }
+        let root = try await json(base(league) + "/teams/\(team)/schedule")
+        let now = Date().addingTimeInterval(-3 * 3600)
+        return Array(parse(root, league: league.id).filter { $0.start > now && $0.state != .final }
+            .sorted { $0.start < $1.start }.prefix(5))
+    }
+
+    /// Period scores, team stats and scoring plays for one game.
+    static func summary(_ game: SportsGame) async throws -> BoxScore {
+        guard let league = League.byId[game.league], league.tsdb.isEmpty else { return BoxScore() }
+        let root = try await json(base(league) + "/summary", ["event": game.id])
+        var box = BoxScore()
+        let n = max(game.away.lines.count, game.home.lines.count)
+        let reg = league.sport == "Hockey" ? 3 : (league.sport == "Soccer" || league.id == "ncaab" ? 2 : (league.sport == "Baseball" ? 9 : 4))
+        box.periods = (0..<n).map { $0 < reg ? "\($0 + 1)" : (league.sport == "Baseball" ? "\($0 + 1)" : ($0 == reg ? "OT" : "OT\($0 - reg + 1)")) }
+        // Team stats: the same labels for both teams, in the away / home order.
+        let teams = ((root["boxscore"] as? [String: Any])?["teams"] as? [[String: Any]]) ?? []
+        func stats(_ abbr: String) -> [(String, String)] {
+            let t = teams.first { ((($0["team"] as? [String: Any])?["abbreviation"] as? String) ?? "") == abbr }
+            return ((t?["statistics"] as? [[String: Any]]) ?? []).compactMap { s in
+                guard let label = s["label"] as? String ?? s["name"] as? String, let v = s["displayValue"] as? String else { return nil }
+                return (label, v)
+            }
+        }
+        let a = stats(game.away.abbr), h = Dictionary(stats(game.home.abbr), uniquingKeysWith: { x, _ in x })
+        box.stats = a.prefix(10).compactMap { (label, v) in h[label].map { (label, v, $0) } }
+        // Scoring plays (soccer lists key events instead).
+        var plays = (root["scoringPlays"] as? [[String: Any]]) ?? []
+        if plays.isEmpty { plays = ((root["keyEvents"] as? [[String: Any]]) ?? []).filter { ($0["scoringPlay"] as? Bool) == true } }
+        box.plays = plays.map { p in
+            let period = ((p["period"] as? [String: Any])?["number"] as? Int).map { "P\($0)" } ?? ""
+            let clock = (p["clock"] as? [String: Any])?["displayValue"] as? String ?? ""
+            let team = ((p["team"] as? [String: Any])?["abbreviation"] as? String) ?? ""
+            let text = p["text"] as? String ?? ""
+            return [period, clock, team, text].filter { !$0.isEmpty }.joined(separator: " · ")
+        }
+        return box
+    }
+
+    /// League table, by conference / division / group.
+    static func standings(_ league: League) async throws -> [StandingsGroup] {
+        if !league.tsdb.isEmpty { return [] }
+        let root = try await json("https://site.api.espn.com/apis/v2/sports/\(league.path)/standings")
+        var groups: [StandingsGroup] = []
+        func walk(_ node: [String: Any]) {
+            if let st = node["standings"] as? [String: Any], let entries = st["entries"] as? [[String: Any]], !entries.isEmpty {
+                var columns: [String] = []
+                let rows: [StandingsGroup.Row] = entries.map { e in
+                    let t = e["team"] as? [String: Any] ?? [:]
+                    let stats = e["stats"] as? [[String: Any]] ?? []
+                    var vals: [String] = []
+                    for name in league.standingsStats {
+                        guard let s = stats.first(where: { $0["name"] as? String == name }) else { continue }
+                        if columns.count < league.standingsStats.count, !columns.contains(where: { $0 == (s["abbreviation"] as? String ?? name) }) {
+                            columns.append(s["abbreviation"] as? String ?? name)
+                        }
+                        vals.append(s["displayValue"] as? String ?? "")
+                    }
+                    let logo = ((t["logos"] as? [[String: Any]])?.first?["href"] as? String)
+                    return .init(id: t["id"] as? String ?? UUID().uuidString, abbr: t["abbreviation"] as? String ?? "",
+                                 name: t["shortDisplayName"] as? String ?? t["displayName"] as? String ?? "", logo: logo, values: vals)
+                }
+                groups.append(StandingsGroup(id: node["name"] as? String ?? UUID().uuidString,
+                                             name: node["name"] as? String ?? league.name, columns: columns, rows: rows))
+            }
+            for child in node["children"] as? [[String: Any]] ?? [] { walk(child) }
+        }
+        walk(root)
+        return groups
     }
 
     private static let isoMinutes: DateFormatter = {
@@ -104,14 +244,15 @@ enum ESPN {
     }()
     private static let isoSeconds = ISO8601DateFormatter()
 
-    static func parse(_ data: Data, league: String) throws -> [SportsGame] {
-        guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [] }
+    static func parse(_ root: [String: Any], league: String) -> [SportsGame] {
         let events = root["events"] as? [[String: Any]] ?? []
         return events.compactMap { ev -> SportsGame? in
             guard let id = ev["id"] as? String,
                   let comp = (ev["competitions"] as? [[String: Any]])?.first,
                   let cs = comp["competitors"] as? [[String: Any]], cs.count >= 2 else { return nil }
-            let type = ((ev["status"] as? [String: Any])?["type"] as? [String: Any]) ?? [:]
+            // The scoreboard has the status on the event, team schedules on the competition.
+            let status = (ev["status"] as? [String: Any]) ?? (comp["status"] as? [String: Any]) ?? [:]
+            let type = status["type"] as? [String: Any] ?? [:]
             let state: SportsGame.State
             switch type["state"] as? String {
             case "in": state = .live
@@ -125,32 +266,148 @@ enum ESPN {
             var networks: [String] = []
             for b in comp["broadcasts"] as? [[String: Any]] ?? [] {
                 for n in b["names"] as? [String] ?? [] where !networks.contains(n) { networks.append(n) }
+                if let media = b["media"] as? [String: Any], let n = media["shortName"] as? String, !networks.contains(n) { networks.append(n) }
             }
-            return SportsGame(id: id, league: league, start: start, state: state,
-                              detail: type["shortDetail"] as? String ?? "",
-                              away: team(away), home: team(home), networks: networks)
+            var g = SportsGame(id: id, league: league, start: start, state: state,
+                               detail: type["shortDetail"] as? String ?? "",
+                               away: team(away), home: team(home), networks: networks)
+            g.period = status["period"] as? Int ?? 0
+            g.clock = (status["clock"] as? NSNumber)?.doubleValue ?? 0
+            return g
         }
+    }
+
+    private static func string(_ v: Any?) -> String? {
+        if let s = v as? String { return s }
+        if let n = v as? NSNumber { return n.stringValue }
+        if let d = v as? [String: Any] { return string(d["displayValue"] ?? d["value"]) }
+        return nil
     }
 
     private static func team(_ c: [String: Any]) -> SportsTeam {
         let t = c["team"] as? [String: Any] ?? [:]
         let abbr = t["abbreviation"] as? String ?? "?"
-        var score = c["score"] as? String
-        if score == nil, let n = c["score"] as? NSNumber { score = n.stringValue }
         let record = (c["records"] as? [[String: Any]])?.first?["summary"] as? String
+            ?? (c["record"] as? [[String: Any]])?.first?["displayValue"] as? String
         let names = ["shortDisplayName", "displayName", "name"].compactMap { t[$0] as? String }
         var keywords: [String] = []
         for n in names where n.count >= 4 && !keywords.contains(n) { keywords.append(n) }
-        return SportsTeam(abbr: abbr,
+        let logo = t["logo"] as? String ?? (t["logos"] as? [[String: Any]])?.first?["href"] as? String
+        let lines = ((c["linescores"] as? [[String: Any]]) ?? []).compactMap { string($0["displayValue"] ?? $0["value"]) }
+        return SportsTeam(id: string(t["id"]) ?? "", abbr: abbr,
                           name: t["shortDisplayName"] as? String ?? t["displayName"] as? String ?? abbr,
-                          record: record, score: score,
-                          logo: t["logo"] as? String, color: t["color"] as? String, keywords: keywords)
+                          record: record, score: string(c["score"]),
+                          logo: logo, color: t["color"] as? String, keywords: keywords, lines: lines)
     }
 }
 
-/// Scores for the Sports section. Only enabled leagues are downloaded, and only while the
-/// Sports screen is open. Each league refreshes on its own schedule: every 30 seconds while
-/// it has a game on, every minute when a game is about to start, otherwise every 10 minutes.
+/// TheSportsDB (thesportsdb.com), for OHL and QMJHL, which ESPN doesn't cover. The free key gives
+/// at most a few games per league per day and no box scores or standings; a personal key from
+/// Settings > Sports lifts that.
+enum SportsDB {
+    private static let session: URLSession = {
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
+        cfg.timeoutIntervalForRequest = 12
+        return URLSession(configuration: cfg)
+    }()
+
+    private static var key: String {
+        let k = UserDefaults.standard.string(forKey: "sportsDBKey")?.trimmingCharacters(in: .whitespaces) ?? ""
+        return k.isEmpty ? "123" : k
+    }
+
+    private static func events(_ path: String, _ field: String = "events") async throws -> [[String: Any]] {
+        let url = URL(string: "https://www.thesportsdb.com/api/v1/json/\(key)/\(path)")!
+        let (data, resp) = try await session.data(from: url)
+        guard (resp as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+        let root = (try JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+        return root[field] as? [[String: Any]] ?? []
+    }
+
+    private static let ymd: DateFormatter = {
+        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyyMMdd"; return f
+    }()
+    private static let utcDay: DateFormatter = {
+        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = TimeZone(identifier: "UTC")
+        f.dateFormat = "yyyy-MM-dd"; return f
+    }()
+    private static let stamp: DateFormatter = {
+        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = TimeZone(identifier: "UTC")
+        f.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"; return f
+    }()
+
+    /// Games on a local day (yyyyMMdd). TheSportsDB dates are UTC, so evening games sit on the next UTC day.
+    static func day(_ league: League, day: String) async throws -> [SportsGame] {
+        guard let local = ymd.date(from: day) else { return [] }
+        let next = local.addingTimeInterval(86_400)
+        var out: [SportsGame] = []
+        for d in [local, next] {
+            let list = try await events("eventsday.php?d=\(utcDay.string(from: d))&l=\(league.tsdb)")
+            out += list.compactMap { parse($0, league: league.id) }
+        }
+        let cal = Calendar.current
+        var seen = Set<String>()
+        return out.filter { cal.isDate($0.start, inSameDayAs: local) && seen.insert($0.id).inserted }
+    }
+
+    static func next(_ league: League, team: String) async throws -> [SportsGame] {
+        Array(try await events("eventsnext.php?id=\(team)").compactMap { parse($0, league: league.id) }.prefix(5))
+    }
+
+    private static func abbr(_ name: String) -> String {
+        String(name.split(separator: " ").first.map(String.init)?.prefix(3) ?? "?").uppercased()
+    }
+
+    private static func team(_ e: [String: Any], _ side: String) -> SportsTeam {
+        let name = e["str\(side)Team"] as? String ?? "?"
+        var keywords = [name]
+        if let last = name.split(separator: " ").last.map(String.init), last.count >= 4, last != name { keywords.append(last) }
+        let score = e["int\(side)Score"].flatMap { v -> String? in
+            if let s = v as? String { return s }; if let n = v as? NSNumber { return n.stringValue }; return nil
+        }
+        return SportsTeam(id: e["id\(side)Team"] as? String ?? "", abbr: abbr(name), name: name, record: nil,
+                          score: score, logo: e["str\(side)TeamBadge"] as? String, color: nil, keywords: keywords)
+    }
+
+    static func parse(_ e: [String: Any], league: String) -> SportsGame? {
+        guard let id = e["idEvent"] as? String else { return nil }
+        let start = (e["strTimestamp"] as? String).flatMap { stamp.date(from: String($0.prefix(19))) } ?? Date()
+        let status = (e["strStatus"] as? String ?? "").trimmingCharacters(in: .whitespaces)
+        let up = status.uppercased()
+        let state: SportsGame.State
+        var detail = status
+        if (e["strPostponed"] as? String) == "yes" || up.hasPrefix("POST") || up == "PST" {
+            state = .final; detail = "Postponed"
+        } else if ["FT", "AOT", "AP", "AET", "PEN", "MATCH FINISHED", "FINISHED", "AWD"].contains(up) {
+            state = .final; detail = up == "FT" || up.contains("FINISH") ? "Final" : "Final/\(up == "AP" ? "SO" : "OT")"
+        } else if up.isEmpty || up == "NS" || up == "TBD" || up == "NOT STARTED" {
+            state = start.timeIntervalSinceNow < -15 * 60 && e["intHomeScore"] as? String != nil ? .final : .pre
+            if state == .final { detail = "Final" }
+        } else {
+            state = .live
+            if let p = e["strProgress"] as? String, !p.isEmpty { detail = "\(status) \(p)" }
+        }
+        var g = SportsGame(id: "tsdb" + id, league: league, start: start, state: state, detail: detail,
+                           away: team(e, "Away"), home: team(e, "Home"), networks: [])
+        if state == .live { g.period = Int(up.prefix(1)) ?? 0 }
+        return g
+    }
+}
+
+/// A heads-up shown in any tab: a favourite team's game starting, a close game, or a reminder.
+struct SportsAlert: Identifiable, Equatable {
+    let id = UUID()
+    let title: String
+    let message: String
+    let game: SportsGame
+}
+
+/// Scores for the Sports section. Only enabled leagues are downloaded. While Sports is open all of
+/// them refresh; elsewhere only what alerts need (your teams' leagues, or every league when
+/// close-game alerts are on for all). Each league refreshes on its own schedule: every 30 seconds
+/// while it has a game on (60 s in the background), every minute when a game is about to start,
+/// otherwise every 10 minutes.
 @MainActor
 final class SportsStore: ObservableObject {
     /// Day offset (0 today, 1 tomorrow) -> league id -> games.
@@ -160,9 +417,26 @@ final class SportsStore: ObservableObject {
     @Published var dayOffset = 0 {
         didSet { if dayOffset != oldValue { Task { await refreshDue() } } }
     }
+    /// Sports is on screen.
+    @Published var visible = false {
+        didSet { if visible && !oldValue { Task { await refreshDue() } } }
+    }
+    @Published var alert: SportsAlert?
+    /// A game to watch as soon as Sports opens (from an alert).
+    @Published var pendingWatch: SportsGame?
+    /// Games picked for Multiview (up to 4).
+    @Published var multi: [SportsGame] = []
+
+    /// "league:teamId" of favourite teams.
+    @Published private(set) var favorites: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "sportsFavorites") ?? [])
+    @Published private(set) var reminders: [SportsGame] = {
+        guard let d = UserDefaults.standard.data(forKey: "sportsReminders") else { return [] }
+        return (try? JSONDecoder().decode([SportsGame].self, from: d)) ?? []
+    }()
 
     private var due: [String: Date] = [:]
     private var today = SportsStore.dayKey(0)
+    private var alerted: Set<String> = []
 
     private static let dayFormat: DateFormatter = {
         let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyyMMdd"; return f
@@ -176,18 +450,55 @@ final class SportsStore: ObservableObject {
     func games(_ league: String, day: Int? = nil) -> [SportsGame] { games[day ?? dayOffset]?[league] ?? [] }
     func isLoaded(_ league: String, day: Int? = nil) -> Bool { games[day ?? dayOffset]?[league] != nil }
 
-    /// Today's games for the ticker: live, then finished, then upcoming.
+    // MARK: Favourites and reminders
+
+    func isFavorite(_ team: SportsTeam, league: String) -> Bool { favorites.contains("\(league):\(team.id)") }
+    func isFavorite(_ g: SportsGame) -> Bool { isFavorite(g.away, league: g.league) || isFavorite(g.home, league: g.league) }
+
+    func toggleFavorite(_ team: SportsTeam, league: String) {
+        let k = "\(league):\(team.id)"
+        if favorites.contains(k) { favorites.remove(k) } else { favorites.insert(k) }
+        UserDefaults.standard.set(Array(favorites), forKey: "sportsFavorites")
+    }
+
+    func hasReminder(_ g: SportsGame) -> Bool { reminders.contains { $0.id == g.id } }
+
+    func toggleReminder(_ g: SportsGame) {
+        if hasReminder(g) { reminders.removeAll { $0.id == g.id } } else { reminders.append(g) }
+        saveReminders()
+    }
+
+    private func saveReminders() {
+        if let d = try? JSONEncoder().encode(reminders) { UserDefaults.standard.set(d, forKey: "sportsReminders") }
+    }
+
+    /// Favourite teams' games first, then the usual order.
+    func sortedForYou(_ list: [SportsGame]) -> [SportsGame] {
+        list.sorted { a, b in
+            let fa = isFavorite(a), fb = isFavorite(b)
+            return fa != fb ? fa : SportsGame.order(a, b)
+        }
+    }
+
+    /// Today's games for the ticker: your teams, then live, finished, upcoming.
     var tickerGames: [SportsGame] {
         let all = enabled.flatMap { games($0.id, day: 0) }
         let rank: (SportsGame.State) -> Int = { $0 == .live ? 0 : ($0 == .final ? 1 : 2) }
-        return all.sorted { rank($0.state) != rank($1.state) ? rank($0.state) < rank($1.state) : $0.start < $1.start }
+        return all.sorted {
+            let fa = isFavorite($0), fb = isFavorite($1)
+            if fa != fb { return fa }
+            return rank($0.state) != rank($1.state) ? rank($0.state) < rank($1.state) : $0.start < $1.start
+        }
     }
 
-    /// Runs while the Sports screen is open.
+    // MARK: Refreshing
+
+    /// Runs for as long as the app is open.
     func run() async {
         while !Task.isCancelled {
             let key = Self.dayKey(0)
-            if key != today { today = key; games = [:]; due = [:] }   // past midnight: start a new day
+            if key != today { today = key; games = [:]; due = [:]; alerted = [] }   // past midnight: start a new day
+            checkReminders()
             await refreshDue()
             try? await Task.sleep(for: .seconds(5))
         }
@@ -198,15 +509,26 @@ final class SportsStore: ObservableObject {
         await refreshDue()
     }
 
+    /// Leagues to keep fresh right now.
+    private var wanted: [League] {
+        if visible { return enabled }
+        let mode = AppSettings.shared.sportsAlerts
+        if mode == "off" { return [] }
+        if mode == "all" { return enabled }
+        let favLeagues = Set(favorites.compactMap { $0.split(separator: ":").first.map(String.init) })
+        return enabled.filter { favLeagues.contains($0.id) }
+    }
+
     private func refreshDue() async {
         let now = Date()
-        // Today always (the ticker), plus the day being viewed.
-        let days = Array(Set([0, dayOffset])).sorted()
+        // Today always (the ticker and alerts), plus the day being viewed.
+        let days = visible ? Array(Set([0, dayOffset])).sorted() : [0]
         var jobs: [(Int, League)] = []
         for d in days {
-            for l in enabled where (due["\(d):\(l.id)"] ?? .distantPast) <= now { jobs.append((d, l)) }
+            for l in wanted where (due["\(d):\(l.id)"] ?? .distantPast) <= now { jobs.append((d, l)) }
         }
         guard !jobs.isEmpty else { return }
+        let background = !visible
         await withTaskGroup(of: (Int, String, [SportsGame]?).self) { group in
             for (d, l) in jobs {
                 let key = Self.dayKey(d)
@@ -217,10 +539,13 @@ final class SportsStore: ObservableObject {
                 if let result {
                     games[d, default: [:]][id] = result.sorted(by: SportsGame.order)
                     failed.remove(k)
+                    if d == 0 { checkAlerts(result) }
                 } else {
                     failed.insert(k)
                 }
-                due[k] = Date().addingTimeInterval(interval(result))
+                var wait = interval(result)
+                if background { wait = max(wait, 60) }
+                due[k] = Date().addingTimeInterval(wait)
             }
         }
         updated = Date()
@@ -234,4 +559,38 @@ final class SportsStore: ObservableObject {
     }
 
     func hasFailed(_ league: String) -> Bool { failed.contains("\(dayOffset):\(league)") }
+
+    // MARK: Alerts
+
+    private func checkAlerts(_ list: [SportsGame]) {
+        let mode = AppSettings.shared.sportsAlerts
+        guard mode != "off" else { return }
+        for g in list where g.state == .live {
+            let fav = isFavorite(g)
+            // Kick-off: a favourite's game that started in the last 15 minutes.
+            if fav, !alerted.contains("k" + g.id), g.start.timeIntervalSinceNow > -15 * 60 {
+                alerted.insert("k" + g.id)
+                show(SportsAlert(title: "\(g.title) has started", message: g.networks.first.map { "On \($0)" } ?? "Live now", game: g))
+            }
+            if g.isClose, fav || mode == "all", !alerted.contains("c" + g.id) {
+                alerted.insert("c" + g.id)
+                show(SportsAlert(title: "Close game: \(g.away.abbr) \(g.away.score ?? "") – \(g.home.abbr) \(g.home.score ?? "")",
+                                 message: "\(g.detail) · \(League.byId[g.league]?.short ?? "")", game: g))
+            }
+        }
+    }
+
+    /// Reminders fire five minutes before the start.
+    private func checkReminders() {
+        let now = Date()
+        for g in reminders where g.start.timeIntervalSince(now) <= 5 * 60 {
+            reminders.removeAll { $0.id == g.id }
+            saveReminders()
+            if g.start.timeIntervalSince(now) > -30 * 60 {
+                show(SportsAlert(title: "Starting soon: \(g.title)", message: "\(Fmt.time(g.start))" + (g.networks.first.map { " · \($0)" } ?? ""), game: g))
+            }
+        }
+    }
+
+    private func show(_ a: SportsAlert) { alert = a }
 }
