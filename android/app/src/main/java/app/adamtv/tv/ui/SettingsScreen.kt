@@ -175,7 +175,7 @@ private fun PlaylistsPane(account: AccountInfo?, onAdd: () -> Unit) {
     }
 }
 
-private val screens = listOf("live" to "Live TV Guide", "movies" to "Movies", "series" to "Series", "history" to "History")
+private val screens = listOf("home" to "Home", "live" to "Live TV Guide", "movies" to "Movies", "series" to "Series", "history" to "History")
 
 private val refreshChoices = listOf("0" to "Off", "1" to "Every hour", "2" to "Every 2 hours", "3" to "Every 3 hours",
     "6" to "Every 6 hours", "12" to "Every 12 hours", "24" to "Every day")

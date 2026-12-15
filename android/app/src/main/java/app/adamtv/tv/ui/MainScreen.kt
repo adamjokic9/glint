@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Settings
@@ -70,6 +71,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 enum class Section(val label: String, val icon: ImageVector, val pref: String) {
+    Home("Home", Icons.Filled.Home, "home"),
     Live("Live TV Guide", Icons.Filled.LiveTv, "live"),
     Movies("Movies", Icons.Filled.Movie, "movies"),
     Series("Series", Icons.Filled.VideoLibrary, "series"),
@@ -105,7 +107,7 @@ private fun MainScreen(account: Account) {
     var adding by remember { mutableStateOf(false) }
     var openSeries by remember { mutableStateOf<String?>(null) }
     var resumed by remember { mutableIntStateOf(0) }
-    var railFocused by remember { mutableStateOf(false) }
+    var tabsFocused by remember { mutableStateOf(false) }
     val railFocus = remember { Section.entries.associateWith { FocusRequester() } }
     val groupEntry = remember { FocusRequester() }
 
@@ -166,72 +168,77 @@ private fun MainScreen(account: Account) {
         }
     }
 
-    BackHandler(enabled = !railFocused && fullscreen == null && multiview == null && vod == null && !adding) {
+    BackHandler(enabled = !tabsFocused && fullscreen == null && multiview == null && vod == null && !adding) {
         runCatching { railFocus[section]!!.requestFocus() }
     }
 
     if (adding) { LoginScreen(onCancel = { adding = false }); LaunchedEffect(Accounts.list.size) { /* closes when added */ }; return }
 
+    val openHistory: (app.adamtv.tv.data.HistoryItem) -> Unit = { h ->
+        when (h.kind) {
+            "live" -> live.channels.value.firstOrNull { it.id == h.streamId }?.let { live.play(it); section = Section.Live }
+            "movie" -> play(h, api.streamUrl("movie", h.streamId, h.ext), Library.resumePosition(h.key))
+            else -> play(h, api.streamUrl("series", h.streamId, h.ext), Library.resumePosition(h.key))
+        }
+    }
+
     GlowBackground {
-        Row(Modifier.fillMaxSize()) {
-            // Floating rail
-            val railW by androidx.compose.animation.core.animateDpAsState(if (railFocused) 84.dp else 58.dp, label = "rail")
-            Column(
-                Modifier.padding(12.dp).width(railW).fillMaxHeight().card(radius = 24.dp)
-                    .onFocusChanged { railFocused = it.hasFocus }
+        Column(Modifier.fillMaxSize()) {
+            // Tabs across the top: logo, sections, clock.
+            Row(
+                Modifier.fillMaxWidth().height(50.dp).padding(horizontal = 22.dp)
+                    .onFocusChanged { tabsFocused = it.hasFocus }
                     .holdBack {
-                        // Hold Back on the menu while in the Live TV Guide: preview channel to full screen.
+                        // Hold Back on the tabs while in the Live TV Guide: preview channel to full screen.
                         val ch = live.current.value
                         if (section != Section.Live || ch == null) false
                         else { fullscreen = live.list(LiveStore.ALL, ""); true }
-                    }
-                    .padding(vertical = 14.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                    },
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Image(painterResource(R.mipmap.ic_launcher), null, Modifier.size(if (railFocused) 46.dp else 34.dp).clip(RoundedCornerShape(12.dp)))
-                SpacerH(10.dp)
-                for (s in Section.entries) {
-                    val on = s == section
-                    Focusable({ section = s }, Modifier.onPreviewKeyEvent { e ->
-                        // ▶ from the menu goes straight to the chosen group in the sidebar.
-                        if (e.type == KeyEventType.KeyDown && e.key == Key.DirectionRight && s == section &&
-                            (s == Section.Live || s == Section.Movies || s == Section.Series)
-                        ) runCatching { groupEntry.requestFocus() }.isSuccess else false
-                    }.size(if (railFocused) 68.dp else 46.dp, if (!railFocused) 46.dp else if (s == Section.Live) 66.dp else 58.dp).focusRequester(railFocus[s]!!), radius = 16.dp) { f ->
-                        Column(
-                            Modifier.fillMaxSize().then(if (on) Modifier.background(C.gradient) else Modifier),
-                            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
-                        ) {
-                            Icon(s.icon, tint = if (on || f) C.text else C.dim, size = 20.dp)
-                            if (railFocused) SpacerH(3.dp)
-                            if (railFocused) T(s.label, size = 10.sp, weight = FontWeight.SemiBold, color = if (on || f) C.text else C.dim, maxLines = 2,
-                                align = androidx.compose.ui.text.style.TextAlign.Center)
+                Row(Modifier.width(150.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Image(painterResource(R.mipmap.ic_launcher), null, Modifier.size(26.dp).clip(RoundedCornerShape(7.dp)))
+                    SpacerW(8.dp)
+                    T("ATV", size = 13.sp, weight = FontWeight.Bold)
+                }
+                Row(Modifier.weight(1f), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                    for (s in Section.entries) {
+                        val on = s == section
+                        Focusable({ section = s }, Modifier.onPreviewKeyEvent { e ->
+                            // ▼ from the chosen tab goes straight to the groups sidebar.
+                            if (e.type == KeyEventType.KeyDown && e.key == Key.DirectionDown && s == section &&
+                                (s == Section.Live || s == Section.Movies || s == Section.Series)
+                            ) runCatching { groupEntry.requestFocus() }.isSuccess else false
+                        }.padding(horizontal = 2.dp).focusRequester(railFocus[s]!!), radius = 50.dp, solidFocus = true) { f ->
+                            Row(
+                                Modifier.then(if (on && !f) Modifier.background(C.surfaceHigh) else Modifier)
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(s.icon, tint = if (f) C.bg else if (on) C.text else C.dim, size = 15.dp)
+                                SpacerW(6.dp)
+                                T(s.label, size = 12.sp, weight = if (on) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (f) C.bg else if (on) C.text else C.dim)
+                            }
                         }
                     }
                 }
+                Row(Modifier.width(150.dp), horizontalArrangement = Arrangement.End) { Clock() }
             }
-            Column(Modifier.weight(1f).fillMaxHeight()) {
-                Updater.available.value?.let { u -> UpdateBanner(u.version) { Updater.start(ctx, u) } }
-                Box(Modifier.weight(1f)) {
-                    androidx.compose.runtime.CompositionLocalProvider(LocalGroupEntry provides groupEntry) {
-                    when (section) {
-                        Section.Live -> LiveGuide(
-                            live, GuideMode.Browse(showPreview = fullscreen == null && multiview == null && vod == null, focusKey = guideFocusKey),
-                            onPick = {}, onFullscreen = { fullscreen = it },
-                        )
-                        Section.Movies -> MoviesScreen(api, movies, play)
-                        Section.Series -> SeriesScreen(api, series, play, openSeries) { openSeries = null }
-                        Section.History -> HistoryScreen { h ->
-                            when (h.kind) {
-                                "live" -> live.channels.value.firstOrNull { it.id == h.streamId }?.let { live.play(it); section = Section.Live }
-                                "movie" -> play(h, api.streamUrl("movie", h.streamId, h.ext), Library.resumePosition(h.key))
-                                else -> play(h, api.streamUrl("series", h.streamId, h.ext), Library.resumePosition(h.key))
-                            }
-                        }
-                        Section.Settings -> SettingsScreen(live, movies, series, info) { adding = true }
-                    }
-                    }
+            Updater.available.value?.let { u -> UpdateBanner(u.version) { Updater.start(ctx, u) } }
+            Box(Modifier.weight(1f)) {
+                androidx.compose.runtime.CompositionLocalProvider(LocalGroupEntry provides groupEntry) {
+                when (section) {
+                    Section.Home -> HomeScreen(api, live, openHistory) { section = Section.Live }
+                    Section.Live -> LiveGuide(
+                        live, GuideMode.Browse(showPreview = fullscreen == null && multiview == null && vod == null, focusKey = guideFocusKey),
+                        onPick = {}, onFullscreen = { fullscreen = it },
+                    )
+                    Section.Movies -> MoviesScreen(api, movies, play)
+                    Section.Series -> SeriesScreen(api, series, play, openSeries) { openSeries = null }
+                    Section.History -> HistoryScreen(openHistory)
+                    Section.Settings -> SettingsScreen(live, movies, series, info) { adding = true }
+                }
                 }
             }
         }
@@ -284,11 +291,20 @@ private fun InstallPermissionDialog(u: app.adamtv.tv.UpdateInfo, onDismiss: () -
     }
 }
 
+/** Current time, updated every 20 seconds. */
+@Composable
+private fun Clock() {
+    val h24 = Fmt.is24()
+    var now by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); delay(20_000) } }
+    T(Fmt.time(now, h24), size = 14.sp, weight = FontWeight.Bold)
+}
+
 @Composable
 private fun UpdateBanner(version: String, onInstall: () -> Unit) {
     val p = Updater.progress.value
     Row(
-        Modifier.padding(start = 4.dp, end = 16.dp, top = 12.dp).fillMaxWidth().height(52.dp).card(radius = 14.dp, highlighted = true).padding(horizontal = 16.dp),
+        Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp).fillMaxWidth().height(52.dp).card(radius = 14.dp, highlighted = true).padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         T("ATV $version is available.", Modifier.weight(1f), size = 14.sp, weight = FontWeight.SemiBold)
