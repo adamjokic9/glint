@@ -63,7 +63,7 @@ import java.util.Date
 
 private val sections = listOf(
     "playlists" to "Playlists", "general" to "General", "appearance" to "Appearance", "live" to "Live TV", "groups" to "Groups",
-    "guide" to "TV Guide", "player" to "Player", "parental" to "Parental control", "storage" to "Storage",
+    "guide" to "TV Guide", "sports" to "Sports", "player" to "Player", "parental" to "Parental control", "storage" to "Storage",
     "about" to "About & updates",
 )
 
@@ -91,6 +91,7 @@ fun SettingsScreen(
                 "live" -> LivePane(live)
                 "groups" -> GroupsPane(live, movies, series)
                 "guide" -> GuidePane(live)
+                "sports" -> SportsPane()
                 "player" -> PlayerPane()
                 "parental" -> ParentalPane()
                 "storage" -> StoragePane(live)
@@ -175,7 +176,7 @@ private fun PlaylistsPane(account: AccountInfo?, onAdd: () -> Unit) {
     }
 }
 
-private val screens = listOf("live" to "Live TV Guide", "movies" to "Movies", "series" to "Series", "history" to "History")
+private val screens = listOf("live" to "Live TV Guide", "movies" to "Movies", "series" to "Series", "sports" to "Sports", "history" to "History")
 
 private val refreshChoices = listOf("0" to "Off", "1" to "Every hour", "2" to "Every 2 hours", "3" to "Every 3 hours",
     "6" to "Every 6 hours", "12" to "Every 12 hours", "24" to "Every day")
@@ -392,6 +393,17 @@ private fun GuidePane(live: LiveStore) = Pane {
     }
     item { SettingRow("Update TV guide now", subtitle = "Fetches fresh programme info for every channel") { live.refreshEpg() } }
     item { ChoiceRow("Hours shown in the guide", (1..6).map { "$it" to "$it hours" }, Prefs.guideHours.toString()) { Prefs.guideHours = it.toInt() } }
+}
+
+@Composable
+private fun SportsPane() = Pane {
+    item { Caption("Sports leagues") }
+    item { T("Scores come from ESPN's free public feed. Leagues you switch off are hidden and never downloaded. Scores only update while Sports is open.", size = 12.sp, color = C.dim, maxLines = 3) }
+    for (l in app.adamtv.tv.data.Leagues) item(key = "sport-" + l.id) {
+        ToggleRow(l.name, l.id !in Prefs.sportsOff, l.sport) { on ->
+            Prefs.sportsOff = if (on) Prefs.sportsOff - l.id else Prefs.sportsOff + l.id
+        }
+    }
 }
 
 @Composable

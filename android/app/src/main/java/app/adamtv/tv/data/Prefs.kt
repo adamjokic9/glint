@@ -74,6 +74,9 @@ object Prefs {
     var movieSort by Pref("movieSort", "default")
     var seriesSort by Pref("seriesSort", "default")
 
+    // Sports: leagues switched off are hidden and never downloaded.
+    var sportsOff by Pref("sportsOff", emptySet<String>())
+
     // Guide
     var epgShiftHours by Pref("epgShiftHours", 0f)
     var guideHours by Pref("guideHours", 2)

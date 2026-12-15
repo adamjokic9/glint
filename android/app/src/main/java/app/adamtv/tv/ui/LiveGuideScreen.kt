@@ -126,6 +126,14 @@ fun LiveGuide(
         }
     }
     if (pick) LaunchedEffect(Unit) { delay(120); runCatching { (if (list.any { it.id == current?.id }) currentFr else firstFr).requestFocus() } }
+    // "Find channel" from Sports: show the channels whose names match the game's TV network.
+    val find = store.pendingSearch.value
+    LaunchedEffect(find) {
+        if (find != null && !pick) {
+            category = LiveStore.ALL; search = find; store.pendingSearch.value = null
+            delay(200); runCatching { firstFr.requestFocus() }
+        }
+    }
 
     // Hold Back: the channel in the preview goes back to full screen.
     val holdBack = if (pick) Modifier else Modifier.holdBack {
