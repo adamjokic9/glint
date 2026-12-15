@@ -122,6 +122,11 @@ struct XtreamAPI {
         try await fetch(["action": "get_series_info", "series_id": id], as: SeriesInfo.self)
     }
 
+    /// A movie's details. Only the backdrop and genre are read (same "info" block as series).
+    func vodInfo(_ id: String) async throws -> SeriesInfo {
+        try await fetch(["action": "get_vod_info", "vod_id": id], as: SeriesInfo.self)
+    }
+
     func shortEPG(_ streamId: String, limit: Int = 4) async throws -> [Programme] {
         struct Wrap: Decodable { let epg_listings: [Lenient<Programme>]? }
         let w = try await fetch(["action": "get_short_epg", "stream_id": streamId, "limit": String(limit)], as: Wrap.self)

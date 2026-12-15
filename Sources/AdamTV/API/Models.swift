@@ -220,9 +220,15 @@ struct Episode: Decodable, Identifiable, Hashable {
     let season: Int
     let container: String
     let plot: String
+    /// Still from the episode (info.movie_image), if the provider has one.
+    let image: String
+    /// "48 min", from info.duration ("00:48:12") or info.duration_secs.
+    let length: String
+    /// Air date as the provider wrote it (info.releasedate / air_date).
+    let airDate: String
 
     enum CodingKeys: String, CodingKey { case id, title, episode_num, season, container_extension, info }
-    enum InfoKeys: String, CodingKey { case plot }
+    enum InfoKeys: String, CodingKey { case plot, movie_image, duration, duration_secs, releasedate, air_date }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -234,7 +240,18 @@ struct Episode: Decodable, Identifiable, Hashable {
         container = ext.isEmpty ? "mp4" : ext
         if let info = try? c.nestedContainer(keyedBy: InfoKeys.self, forKey: .info) {
             plot = info.str(.plot)
-        } else { plot = "" }
+            image = info.str(.movie_image)
+            let secs = Int(info.flex(.duration_secs)) ?? Episode.seconds(info.str(.duration))
+            length = secs >= 60 ? "\(secs / 60) min" : ""
+            let d = info.str(.releasedate)
+            airDate = d.isEmpty ? info.str(.air_date) : d
+        } else { plot = ""; image = ""; length = ""; airDate = "" }
+    }
+
+    /// "00:48:12" or "48:12" -> seconds.
+    static func seconds(_ hms: String) -> Int {
+        let parts = hms.split(separator: ":").compactMap { Int($0) }
+        return parts.reduce(0) { $0 * 60 + $1 }
     }
 }
 
@@ -251,11 +268,24 @@ extension Episode {
 
 struct SeriesInfo: Decodable {
     let seasons: [Int: [Episode]]
+    /// Wide background picture(s) for the series page (info.backdrop_path), may be empty.
+    let backdrops: [String]
+    let genre: String
 
-    enum CodingKeys: String, CodingKey { case episodes }
+    enum CodingKeys: String, CodingKey { case episodes, info }
+    enum InfoKeys: String, CodingKey { case backdrop_path, genre }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        if let info = try? c.nestedContainer(keyedBy: InfoKeys.self, forKey: .info) {
+            if let list = try? info.decode([String].self, forKey: .backdrop_path) {
+                backdrops = list.filter { !$0.isEmpty }
+            } else {
+                let one = info.str(.backdrop_path)
+                backdrops = one.isEmpty ? [] : [one]
+            }
+            genre = info.str(.genre)
+        } else { backdrops = []; genre = "" }
         // Usually {"1": [...], "2": [...]}, occasionally an array of arrays.
         if let dict = try? c.decode([String: [Episode]].self, forKey: .episodes) {
             var out: [Int: [Episode]] = [:]

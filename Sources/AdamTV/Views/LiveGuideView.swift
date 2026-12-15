@@ -436,13 +436,19 @@ struct LiveGuideView: View {
 
 // MARK: - Full screen
 
-/// One channel filling the screen. ↑/↓ zap, ← last channel, Return shows Multiview / Favourite / Last channel.
+/// One channel filling the screen.
+/// ↑/↓ zap, ← last channel, Return or → opens the channel list on the left (↑/↓ browse, ←/→ switch
+/// group, Return watch, Esc close). Moving the mouse shows the bottom bar with the round buttons.
 struct LiveFullscreen: View {
     @ObservedObject var store: LiveStore
     var onMultiview: () -> Void
     @Binding var toast: String?
     @EnvironmentObject var library: Library
-    @State private var controls = false
+    @State private var listOpen = false
+    @State private var cursor = 0
+    @State private var chrome = true
+    @State private var hideTask: Task<Void, Never>?
+    @State private var hoverButton: String?
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -450,53 +456,317 @@ struct LiveFullscreen: View {
         ZStack {
             Color.black
             VideoSurface(player: store.player)
-            if let ch = store.current {
-                PlayerOverlay(player: store.player, isLive: true, channel: ch,
-                              programme: store.nowNext[ch.id]?.first,
-                              onFullScreen: exit)
-            }
-            if controls {
-                HStack(spacing: 12) {
-                    controlButton("Multiview", "rectangle.split.2x2") { controls = false; onMultiview() }
-                    if let ch = store.current {
-                        controlButton(library.isFavorite(ch.id) ? "Unfavourite" : "Favourite",
-                                      library.isFavorite(ch.id) ? "star.slash" : "star") {
-                            toast = library.toggleFavoriteWithMessage(ch)
-                        }
-                    }
-                    controlButton("Last channel", "arrow.uturn.backward") { store.lastChannel() }
-                }
-                .padding(14)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18))
-                .frame(maxHeight: .infinity, alignment: .bottom)
-                .padding(.bottom, 110)
-                .transition(.opacity)
+            Color.clear.contentShape(Rectangle())
+                .onTapGesture(count: 2) { exit() }
+                .onTapGesture { if listOpen { closeList() } else { poke() } }
+            PlayerStatus(player: store.player)
+            if listOpen {
+                channelList(list).transition(.move(edge: .leading).combined(with: .opacity))
+            } else {
+                bottomChrome.opacity(chrome ? 1 : 0).allowsHitTesting(chrome).animation(.easeOut(duration: 0.2), value: chrome)
             }
         }
+        .environment(\.colorScheme, .dark)
+        .foregroundStyle(.white)
         .ignoresSafeArea()
+        .onContinuousHover { phase in if case .active = phase { poke() } }
+        .onAppear { focused = true; poke() }
         .focusable()
         .focusEffectDisabled()
         .focused($focused)
-        .onAppear { focused = true }
-        .onKeyPress(.upArrow) { store.step(-1, in: list); return .handled }
-        .onKeyPress(.downArrow) { store.step(1, in: list); return .handled }
-        .onKeyPress(.leftArrow) { store.lastChannel(); return .handled }
-        .onKeyPress(.rightArrow) { withAnimation { controls = true }; return .handled }
-        .onKeyPress(.return) { withAnimation { controls.toggle() }; return .handled }
+        .onKeyPress(.upArrow) {
+            if listOpen { moveCursor(-1, list) } else { store.step(-1, in: list); poke() }
+            return .handled
+        }
+        .onKeyPress(.downArrow) {
+            if listOpen { moveCursor(1, list) } else { store.step(1, in: list); poke() }
+            return .handled
+        }
+        .onKeyPress(.leftArrow) {
+            if listOpen { switchGroup(-1) } else { store.lastChannel(); poke() }
+            return .handled
+        }
+        .onKeyPress(.rightArrow) {
+            if listOpen { switchGroup(1) } else { openList(list) }
+            return .handled
+        }
+        .onKeyPress(.return) {
+            if listOpen {
+                if list.indices.contains(cursor) { store.play(list[cursor]) }
+                closeList()
+            } else { openList(list) }
+            return .handled
+        }
         .onKeyPress(.escape) {
-            if controls { withAnimation { controls = false } } else { exit() }
+            if listOpen { closeList() } else { exit() }
             return .handled
         }
     }
 
-    private func exit() { withAnimation(.snappy) { store.fullScreen = false } }
+    // MARK: Channel list (slides in from the left)
 
-    private func controlButton(_ title: String, _ icon: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Label(title, systemImage: icon).font(.system(size: 13, weight: .semibold))
-                .padding(.horizontal, 16).frame(height: 40)
-                .background(Theme.surfaceHigh, in: RoundedRectangle(cornerRadius: 12))
+    private var groups: [(id: String, name: String)] {
+        [(LiveStore.favId, "Favourites"), (LiveStore.allId, "All channels")]
+            + store.visibleCategories.filter { !store.isLocked($0) }.map { ($0.id, $0.name) }
+    }
+
+    private func channelList(_ list: [Channel]) -> some View {
+        let groupName = groups.first { $0.id == store.selectedCategory }?.name ?? "Channels"
+        return HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 10) {
+                    Button { switchGroup(-1) } label: { Image(systemName: "chevron.left") }.buttonStyle(.plain)
+                    Text("\(groupName.uppercased()) · \(list.count) CHANNELS")
+                        .font(.system(size: 11, weight: .heavy)).tracking(1.4).lineLimit(1)
+                        .foregroundStyle(.white.opacity(0.65))
+                    Button { switchGroup(1) } label: { Image(systemName: "chevron.right") }.buttonStyle(.plain)
+                }
+                .foregroundStyle(Theme.cyan)
+                .padding(.leading, 10)
+                ScrollViewReader { proxy in
+                    ScrollView(showsIndicators: false) {
+                        LazyVStack(spacing: 4) {
+                            ForEach(Array(list.enumerated()), id: \.element.id) { i, ch in
+                                listRow(ch, selected: i == cursor, playing: ch.id == store.current?.id)
+                                    .id(ch.id)
+                                    .onTapGesture { cursor = i; store.play(ch) }
+                                    .onAppear { store.loadEPG(ch) }
+                            }
+                        }
+                        .padding(.vertical, 6).padding(.horizontal, 4)
+                    }
+                    .onChange(of: cursor) { _, c in
+                        if list.indices.contains(c) { withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(list[c].id, anchor: .center) } }
+                    }
+                    .onAppear { if list.indices.contains(cursor) { proxy.scrollTo(list[cursor].id, anchor: .center) } }
+                }
+                Text("↑ ↓ Browse   ← → Group   Return Watch   Esc Close")
+                    .font(.system(size: 11)).foregroundStyle(.white.opacity(0.45)).padding(.leading, 10)
+            }
+            .frame(width: 430)
+            .padding(.leading, 30).padding(.vertical, 30)
+            Spacer(minLength: 0)
+        }
+        .background(
+            LinearGradient(stops: [.init(color: Color(red: 0.02, green: 0.03, blue: 0.09).opacity(0.96), location: 0),
+                                   .init(color: Color(red: 0.02, green: 0.03, blue: 0.09).opacity(0.85), location: 0.3),
+                                   .init(color: .clear, location: 0.55)],
+                           startPoint: .leading, endPoint: .trailing)
+            .allowsHitTesting(false)
+        )
+    }
+
+    private func listRow(_ ch: Channel, selected: Bool, playing: Bool) -> some View {
+        let p = store.nowNext[ch.id]?.first
+        return HStack(spacing: 12) {
+            RemoteImage(url: ch.logo, maxPixel: 100)
+                .padding(4)
+                .frame(width: 46, height: 38)
+                .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 9))
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text([ch.num, ch.name].filter { !$0.isEmpty && $0 != "0" }.joined(separator: "  "))
+                        .font(.system(size: 14, weight: .bold)).lineLimit(1)
+                    if library.isFavorite(ch.id) { Image(systemName: "star.fill").font(.system(size: 9)).foregroundStyle(.yellow) }
+                    if let q = store.quality[ch.id] { QualityBadge(stats: q) }
+                }
+                Text(p?.title ?? " ").font(.system(size: 12)).foregroundStyle(.white.opacity(0.68)).lineLimit(1)
+                HStack(spacing: 6) {
+                    if playing { LiveDot() }
+                    if let p { Text("\(Fmt.time(p.start)) – \(Fmt.time(p.end))").font(.system(size: 10.5).monospacedDigit()).foregroundStyle(.white.opacity(0.45)) }
+                }
+                if let p { GradientBar(value: p.progress, height: 3).frame(width: 200) }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 10).padding(.vertical, 8)
+        .background {
+            if selected {
+                RoundedRectangle(cornerRadius: 14).fill(Color(red: 0.05, green: 0.1, blue: 0.24).opacity(0.85))
+            }
+        }
+        .overlay {
+            if selected { RoundedRectangle(cornerRadius: 14).stroke(Theme.cyan, lineWidth: 2) }
+        }
+        .contentShape(Rectangle())
+    }
+
+    // MARK: Bottom bar
+
+    private var bottomChrome: some View {
+        let ch = store.current
+        let p = ch.flatMap { store.nowNext[$0.id]?.first }
+        let next = ch.flatMap { store.nowNext[$0.id]?.dropFirst().first }
+        return VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                Spacer()
+                StatsPill(player: store.player)
+                if let ch, let ms = store.probes[ch.id] { PingPill(ms: ms) }
+                TimelineView(.everyMinute) { ctx in
+                    Text(Fmt.time(ctx.date)).font(.system(size: 16, weight: .bold).monospacedDigit())
+                }
+            }
+            .padding(.horizontal, 28).padding(.top, 20)
+            .frame(maxWidth: .infinity)
+            .background(LinearGradient(colors: [.black.opacity(0.55), .clear], startPoint: .top, endPoint: .bottom))
+            Spacer()
+            VStack(spacing: 14) {
+                HStack(alignment: .bottom) {
+                    if let ch {
+                        HStack(spacing: 12) {
+                            RemoteImage(url: ch.logo, maxPixel: 100)
+                                .padding(5).frame(width: 52, height: 42)
+                                .background(.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(spacing: 6) {
+                                    Text([ch.num, ch.name].filter { !$0.isEmpty && $0 != "0" }.joined(separator: "  "))
+                                        .font(.system(size: 15, weight: .bold))
+                                    if library.isFavorite(ch.id) { Image(systemName: "star.fill").font(.system(size: 10)).foregroundStyle(.yellow) }
+                                }
+                                Text(p?.title ?? "Live").font(.system(size: 13)).foregroundStyle(.white.opacity(0.75)).lineLimit(1)
+                                HStack(spacing: 6) {
+                                    LiveDot()
+                                    if let p { Text("\(Fmt.time(p.start)) – \(Fmt.time(p.end))") }
+                                    if let next { Text("·  Next: \(next.title)").lineLimit(1) }
+                                }
+                                .font(.system(size: 11).monospacedDigit()).foregroundStyle(.white.opacity(0.5))
+                            }
+                        }
+                        .padding(.leading, 12).padding(.trailing, 20).padding(.vertical, 12)
+                        .frame(minWidth: 380, alignment: .leading)
+                        .background(Color(red: 0.04, green: 0.06, blue: 0.15).opacity(0.72), in: RoundedRectangle(cornerRadius: 16))
+                        .overlay(RoundedRectangle(cornerRadius: 16).stroke(.white.opacity(0.1)))
+                    }
+                    Spacer()
+                    HStack(spacing: 10) {
+                        roundButton("Channels", "list.bullet") { openList(store.visible(favorites: library.favorites)) }
+                        roundButton("Audio", "headphones") { toast = store.player.cycleAudio() }
+                        roundButton("Subtitles", "captions.bubble") { toast = store.player.cycleSubtitles() }
+                        roundButton("Multiview", "rectangle.split.2x2") { onMultiview() }
+                        if let ch {
+                            round(library.isFavorite(ch.id) ? "Unfavourite" : "Favourite",
+                                  library.isFavorite(ch.id) ? "star.fill" : "star") { toast = library.toggleFavoriteWithMessage(ch) }
+                        }
+                        roundButton("Last channel", "arrow.uturn.backward") { store.lastChannel() }
+                        roundButton("Exit full screen", "arrow.down.right.and.arrow.up.left") { exit() }
+                    }
+                }
+                HStack(spacing: 12) {
+                    Text(p.map { Fmt.time($0.start) } ?? "").font(.system(size: 11.5).monospacedDigit()).foregroundStyle(.white.opacity(0.6))
+                    GradientBar(value: p?.progress ?? 1, height: 4)
+                    HStack(spacing: 6) {
+                        if let p { Text(Fmt.time(p.end)).foregroundStyle(.white.opacity(0.6)) }
+                        LiveDot()
+                    }
+                    .font(.system(size: 11.5).monospacedDigit())
+                }
+            }
+            .padding(.horizontal, 30).padding(.bottom, 26).padding(.top, 60)
+            .background(LinearGradient(colors: [.clear, Color(red: 0.02, green: 0.03, blue: 0.08).opacity(0.88)],
+                                       startPoint: .top, endPoint: .bottom))
+        }
+    }
+
+    private func roundButton(_ title: String, _ icon: String, action: @escaping () -> Void) -> some View {
+        Button { action(); poke() } label: {
+            Image(systemName: icon).font(.system(size: 15, weight: .semibold))
+                .frame(width: 44, height: 44)
+                .background(hoverButton == title ? AnyShapeStyle(Theme.gradient) : AnyShapeStyle(Color(red: 0.04, green: 0.06, blue: 0.15).opacity(0.7)),
+                            in: Circle())
+                .overlay(Circle().stroke(.white.opacity(0.14)))
+                .contentShape(Circle())
         }
         .buttonStyle(.plain)
+        .help(title)
+        .onHover { h in hoverButton = h ? title : (hoverButton == title ? nil : hoverButton) }
+        .overlay(alignment: .top) {
+            if hoverButton == title {
+                Text(title).font(.system(size: 11, weight: .semibold)).fixedSize()
+                    .padding(.horizontal, 8).padding(.vertical, 4)
+                    .background(.black.opacity(0.6), in: Capsule())
+                    .offset(y: -30)
+            }
+        }
+    }
+
+    // MARK: Actions
+
+    private func poke() {
+        chrome = true
+        hideTask?.cancel()
+        hideTask = Task {
+            try? await Task.sleep(for: .seconds(3))
+            if !Task.isCancelled && hoverButton == nil { chrome = false }
+        }
+    }
+
+    private func openList(_ list: [Channel]) {
+        cursor = list.firstIndex { $0.id == store.current?.id } ?? 0
+        withAnimation(.snappy(duration: 0.25)) { listOpen = true }
+    }
+
+    private func closeList() {
+        withAnimation(.snappy(duration: 0.25)) { listOpen = false }
+        poke()
+    }
+
+    private func moveCursor(_ d: Int, _ list: [Channel]) {
+        guard !list.isEmpty else { return }
+        cursor = min(max(cursor + d, 0), list.count - 1)
+    }
+
+    private func switchGroup(_ d: Int) {
+        let g = groups
+        guard !g.isEmpty else { return }
+        let i = g.firstIndex { $0.id == store.selectedCategory } ?? 0
+        store.selectedCategory = g[(i + d + g.count) % g.count].id
+        let list = store.visible(favorites: library.favorites)
+        cursor = list.firstIndex { $0.id == store.current?.id } ?? 0
+    }
+
+    private func exit() { withAnimation(.snappy) { store.fullScreen = false } }
+}
+
+/// Spinner while buffering, message when a stream fails.
+struct PlayerStatus: View {
+    @ObservedObject var player: MPVPlayer
+    var body: some View {
+        ZStack {
+            if player.buffering && player.error == nil {
+                ProgressView().controlSize(.large).tint(.white)
+            }
+            if let err = player.error {
+                VStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle").font(.title)
+                    Text(err).multilineTextAlignment(.center)
+                }
+                .foregroundStyle(.white.opacity(0.85)).padding(20)
+                .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 14))
+            }
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+/// "FHD · 1920×1080 · 50 fps · H.264"
+struct StatsPill: View {
+    @ObservedObject var player: MPVPlayer
+    var body: some View {
+        if player.stats.hasVideo {
+            Text(player.stats.detail).font(.system(size: 12, weight: .medium).monospacedDigit())
+                .padding(.horizontal, 12).padding(.vertical, 6)
+                .background(.black.opacity(0.45), in: Capsule())
+        }
+    }
+}
+
+/// Small red "● LIVE".
+struct LiveDot: View {
+    var body: some View {
+        HStack(spacing: 4) {
+            Circle().fill(Color(red: 1, green: 0.3, blue: 0.39)).frame(width: 6, height: 6)
+            Text("LIVE").font(.system(size: 10, weight: .heavy))
+        }
+        .foregroundStyle(Color(red: 1, green: 0.3, blue: 0.39))
     }
 }

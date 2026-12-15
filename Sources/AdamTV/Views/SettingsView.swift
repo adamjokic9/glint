@@ -186,15 +186,10 @@ private struct GeneralPane: View {
     var body: some View {
         SettingsCard(title: "Startup") {
             SettingRow(title: "Open on") {
-                menu($settings.startupScreen, [("live", "Live TV Guide"), ("movies", "Movies"), ("series", "Series"), ("history", "History")])
+                menu($settings.startupScreen, [("home", "Home"), ("live", "Live TV Guide"), ("movies", "Movies"), ("series", "Series"), ("history", "History")])
             }
-            SettingRow(title: "Play last channel on startup") {
+            SettingRow(title: "Play last channel on startup", last: true) {
                 Toggle("", isOn: $settings.autoplayLast).labelsHidden().toggleStyle(.switch)
-            }
-            SettingRow(title: "Shrink the main menu while browsing",
-                       detail: "The menu on the far left becomes icons only once you move into the groups or content, giving them more room. Hover it to open.",
-                       last: true) {
-                Toggle("", isOn: $settings.collapseSidebars).labelsHidden().toggleStyle(.switch)
             }
         }
         SettingsCard(title: "Clock") {

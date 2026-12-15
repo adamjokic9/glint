@@ -129,6 +129,31 @@ final class MPVPlayer: ObservableObject {
     }
 
     func stop() { command("stop", []) ; playing = false }
+
+    /// Next audio track; returns a short label for a toast, e.g. "Audio: English (2/3)".
+    func cycleAudio() -> String { cycle("aid", kind: "audio", label: "Audio") }
+    /// Next subtitle track (or off); returns a short label for a toast.
+    func cycleSubtitles() -> String { cycle("sid", kind: "sub", label: "Subtitles") }
+
+    private func cycle(_ prop: String, kind: String, label: String) -> String {
+        command("cycle", [prop])
+        let count = Int(string("track-list/count") ?? "") ?? 0
+        var total = 0, index = 0
+        for i in 0..<count where string("track-list/\(i)/type") == kind {
+            total += 1
+            if string("track-list/\(i)/selected") == "yes" { index = total }
+        }
+        if total == 0 { return "\(label): none in this stream" }
+        guard index > 0 else { return "\(label): off" }
+        let name = string("current-tracks/\(kind)/lang") ?? string("current-tracks/\(kind)/title") ?? "Track"
+        return "\(label): \(name.isEmpty ? "Track" : name) (\(index)/\(total))"
+    }
+
+    func string(_ name: String) -> String? {
+        guard let c = mpv_get_property_string(handle, name) else { return nil }
+        defer { mpv_free(c) }
+        return String(cString: c)
+    }
     func togglePause() { setFlag("pause", !paused) }
     func seek(to seconds: Double) { command("seek", [String(seconds), "absolute"]) }
     func seek(by seconds: Double) { command("seek", [String(seconds), "relative"]) }
