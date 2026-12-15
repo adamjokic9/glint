@@ -115,6 +115,12 @@ private fun StatusOverlay() {
  */
 @Composable
 fun LiveFullscreen(store: LiveStore, list: List<Channel>, onMultiview: () -> Unit, onExit: () -> Unit) {
+    // Drawn over video: white text whatever the theme.
+    androidx.compose.runtime.CompositionLocalProvider(LocalFg provides Color.White) { LiveFullscreenBody(store, list, onMultiview, onExit) }
+}
+
+@Composable
+private fun LiveFullscreenBody(store: LiveStore, list: List<Channel>, onMultiview: () -> Unit, onExit: () -> Unit) {
     val fr = remember { FocusRequester() }
     val multiFr = remember { FocusRequester() }
     var showInfo by remember { mutableStateOf(true) }
@@ -203,6 +209,12 @@ data class VodRequest(val url: String, val title: String, val resumeKey: String,
 /** Movies and episodes. OK play/pause, ◀ ▶ seek, Back closes (position is saved). */
 @Composable
 fun VodPlayer(req: VodRequest, onClose: () -> Unit) {
+    // Drawn over video: white text whatever the theme.
+    androidx.compose.runtime.CompositionLocalProvider(LocalFg provides Color.White) { VodPlayerBody(req, onClose) }
+}
+
+@Composable
+private fun VodPlayerBody(req: VodRequest, onClose: () -> Unit) {
     val fr = remember { FocusRequester() }
     var showUi by remember { mutableStateOf(true) }
     var poke by remember { mutableLongStateOf(0L) }

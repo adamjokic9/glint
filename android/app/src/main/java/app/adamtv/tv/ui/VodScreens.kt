@@ -149,7 +149,7 @@ private fun Poster(title: String, image: String, meta: String, progress: Float, 
                 if (progress > 0f) GradientBar(progress, Modifier.align(Alignment.BottomCenter).padding(6.dp), height = 3.dp)
             }
             Column(Modifier.padding(horizontal = 6.dp, vertical = 6.dp)) {
-                T(title, size = 13.sp, weight = FontWeight.SemiBold, color = if (f) Color.White else Color.White.copy(alpha = 0.85f))
+                T(title, size = 13.sp, weight = FontWeight.SemiBold, color = if (f) C.text else C.text.copy(alpha = 0.85f))
                 if (meta.isNotEmpty()) T(meta, size = 11.sp, color = C.dim)
             }
         }
@@ -200,7 +200,7 @@ private fun MovieDetail(api: XtreamApi, m: Movie, play: PlayVod, onBack: () -> U
                 val i = info
                 T(listOf(metaLine(m.year, m.rating), i?.genre.orEmpty(), i?.duration.orEmpty()).filter { it.isNotBlank() }.joinToString("  ·  "), size = 14.sp, color = C.label)
                 SpacerH(14.dp)
-                T(i?.plot.orEmpty().ifBlank { if (i == null) "Loading details…" else "" }, size = 15.sp, color = Color.White.copy(alpha = 0.85f), maxLines = 6)
+                T(i?.plot.orEmpty().ifBlank { if (i == null) "Loading details…" else "" }, size = 15.sp, color = C.text.copy(alpha = 0.85f), maxLines = 6)
                 if (!i?.cast.isNullOrBlank()) { SpacerH(10.dp); T("Cast: ${i!!.cast}", size = 13.sp, color = C.dim, maxLines = 2) }
                 if (!i?.director.isNullOrBlank()) T("Director: ${i!!.director}", size = 13.sp, color = C.dim)
                 SpacerH(24.dp)

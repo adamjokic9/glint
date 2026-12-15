@@ -16,6 +16,7 @@ class AdamTVApp : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         Prefs.init(this)
+        app.adamtv.tv.ui.loadTheme()
         DiskCache.init(this)
         Accounts.init(this)
         Library.init(this)

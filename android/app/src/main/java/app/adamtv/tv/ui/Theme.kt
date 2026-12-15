@@ -34,6 +34,9 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -45,21 +48,63 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-/** "Modern" look, same as the Mac app: deep navy, cyan-to-violet glows, rounded glassy cards. */
+/** A colour theme: background, two highlights (gradients, selection, progress) and text. Same presets as the Mac app. */
+data class Palette(val name: String, val bg: Color, val hi1: Color, val hi2: Color, val text: Color)
+
+private fun hex(h: String) = Color(("FF" + h.removePrefix("#")).toLong(16))
+fun Color.toHex(): String = "%06X".format(toArgb() and 0xFFFFFF)
+fun parseHex(h: String): Color? = h.removePrefix("#").takeIf { it.length == 6 && it.all { c -> c.isLetterOrDigit() } }
+    ?.let { runCatching { hex(it) }.getOrNull() }
+
+val Presets = listOf(
+    Palette("Ocean", hex("070A18"), hex("5EE7FF"), hex("6D5BFF"), hex("FFFFFF")),
+    Palette("Sunset", hex("140A0E"), hex("FFB36B"), hex("FF4F8B"), hex("FFFFFF")),
+    Palette("Emerald", hex("06120E"), hex("4CF2B0"), hex("1E9BFF"), hex("FFFFFF")),
+    Palette("Crimson", hex("12070A"), hex("FF7A7A"), hex("C2183A"), hex("FFFFFF")),
+    Palette("Gold", hex("0F0D07"), hex("FFE08A"), hex("E0A526"), hex("FFFFFF")),
+    Palette("Violet", hex("0D0716"), hex("E59CFF"), hex("7B3CFF"), hex("FFFFFF")),
+    Palette("Mono", hex("0B0B0C"), hex("E6E6E6"), hex("8A8A8A"), hex("FFFFFF")),
+    Palette("Light", hex("EEF1F6"), hex("2D7BFF"), hex("7A4DFF"), hex("10131A")),
+)
+
+/** Loads the saved theme (call once at start-up). */
+fun loadTheme() {
+    val parts = app.adamtv.tv.data.Prefs.theme.split('|')
+    val cols = parts.drop(1).mapNotNull { parseHex(it) }
+    C.palette.value = if (parts.size == 5 && cols.size == 4) Palette(parts[0], cols[0], cols[1], cols[2], cols[3])
+    else Presets.firstOrNull { it.name == parts[0] } ?: Presets[0]
+}
+
+/** Switches the whole app to [p] at once and remembers it. */
+fun applyTheme(p: Palette) {
+    C.palette.value = p
+    app.adamtv.tv.data.Prefs.theme = listOf(p.name, p.bg.toHex(), p.hi1.toHex(), p.hi2.toHex(), p.text.toHex()).joinToString("|")
+}
+
+/** Text colour override for screens drawn over video (always white there). */
+val LocalFg = androidx.compose.runtime.compositionLocalOf<Color?> { null }
+
+/** App colours. Everything reads the current palette, so changing it in Settings recolours the app at once. */
 object C {
-    val bg = Color(0xFF070A18)
-    val surface = Color.White.copy(alpha = 0.045f)
-    val surfaceHigh = Color.White.copy(alpha = 0.08f)
-    val stroke = Color.White.copy(alpha = 0.08f)
-    val cyan = Color(0xFF5EE7FF)
-    val violet = Color(0xFF6D5BFF)
-    val dim = Color.White.copy(alpha = 0.55f)
-    val label = Color(0xFF80D9FF)
+    val palette = androidx.compose.runtime.mutableStateOf(Presets[0])
+    private val p get() = palette.value
+    val light get() = p.bg.luminance() > 0.5f
+    val bg get() = p.bg
+    val text get() = p.text
+    val surface get() = p.text.copy(alpha = if (light) 0.06f else 0.045f)
+    val surfaceHigh get() = p.text.copy(alpha = if (light) 0.11f else 0.08f)
+    val stroke get() = p.text.copy(alpha = if (light) 0.12f else 0.08f)
+    val cyan get() = p.hi1
+    val violet get() = p.hi2
+    val dim get() = p.text.copy(alpha = if (light) 0.65f else 0.58f)
+    val label get() = lerp(p.hi1, p.text, 0.3f)
+    /** Dialog background. */
+    val panel get() = lerp(p.bg, p.hi2, if (light) 0.04f else 0.10f).let { lerp(it, p.text, 0.03f) }
     val good = Color(0xFF4ADE80)
     val warn = Color(0xFFFACC15)
     val bad = Color(0xFFF87171)
-    val gradient = Brush.linearGradient(listOf(cyan, violet))
-    val gradientSoft = Brush.linearGradient(listOf(cyan.copy(alpha = 0.22f), violet.copy(alpha = 0.34f)))
+    val gradient get() = Brush.linearGradient(listOf(cyan, violet))
+    val gradientSoft get() = Brush.linearGradient(listOf(cyan.copy(alpha = 0.22f), violet.copy(alpha = 0.34f)))
 }
 
 @Composable
@@ -90,7 +135,7 @@ fun T(
     modifier: Modifier = Modifier,
     size: TextUnit = 14.sp,
     weight: FontWeight = FontWeight.Normal,
-    color: Color = Color.White,
+    color: Color = LocalFg.current ?: C.text,
     maxLines: Int = 1,
     align: androidx.compose.ui.text.style.TextAlign = androidx.compose.ui.text.style.TextAlign.Start,
 ) {
@@ -102,7 +147,7 @@ fun T(
 }
 
 @Composable
-fun Icon(icon: ImageVector, modifier: Modifier = Modifier, tint: Color = Color.White, size: Dp = 20.dp) {
+fun Icon(icon: ImageVector, modifier: Modifier = Modifier, tint: Color = LocalFg.current ?: C.text, size: Dp = 20.dp) {
     Image(icon, null, modifier.size(size), colorFilter = ColorFilter.tint(tint))
 }
 
@@ -143,7 +188,7 @@ fun Focusable(
             .clip(shape)
             .then(
                 when {
-                    focused && solidFocus -> Modifier.background(Color.White)
+                    focused && solidFocus -> Modifier.background(C.text)
                     focused -> Modifier.background(C.surfaceHigh.copy(alpha = 0.16f))
                     selected -> Modifier.background(C.gradientSoft)
                     else -> Modifier
@@ -152,7 +197,7 @@ fun Focusable(
             .border(
                 if (focused) 2.dp else 1.dp,
                 when {
-                    focused -> Color.White.copy(alpha = 0.9f)
+                    focused -> (LocalFg.current ?: C.text).copy(alpha = 0.9f)
                     selected -> C.violet.copy(alpha = 0.55f)
                     else -> Color.Transparent
                 },
@@ -220,7 +265,7 @@ fun Pill(
             Modifier
                 .background(
                     when {
-                        f -> Brush.linearGradient(listOf(Color.White, Color.White))
+                        f -> Brush.linearGradient(listOf(C.text, C.text))
                         primary -> C.gradient
                         else -> Brush.linearGradient(listOf(C.surfaceHigh, C.surfaceHigh))
                     }
@@ -228,7 +273,7 @@ fun Pill(
                 .padding(horizontal = 18.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            val fg = if (f) C.bg else Color.White
+            val fg = if (f) C.bg else if (primary) Color.White else LocalFg.current ?: C.text
             if (icon != null) { Icon(icon, tint = fg, size = 18.dp); androidx.compose.foundation.layout.Spacer(Modifier.size(8.dp)) }
             T(text, color = fg, weight = FontWeight.SemiBold, size = 14.sp)
         }
@@ -237,7 +282,7 @@ fun Pill(
 
 @Composable
 fun GradientBar(value: Float, modifier: Modifier = Modifier, height: Dp = 3.dp) {
-    Box(modifier.fillMaxWidth().height(height).clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = 0.1f))) {
+    Box(modifier.fillMaxWidth().height(height).clip(RoundedCornerShape(50)).background(C.text.copy(alpha = 0.1f))) {
         Box(Modifier.fillMaxWidth(value.coerceIn(0f, 1f)).height(height).clip(RoundedCornerShape(50)).background(C.gradient))
     }
 }

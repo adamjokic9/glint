@@ -56,6 +56,9 @@ object Prefs {
     var playlistRefreshHours by Pref("playlistRefreshHours", 0)
     var epgRefreshHours by Pref("epgRefreshHours", 12)  // the guide is also fetched fresh every time the app starts
 
+    /** Colour theme: "Name|BG|HI1|HI2|TEXT" (hex), empty = Ocean. */
+    var theme by Pref("theme", "")
+
     // Live TV
     var streamFormat by Pref("streamFormat", "ts")   // ts | m3u8
     var channelSort by Pref("channelSort", "provider") // provider | name | number

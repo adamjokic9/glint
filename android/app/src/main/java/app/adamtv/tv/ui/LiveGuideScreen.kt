@@ -191,7 +191,7 @@ fun LiveGuide(
                 val scanning by store.scanning
                 Focusable({ if (scanning) store.stopScan() else store.scan(list) }, Modifier.size(40.dp), radius = 12.dp) {
                     Box(Modifier.fillMaxSize().card(radius = 12.dp), contentAlignment = Alignment.Center) {
-                        Icon(Icons.Filled.NetworkCheck, tint = if (scanning) C.cyan else Color.White, size = 18.dp)
+                        Icon(Icons.Filled.NetworkCheck, tint = if (scanning) C.cyan else C.text, size = 18.dp)
                     }
                 }
             }
@@ -328,7 +328,7 @@ private fun GuideRow(
                         verticalArrangement = Arrangement.Center,
                     ) {
                         T(p.title, marquee(f), size = 12.sp, weight = if (now) FontWeight.SemiBold else FontWeight.Normal,
-                            color = if (f || now) Color.White else Color.White.copy(alpha = if (past) 0.45f else 0.75f))
+                            color = if (f || now) C.text else C.text.copy(alpha = if (past) 0.45f else 0.75f))
                         if (now) { SpacerH(3.dp); GradientBar(p.progress(), height = 2.dp) }
                     }
                 }
