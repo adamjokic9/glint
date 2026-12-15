@@ -31,7 +31,7 @@ object Updater {
     val available = mutableStateOf<UpdateInfo?>(null)
     val progress = mutableStateOf<Float?>(null)   // download progress while installing
     val message = mutableStateOf<String?>(null)
-    /** Waiting for "Install unknown apps" to be turned on for AdamTV. */
+    /** Waiting for "Install unknown apps" to be turned on for ATV. */
     val needsPermission = mutableStateOf<UpdateInfo?>(null)
 
     fun canInstall(ctx: Context) = Build.VERSION.SDK_INT < 26 || ctx.packageManager.canRequestPackageInstalls()
@@ -69,7 +69,7 @@ object Updater {
                 val info = UpdateInfo(tag.removePrefix("v"), code, asset.s("browser_download_url").ifBlank { downloadLink }, root.s("body"))
                 val newer = code > BuildConfig.VERSION_CODE && asset != null
                 available.value = if (newer) info else null
-                message.value = if (newer) null else "AdamTV is up to date."
+                message.value = if (newer) null else "ATV is up to date."
                 if (newer) info else null
             }
         } catch (e: Exception) {

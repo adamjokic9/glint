@@ -249,7 +249,7 @@ private fun MainScreen(account: Account) {
     Updater.needsPermission.value?.let { u -> InstallPermissionDialog(u) { Updater.needsPermission.value = null } }
 }
 
-/** Fire OS won't open AdamTV's own permission page, so spell out where the switch is. */
+/** Fire OS won't open ATV's own permission page, so spell out where the switch is. */
 @Composable
 private fun InstallPermissionDialog(u: app.adamtv.tv.UpdateInfo, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
@@ -261,11 +261,11 @@ private fun InstallPermissionDialog(u: app.adamtv.tv.UpdateInfo, onDismiss: () -
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             T("One-time step to install updates", size = 20.sp, weight = FontWeight.Bold)
-            T("Fire TV needs your OK before AdamTV can install version ${u.version}:", size = 14.sp, color = C.dim, maxLines = 2)
+            T("Fire TV needs your OK before ATV can install version ${u.version}:", size = 14.sp, color = C.dim, maxLines = 2)
             T("1.  Open Fire TV Settings, then My Fire TV", size = 15.sp)
             T("2.  Developer options, then Install unknown apps", size = 15.sp)
-            T("3.  Find AdamTV and turn it On", size = 15.sp)
-            T("4.  Press Home and open AdamTV again. The update installs by itself.", size = 15.sp, maxLines = 2)
+            T("3.  Find ATV and turn it On", size = 15.sp)
+            T("4.  Press Home and open ATV again. The update installs by itself.", size = 15.sp, maxLines = 2)
             T("If you don't see Developer options: My Fire TV > About, press OK on your Fire TV's name 7 times.", size = 12.sp, color = C.dim, maxLines = 2)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Pill("Open Fire TV settings", { Updater.openPermissionSettings(ctx) }, Modifier.focusRequester(fr), icon = Icons.Filled.Settings, primary = true)
@@ -285,7 +285,7 @@ private fun UpdateBanner(version: String, onInstall: () -> Unit) {
         Modifier.padding(start = 4.dp, end = 16.dp, top = 12.dp).fillMaxWidth().height(52.dp).card(radius = 14.dp, highlighted = true).padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        T("AdamTV $version is available.", Modifier.weight(1f), size = 14.sp, weight = FontWeight.SemiBold)
+        T("ATV $version is available.", Modifier.weight(1f), size = 14.sp, weight = FontWeight.SemiBold)
         Updater.message.value?.let { T(it, size = 12.sp, color = C.dim); SpacerW(10.dp) }
         Pill(if (p != null) "Downloading ${(p * 100).toInt()}%" else "Update", { if (p == null) onInstall() }, icon = Icons.Filled.SystemUpdate, primary = true)
     }

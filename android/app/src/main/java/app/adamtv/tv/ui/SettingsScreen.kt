@@ -183,11 +183,11 @@ private fun GeneralPane() = Pane {
     item { ToggleRow("Update playlist on start", Prefs.refreshOnStart, "Off opens faster using the saved list") { Prefs.refreshOnStart = it } }
     item {
         ChoiceRow("Update playlist automatically", refreshChoices, Prefs.playlistRefreshHours.toString(),
-            "Reloads channels, movies and series while AdamTV is open") { Prefs.playlistRefreshHours = it.toInt() }
+            "Reloads channels, movies and series while ATV is open") { Prefs.playlistRefreshHours = it.toInt() }
     }
     item {
         ChoiceRow("Update TV guide automatically", refreshChoices, Prefs.epgRefreshHours.toString(),
-            "Also updates every time AdamTV starts") { Prefs.epgRefreshHours = it.toInt() }
+            "Also updates every time ATV starts") { Prefs.epgRefreshHours = it.toInt() }
     }
     item { ChoiceRow("Time format", listOf("system" to "System", "h12" to "12-hour", "h24" to "24-hour"), Prefs.timeFormat) { Prefs.timeFormat = it } }
 }
@@ -316,7 +316,7 @@ private fun PlayerPane() = Pane {
     item { ChoiceRow("Skip back", listOf(5, 10, 15, 30).map { "$it" to "$it seconds" }, Prefs.seekBack.toString()) { Prefs.seekBack = it.toInt(); PlayerHost.reset() } }
     item { ChoiceRow("Skip forward", listOf(10, 15, 30, 60).map { "$it" to "$it seconds" }, Prefs.seekForward.toString()) { Prefs.seekForward = it.toInt(); PlayerHost.reset() } }
     item {
-        ChoiceRow("Player", listOf("builtin" to "AdamTV", "ask" to "Another app (VLC, MX…)"), Prefs.externalPlayer,
+        ChoiceRow("Player", listOf("builtin" to "ATV", "ask" to "Another app (VLC, MX…)"), Prefs.externalPlayer,
             "Use another installed player for movies and channels") { Prefs.externalPlayer = it }
     }
     item { ToggleRow("Tunneled playback", Prefs.tunneling, "Can make 4K smoother on some Fire TVs") { Prefs.tunneling = it; PlayerHost.reset() } }
@@ -384,7 +384,7 @@ private fun AboutPane() {
     val avail = Updater.available.value
     Pane {
         item { Caption("About") }
-        item { SettingRow("AdamTV for Fire TV", "Version ${BuildConfig.VERSION_NAME}") {} }
+        item { SettingRow("ATV for Fire TV", "Version ${BuildConfig.VERSION_NAME}") {} }
         item { SettingRow("Check for updates", Updater.message.value ?: "") { scope.launch { Updater.check()?.let { Updater.prefetch(ctx, it) } } } }
         if (avail != null) item {
             val p = Updater.progress.value

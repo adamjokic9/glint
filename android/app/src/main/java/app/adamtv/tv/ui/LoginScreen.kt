@@ -70,7 +70,7 @@ fun LoginScreen(onCancel: (() -> Unit)?) {
             Column(Modifier.weight(1f)) {
                 Image(painterResource(R.mipmap.ic_launcher), null, Modifier.size(96.dp))
                 SpacerH(20.dp)
-                T("AdamTV", size = 40.sp, weight = FontWeight.Bold)
+                T("ATV", size = 40.sp, weight = FontWeight.Bold)
                 SpacerH(8.dp)
                 T("Sign in with your Xtream Codes details.", size = 16.sp, color = C.dim)
                 T("Your login stays on this device.", size = 14.sp, color = C.dim)
