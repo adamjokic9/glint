@@ -118,7 +118,12 @@ struct MainView: View {
         case .movies: MoviesView(api: api)
         case .series: SeriesView(api: api)
         case .sports:
-            SportsView(store: sports) { network in
+            SportsView(store: sports, live: live, onPlay: { ch in
+                // Watch: straight to the game, full screen.
+                live.play(ch)
+                section = .live
+                live.fullScreen = true
+            }) { network in
                 // "Find channel": show the channels whose names match the game's TV network.
                 live.selectedCategory = LiveStore.allId
                 live.search = network

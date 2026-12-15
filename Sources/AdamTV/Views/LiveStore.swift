@@ -105,7 +105,7 @@ final class LiveStore: ObservableObject {
     func isLocked(_ c: Category) -> Bool { AppSettings.shared.isLocked("live:" + c.id, name: c.name) }
 
     /// Category ids whose channels shouldn't appear anywhere right now (hidden or PIN-locked).
-    private var blockedCategoryIds: Set<String> {
+    var blockedCategoryIds: Set<String> {
         let st = AppSettings.shared
         return Set(categories.filter { st.isHidden("live:" + $0.id) || isLocked($0) }.map(\.id))
     }

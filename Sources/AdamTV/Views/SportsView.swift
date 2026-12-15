@@ -7,10 +7,22 @@ enum LiveDot {
 /// Sports: a live-scores ticker, leagues on the left, and the day's games as cards.
 struct SportsView: View {
     @ObservedObject var store: SportsStore
-    /// Show the Live TV channels for a TV network ("Find channel").
+    @ObservedObject var live: LiveStore
+    /// Play a channel full screen.
+    var onPlay: (Channel) -> Void
+    /// Show the Live TV channels for a TV network (when nothing better is found).
     var onFind: (String) -> Void
     @EnvironmentObject var settings: AppSettings
     @AppStorage("sportsLeague") private var selected = SportsView.allId
+    /// Game whose channel is being looked up.
+    @State private var finding: String?
+    @State private var choice: GameChoice?
+
+    struct GameChoice: Identifiable {
+        let game: SportsGame
+        let matches: [GameMatch]
+        var id: String { game.id }
+    }
 
     static let allId = "all"
     private static let dayFormat: DateFormatter = { let f = DateFormatter(); f.dateFormat = "EEE MMM d"; return f }()
@@ -31,6 +43,25 @@ struct SportsView: View {
         .padding(.horizontal, 20).padding(.top, 32).padding(.bottom, 16)
         .task { await store.run() }
         .onAppear { if current == nil { selected = Self.allId } }
+        .sheet(item: $choice) { c in
+            GameChannelPicker(choice: c, onPlay: { ch in choice = nil; onPlay(ch) },
+                              onFind: { n in choice = nil; onFind(n) }, onCancel: { choice = nil })
+        }
+    }
+
+    /// Watch: play the channel showing the game, or offer a short list when we can't be sure.
+    private func watch(_ game: SportsGame, choose: Bool) {
+        guard finding == nil else { return }
+        finding = game.id
+        Task {
+            let matches = await live.findChannels(for: game)
+            finding = nil
+            if !choose, let best = matches.first, best.score >= GameMatch.sure {
+                onPlay(best.channel)
+            } else {
+                choice = GameChoice(game: game, matches: matches)
+            }
+        }
     }
 
     private var sidebarItems: [CategorySidebar.Item] {
@@ -128,7 +159,9 @@ struct SportsView: View {
 
     private func grid(_ games: [SportsGame], showLeague: Bool) -> some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 270), spacing: 14)], spacing: 14) {
-            ForEach(games) { GameCard(game: $0, showLeague: showLeague, onFind: onFind) }
+            ForEach(games) { g in
+                GameCard(game: g, showLeague: showLeague, finding: finding == g.id) { choose in watch(g, choose: choose) }
+            }
         }
     }
 
@@ -147,7 +180,9 @@ struct SportsView: View {
 struct GameCard: View {
     let game: SportsGame
     var showLeague = false
-    var onFind: (String) -> Void
+    var finding = false
+    /// Watch the game; true = show the list of channels instead of playing the best one.
+    var onWatch: (Bool) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -164,17 +199,20 @@ struct GameCard: View {
                 Label(game.networks.isEmpty ? "No TV listed" : game.networks.joined(separator: ", "), systemImage: "tv")
                     .font(.system(size: 11.5)).foregroundStyle(Theme.textDim).lineLimit(1)
                 Spacer(minLength: 4)
-                if game.state != .final, let first = game.networks.first {
-                    Button { onFind(first) } label: {
-                        Label("Find channel", systemImage: "play.fill")
-                            .font(.system(size: 11.5, weight: .bold)).foregroundStyle(.white)
-                            .padding(.horizontal, 10).padding(.vertical, 5)
-                            .background(Theme.gradient, in: RoundedRectangle(cornerRadius: 8))
+                if game.state != .final {
+                    Button { onWatch(false) } label: {
+                        HStack(spacing: 5) {
+                            if finding { ProgressView().controlSize(.mini).tint(.white) } else { Image(systemName: "play.fill") }
+                            Text(finding ? "Finding…" : "Watch")
+                        }
+                        .font(.system(size: 11.5, weight: .bold)).foregroundStyle(.white)
+                        .padding(.horizontal, 10).padding(.vertical, 5)
+                        .background(Theme.gradient, in: RoundedRectangle(cornerRadius: 8))
                     }
                     .buttonStyle(.plain)
-                    .help("Show Live TV channels matching \(first)")
+                    .help("Play the channel showing this game (right-click to choose)")
                     .contextMenu {
-                        ForEach(game.networks, id: \.self) { n in Button("Find \(n)") { onFind(n) } }
+                        Button("Choose channel…") { onWatch(true) }
                     }
                 }
             }
@@ -349,5 +387,67 @@ struct ScoreTicker: View {
 private enum StatusBadgeText {
     static func pre(_ g: SportsGame) -> String {
         g.detail.localizedCaseInsensitiveContains("postpon") ? "Postponed" : Fmt.time(g.start)
+    }
+}
+
+// MARK: - Channel choice
+
+/// Shown when no channel is certain to have the game: the likely ones, best first.
+struct GameChannelPicker: View {
+    let choice: SportsView.GameChoice
+    var onPlay: (Channel) -> Void
+    var onFind: (String) -> Void
+    var onCancel: () -> Void
+
+    var body: some View {
+        let g = choice.game
+        VStack(alignment: .leading, spacing: 14) {
+            Text("\(g.away.name) at \(g.home.name)").font(.system(size: 20, weight: .heavy))
+            Text(choice.matches.isEmpty
+                 ? "No channel in your playlist seems to show this game."
+                 : "Pick a channel. The ones whose guide lists this game are at the top.")
+                .font(.callout).foregroundStyle(Theme.textDim)
+            if !choice.matches.isEmpty {
+                ScrollView {
+                    VStack(spacing: 6) {
+                        ForEach(choice.matches) { m in
+                            Button { onPlay(m.channel) } label: {
+                                HStack(spacing: 10) {
+                                    RemoteImage(url: m.channel.logo, maxPixel: 80).frame(width: 34, height: 24)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(m.channel.name).font(.system(size: 13.5, weight: .semibold)).lineLimit(1)
+                                        if let p = m.programme {
+                                            Text(p).font(.caption).foregroundStyle(Theme.textDim).lineLimit(1)
+                                        }
+                                    }
+                                    Spacer()
+                                    if m.score >= GameMatch.sure {
+                                        Text("Showing it").font(.system(size: 10.5, weight: .bold))
+                                            .padding(.horizontal, 8).padding(.vertical, 3)
+                                            .background(Theme.gradient, in: Capsule()).foregroundStyle(.white)
+                                    }
+                                    Image(systemName: "play.fill").foregroundStyle(Theme.accent)
+                                }
+                                .padding(.horizontal, 12).padding(.vertical, 8)
+                                .card(radius: 10)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                .frame(maxHeight: 360)
+            }
+            HStack {
+                ForEach(g.networks.prefix(3), id: \.self) { n in
+                    Button("Search \(n)") { onFind(n) }
+                }
+                Spacer()
+                Button("Cancel", action: onCancel).keyboardShortcut(.cancelAction)
+            }
+        }
+        .padding(24)
+        .frame(width: 520)
+        .background(GlowBackground())
     }
 }

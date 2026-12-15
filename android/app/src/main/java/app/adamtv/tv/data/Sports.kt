@@ -16,7 +16,16 @@ import java.util.Locale
 import java.util.TimeZone
 
 /** A league in Sports. Scores come from ESPN's free public scoreboard feed (no key). Same list as the Mac app. */
-data class League(val id: String, val name: String, val short: String, val sport: String, val path: String)
+data class League(val id: String, val name: String, val short: String, val sport: String, val path: String) {
+    /** Words that identify this league's package groups in a playlist ("NHL Center Ice", "NBA League Pass"). */
+    val packageKeys: List<String> get() = when (id) {
+        "ncaab", "ncaaf" -> listOf("ncaa", "college")
+        "epl" -> listOf("premierleague", "epl")
+        "ucl" -> listOf("championsleague", "ucl")
+        "uel" -> listOf("europaleague", "uel")
+        else -> listOf(id)
+    }
+}
 
 val Leagues = listOf(
     League("nba", "NBA", "NBA", "Basketball", "basketball/nba"),
@@ -37,7 +46,11 @@ val Leagues = listOf(
 )
 val LeagueById = Leagues.associateBy { it.id }
 
-data class SportsTeam(val abbr: String, val name: String, val record: String?, val score: String?, val logo: String?, val color: String?)
+data class SportsTeam(
+    val abbr: String, val name: String, val record: String?, val score: String?, val logo: String?, val color: String?,
+    /** Names to look for in channel names and guide titles ("Celtics", "Boston Celtics", "Blue Devils"). */
+    val keywords: List<String> = emptyList(),
+)
 
 /** Declared in display order: live, upcoming, finished. */
 enum class GameState { Live, Pre, Final }
@@ -101,9 +114,10 @@ object Espn {
         val abbr = t.optString("abbreviation").ifBlank { "?" }
         val score = if (c.has("score") && !c.isNull("score")) c.get("score").toString().takeIf { it.isNotBlank() } else null
         val record = c.optJSONArray("records")?.optJSONObject(0)?.optString("summary")?.takeIf { it.isNotBlank() }
+        val keywords = listOf("shortDisplayName", "displayName", "name").map { t.optString(it) }.filter { it.length >= 4 }.distinct()
         return SportsTeam(
             abbr, t.optString("shortDisplayName").ifBlank { t.optString("displayName").ifBlank { abbr } },
-            record, score, t.optString("logo").ifBlank { null }, t.optString("color").ifBlank { null },
+            record, score, t.optString("logo").ifBlank { null }, t.optString("color").ifBlank { null }, keywords,
         )
     }
 }

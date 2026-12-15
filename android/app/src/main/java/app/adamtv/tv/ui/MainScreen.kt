@@ -204,7 +204,12 @@ private fun MainScreen(account: Account) {
                     )
                     Section.Movies -> MoviesScreen(api, movies, play)
                     Section.Series -> SeriesScreen(api, series, play, openSeries) { openSeries = null }
-                    Section.Sports -> SportsScreen { network ->
+                    Section.Sports -> SportsScreen(live, onPlay = { ch ->
+                        // Watch: straight to the game, full screen.
+                        live.play(ch)
+                        section = Section.Live
+                        fullscreen = live.list(LiveStore.ALL, "")
+                    }) { network ->
                         // Find channel: the Live TV Guide shows channels matching the game's network.
                         live.pendingSearch.value = network
                         section = Section.Live

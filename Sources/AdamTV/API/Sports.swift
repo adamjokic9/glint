@@ -11,6 +11,21 @@ struct League: Identifiable, Hashable {
     let path: String
     let icon: String
 
+    /// Words that identify this league's package groups in a playlist ("NHL Center Ice", "NBA League Pass").
+    var packageKeys: [String] {
+        switch id {
+        case "ncaab", "ncaaf": return ["ncaa", "college"]
+        case "epl": return ["premierleague", "epl"]
+        case "ucl": return ["championsleague", "ucl"]
+        case "uel": return ["europaleague", "uel"]
+        case "laliga": return ["laliga"]
+        case "seriea": return ["seriea"]
+        case "bundesliga": return ["bundesliga"]
+        case "ligue1": return ["ligue1"]
+        default: return [id]
+        }
+    }
+
     static let all: [League] = [
         League(id: "nba", name: "NBA", short: "NBA", sport: "Basketball", path: "basketball/nba", icon: "basketball.fill"),
         League(id: "nhl", name: "NHL", short: "NHL", sport: "Hockey", path: "hockey/nhl", icon: "hockey.puck.fill"),
@@ -39,6 +54,8 @@ struct SportsTeam: Hashable {
     var score: String?
     var logo: String?
     var color: String?
+    /// Names to look for in channel names and guide titles ("Celtics", "Boston Celtics", "Blue Devils").
+    var keywords: [String] = []
 }
 
 struct SportsGame: Identifiable, Hashable {
@@ -121,10 +138,13 @@ enum ESPN {
         var score = c["score"] as? String
         if score == nil, let n = c["score"] as? NSNumber { score = n.stringValue }
         let record = (c["records"] as? [[String: Any]])?.first?["summary"] as? String
+        let names = ["shortDisplayName", "displayName", "name"].compactMap { t[$0] as? String }
+        var keywords: [String] = []
+        for n in names where n.count >= 4 && !keywords.contains(n) { keywords.append(n) }
         return SportsTeam(abbr: abbr,
                           name: t["shortDisplayName"] as? String ?? t["displayName"] as? String ?? abbr,
                           record: record, score: score,
-                          logo: t["logo"] as? String, color: t["color"] as? String)
+                          logo: t["logo"] as? String, color: t["color"] as? String, keywords: keywords)
     }
 }
 
