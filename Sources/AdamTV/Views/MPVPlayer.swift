@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import OpenGL
 import OpenGL.GL
 import OpenGL.GL3
 import Libmpv
@@ -97,7 +98,7 @@ final class MPVPlayer: ObservableObject {
         prop("user-agent", st.userAgent.isEmpty ? "AdamTV/1.0" : st.userAgent)
     }
 
-    private func prop(_ name: String, _ value: String) { mpv_set_property_string(handle, name, value) }
+    func prop(_ name: String, _ value: String) { mpv_set_property_string(handle, name, value) }
 
     func load(_ url: URL, start: Double = 0) {
         applySettings()
@@ -251,55 +252,162 @@ struct StreamStats: Codable, Equatable {
 // MARK: - Video surface
 
 /// OpenGL surface that libmpv renders into. Only one is attached to a player at a time.
-final class MPVGLView: NSOpenGLView {
+/// Video surface: a layer-hosting view backed by a CAOpenGLLayer (the approach mpv's own macOS player
+/// and IINA use). Unlike NSOpenGLView it keeps drawing correctly when SwiftUI resizes it, when the
+/// window goes full screen, and inside layer-backed hierarchies.
+final class MPVGLView: NSView {
     weak var player: MPVPlayer?
-    private var renderCtx: OpaquePointer?
+    let videoLayer = MPVVideoLayer()
 
-    override class func defaultPixelFormat() -> NSOpenGLPixelFormat {
-        let attrs: [NSOpenGLPixelFormatAttribute] = [
-            UInt32(NSOpenGLPFAOpenGLProfile), UInt32(NSOpenGLProfileVersion3_2Core),
-            UInt32(NSOpenGLPFADoubleBuffer),
-            UInt32(NSOpenGLPFAAccelerated),
-            UInt32(NSOpenGLPFAAllowOfflineRenderers),
-            UInt32(NSOpenGLPFAColorSize), 32,
-            0,
-        ]
-        return NSOpenGLPixelFormat(attributes: attrs)!
-    }
-
-    override init(frame: NSRect, pixelFormat: NSOpenGLPixelFormat?) {
-        super.init(frame: frame, pixelFormat: pixelFormat ?? Self.defaultPixelFormat())!
-        wantsBestResolutionOpenGLSurface = true
-        autoresizingMask = [.width, .height]
-        var swap: GLint = 1
-        openGLContext?.setValues(&swap, for: .swapInterval)
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        layer = videoLayer          // layer-hosting: set the layer before wantsLayer
+        wantsLayer = true
+        layerContentsRedrawPolicy = .duringViewResize
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
     override var isOpaque: Bool { true }
     override var acceptsFirstResponder: Bool { false }
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        videoLayer.contentsScale = window?.backingScaleFactor ?? 2
+        videoLayer.setNeedsDisplay()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        videoLayer.contentsScale = window?.backingScaleFactor ?? 2
+        videoLayer.setNeedsDisplay()
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        videoLayer.setNeedsDisplay()
+    }
 
     @MainActor
     func attach(to player: MPVPlayer) {
-        if player.renderView === self, renderCtx != nil { return }
+        if player.renderView === self, videoLayer.renderCtx != nil { return }
         player.renderView?.freeRenderContext()
         self.player = player
         player.renderView = self
-        openGLContext?.makeCurrentContext()
+        videoLayer.create(for: player)
+    }
 
+    @MainActor
+    func freeRenderContext() {
+        videoLayer.free()
+        if player?.renderView === self { player?.renderView = nil }
+    }
+}
+
+final class MPVVideoLayer: CAOpenGLLayer {
+    /// Self-test hook (CI only): reports the drawn size in pixels and the average brightness (0...1).
+    nonisolated(unsafe) static var probe: ((Int, Int, Double) -> Void)?
+    fileprivate(set) var renderCtx: OpaquePointer?
+    private let pixelFormat: CGLPixelFormatObj
+    private let glContext: CGLContextObj
+
+    override init() {
+        var pf: CGLPixelFormatObj?
+        var count: GLint = 0
+        let wanted: [[CGLPixelFormatAttribute]] = [
+            [kCGLPFAOpenGLProfile, CGLPixelFormatAttribute(kCGLOGLPVersion_3_2_Core.rawValue),
+             kCGLPFADoubleBuffer, kCGLPFAAccelerated, kCGLPFAAllowOfflineRenderers,
+             kCGLPFAColorSize, CGLPixelFormatAttribute(32), CGLPixelFormatAttribute(0)],
+            [kCGLPFAOpenGLProfile, CGLPixelFormatAttribute(kCGLOGLPVersion_3_2_Core.rawValue),
+             kCGLPFADoubleBuffer, kCGLPFAAllowOfflineRenderers, CGLPixelFormatAttribute(0)],
+        ]
+        for var attrs in wanted where pf == nil { CGLChoosePixelFormat(&attrs, &pf, &count) }
+        var ctx: CGLContextObj?
+        CGLCreateContext(pf!, nil, &ctx)
+        var swap: GLint = 1
+        CGLSetParameter(ctx!, kCGLCPSwapInterval, &swap)
+        pixelFormat = pf!
+        glContext = ctx!
+        super.init()
+        isAsynchronous = false
+        isOpaque = true
+        needsDisplayOnBoundsChange = true
+        backgroundColor = NSColor.black.cgColor
+        autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
+    }
+
+    /// Core Animation makes copies for presentation; they share the same GL objects.
+    override init(layer: Any) {
+        let other = layer as! MPVVideoLayer
+        pixelFormat = other.pixelFormat
+        glContext = other.glContext
+        renderCtx = other.renderCtx
+        super.init(layer: layer)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func copyCGLPixelFormat(forDisplayMask mask: UInt32) -> CGLPixelFormatObj { pixelFormat }
+    override func copyCGLContext(forPixelFormat pf: CGLPixelFormatObj) -> CGLContextObj { glContext }
+    // We own these for the layer's whole life, so Core Animation mustn't release them.
+    override func releaseCGLContext(_ ctx: CGLContextObj) {}
+    override func releaseCGLPixelFormat(_ pf: CGLPixelFormatObj) {}
+
+    override func canDraw(inCGLContext ctx: CGLContextObj, pixelFormat pf: CGLPixelFormatObj,
+                          forLayerTime t: CFTimeInterval, displayTime ts: UnsafePointer<CVTimeStamp>?) -> Bool { true }
+
+    override func draw(inCGLContext ctx: CGLContextObj, pixelFormat pf: CGLPixelFormatObj,
+                       forLayerTime t: CFTimeInterval, displayTime ts: UnsafePointer<CVTimeStamp>?) {
+        CGLSetCurrentContext(ctx)
+        var viewport = [GLint](repeating: 0, count: 4)
+        glGetIntegerv(GLenum(GL_VIEWPORT), &viewport)
+        glClearColor(0, 0, 0, 1)
+        glClear(GLbitfield(GL_COLOR_BUFFER_BIT))
+        if let renderCtx {
+            var fboId: GLint = 0
+            glGetIntegerv(GLenum(GL_DRAW_FRAMEBUFFER_BINDING), &fboId)
+            var fbo = mpv_opengl_fbo(fbo: Int32(fboId), w: Int32(viewport[2]), h: Int32(viewport[3]), internal_format: 0)
+            var flip: Int32 = 1
+            withUnsafeMutablePointer(to: &fbo) { fboPtr in
+                withUnsafeMutablePointer(to: &flip) { flipPtr in
+                    var params = [
+                        mpv_render_param(type: MPV_RENDER_PARAM_OPENGL_FBO, data: UnsafeMutableRawPointer(fboPtr)),
+                        mpv_render_param(type: MPV_RENDER_PARAM_FLIP_Y, data: UnsafeMutableRawPointer(flipPtr)),
+                        mpv_render_param(),
+                    ]
+                    mpv_render_context_render(renderCtx, &params)
+                }
+            }
+            if let probe = Self.probe {
+                // Sample a 3x3 grid of pixels across the frame.
+                var sum = 0.0
+                for gx in 1...3 { for gy in 1...3 {
+                    var px = [UInt8](repeating: 0, count: 4)
+                    glReadPixels(viewport[2] * GLint(gx) / 4, viewport[3] * GLint(gy) / 4, 1, 1,
+                                 GLenum(GL_RGBA), GLenum(GL_UNSIGNED_BYTE), &px)
+                    sum += (Double(px[0]) + Double(px[1]) + Double(px[2])) / (3 * 255)
+                } }
+                probe(Int(viewport[2]), Int(viewport[3]), sum / 9)
+            }
+        }
+        glFlush()
+    }
+
+    @MainActor
+    fileprivate func create(for player: MPVPlayer) {
+        free()
+        CGLSetCurrentContext(glContext)
         let apiName = strdup("opengl")
-        defer { free(apiName) }
-        let api = UnsafeMutableRawPointer(apiName)
+        defer { Darwin.free(apiName) }
         var glInit = mpv_opengl_init_params(get_proc_address: { _, name in
             let sym = CFStringCreateWithCString(kCFAllocatorDefault, name, CFStringBuiltInEncodings.ASCII.rawValue)
             let gl = CFBundleGetBundleWithIdentifier("com.apple.opengl" as CFString)
             return CFBundleGetFunctionPointerForName(gl, sym)
         }, get_proc_address_ctx: nil)
-
         withUnsafeMutablePointer(to: &glInit) { glInitPtr in
             var params = [
-                mpv_render_param(type: MPV_RENDER_PARAM_API_TYPE, data: api),
+                mpv_render_param(type: MPV_RENDER_PARAM_API_TYPE, data: UnsafeMutableRawPointer(apiName)),
                 mpv_render_param(type: MPV_RENDER_PARAM_OPENGL_INIT_PARAMS, data: UnsafeMutableRawPointer(glInitPtr)),
                 mpv_render_param(),
             ]
@@ -309,48 +417,20 @@ final class MPVGLView: NSOpenGLView {
         guard let renderCtx else { return }
         mpv_render_context_set_update_callback(renderCtx, { ctx in
             guard let ctx else { return }
-            let view = Unmanaged<MPVGLView>.fromOpaque(ctx).takeUnretainedValue()
-            DispatchQueue.main.async { view.needsDisplay = true }
+            let layer = Unmanaged<MPVVideoLayer>.fromOpaque(ctx).takeUnretainedValue()
+            DispatchQueue.main.async { layer.setNeedsDisplay() }
         }, Unmanaged.passUnretained(self).toOpaque())
+        setNeedsDisplay()
     }
 
     @MainActor
-    func freeRenderContext() {
+    fileprivate func free() {
         guard let ctx = renderCtx else { return }
-        openGLContext?.makeCurrentContext()
+        CGLSetCurrentContext(glContext)
         mpv_render_context_set_update_callback(ctx, nil, nil)
         mpv_render_context_free(ctx)
         renderCtx = nil
-        if player?.renderView === self { player?.renderView = nil }
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard let renderCtx, let gl = openGLContext else { return }
-        gl.makeCurrentContext()
-        let size = convertToBacking(bounds).size
-        glViewport(0, 0, GLsizei(size.width), GLsizei(size.height))
-        glClearColor(0, 0, 0, 1)
-        glClear(GLbitfield(GL_COLOR_BUFFER_BIT))
-        var fboId: GLint = 0
-        glGetIntegerv(GLenum(GL_FRAMEBUFFER_BINDING), &fboId)
-        var fbo = mpv_opengl_fbo(fbo: Int32(fboId), w: Int32(size.width), h: Int32(size.height), internal_format: 0)
-        var flip: Int32 = 1
-        withUnsafeMutablePointer(to: &fbo) { fboPtr in
-            withUnsafeMutablePointer(to: &flip) { flipPtr in
-                var params = [
-                    mpv_render_param(type: MPV_RENDER_PARAM_OPENGL_FBO, data: UnsafeMutableRawPointer(fboPtr)),
-                    mpv_render_param(type: MPV_RENDER_PARAM_FLIP_Y, data: UnsafeMutableRawPointer(flipPtr)),
-                    mpv_render_param(),
-                ]
-                mpv_render_context_render(renderCtx, &params)
-            }
-        }
-        gl.flushBuffer()
-    }
-
-    override func reshape() {
-        super.reshape()
-        needsDisplay = true
+        setNeedsDisplay()
     }
 }
 
@@ -358,7 +438,7 @@ struct VideoSurface: NSViewRepresentable {
     let player: MPVPlayer
 
     func makeNSView(context: Context) -> MPVGLView {
-        let v = MPVGLView(frame: .zero, pixelFormat: nil)
+        let v = MPVGLView(frame: .zero)
         v.attach(to: player)
         return v
     }

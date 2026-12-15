@@ -53,6 +53,7 @@ struct MainView: View {
             }
             content
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .ignoresSafeArea(.all, edges: live.fullScreen ? .all : [])
             .onHover { inside in
                 if inside && !railCompact && section != .settings {
                     withAnimation(.snappy(duration: 0.25)) { railCompact = true }
