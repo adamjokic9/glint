@@ -38,9 +38,9 @@ jobs:
 
   mac:
     needs: secret-scan
-    # Apple-silicon Mac runners are short on capacity (jobs were cancelled unstarted), so build on
-    # the Intel image; it still produces a universal (arm64 + x86_64) app. Override with vars.MAC_RUNNER.
-    runs-on: ${{ vars.MAC_RUNNER || 'macos-15-intel' }}
+    # GitHub's Mac runner pools take turns being short on capacity (queued jobs get cancelled
+    # unstarted). Either pool builds the same universal app; switch here or set vars.MAC_RUNNER.
+    runs-on: ${{ vars.MAC_RUNNER || 'macos-15' }}
     steps:
       - uses: actions/checkout@v5
 
