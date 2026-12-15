@@ -11,6 +11,8 @@ struct CategorySidebar: View {
         var count: Int? = nil
         var icon: String? = nil
         var locked = false
+        /// Number of games live right now (Sports); shown as a red badge.
+        var live: Int? = nil
         /// Fixed entries such as All and Favorites stay at the top.
         var movable: Bool { icon == nil }
     }
@@ -137,6 +139,15 @@ struct CategorySidebar: View {
             }
             Text(item.name).lineLimit(1).font(.system(size: 13, weight: on ? .bold : .medium))
             Spacer(minLength: 4)
+            if let n = item.live, n > 0 {
+                HStack(spacing: 3) {
+                    Circle().fill(on ? Color.white : LiveDot.red).frame(width: 5, height: 5)
+                    Text("\(n)").font(.system(size: 10, weight: .bold).monospacedDigit())
+                }
+                .foregroundStyle(on ? Color.white : LiveDot.red)
+                .padding(.horizontal, 5).padding(.vertical, 2)
+                .background((on ? Color.black.opacity(0.2) : LiveDot.red.opacity(0.15)), in: Capsule())
+            }
             if item.locked {
                 Image(systemName: "lock.fill").font(.system(size: 10)).foregroundStyle(Theme.textDim)
             } else if let c = item.count, !reordering {

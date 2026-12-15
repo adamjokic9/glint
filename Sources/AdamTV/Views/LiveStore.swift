@@ -119,13 +119,21 @@ final class LiveStore: ObservableObject {
         default: list = channels.filter { $0.categoryId == selectedCategory }
         }
         let q = search.trimmingCharacters(in: .whitespaces)
-        if !q.isEmpty { list = list.filter { $0.name.localizedCaseInsensitiveContains(q) } }
+        if !q.isEmpty {
+            // Also match with spaces and punctuation ignored, so "ESPN2" finds "ESPN 2".
+            let cq = Self.compact(q)
+            list = list.filter { $0.name.localizedCaseInsensitiveContains(q) || (!cq.isEmpty && Self.compact($0.name).contains(cq)) }
+        }
         switch AppSettings.shared.channelSort {
         case "name": list.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         case "number": list.sort { (Int($0.num) ?? .max) < (Int($1.num) ?? .max) }
         default: break
         }
         return list
+    }
+
+    static func compact(_ s: String) -> String {
+        String(s.lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }.map(Character.init))
     }
 
     func play(_ ch: Channel) {

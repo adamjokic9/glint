@@ -50,6 +50,10 @@ final class AppSettings: ObservableObject {
     @Published var hiddenCategories: Set<String> { didSet { d.set(Array(hiddenCategories), forKey: "hiddenCategories") } }
     @Published var categoryOrder: [String] { didSet { d.set(categoryOrder, forKey: "categoryOrder") } }
 
+    // MARK: Sports
+    /// Leagues switched off in Settings > Sports: hidden and never downloaded.
+    @Published var sportsOff: Set<String> { didSet { d.set(Array(sportsOff), forKey: "sportsOff") } }
+
     // MARK: Guide
     @Published var epgShiftHours: Double { didSet { d.set(epgShiftHours, forKey: "epgShiftHours") } }
     @Published var guideHours: Int { didSet { d.set(guideHours, forKey: "guideHours") } }
@@ -125,6 +129,7 @@ final class AppSettings: ObservableObject {
         pinHash = d.string(forKey: "pinHash")!
         lockedCategories = Set(d.stringArray(forKey: "lockedCategories") ?? [])
         lockAdult = d.bool(forKey: "lockAdult")
+        sportsOff = Set(d.stringArray(forKey: "sportsOff") ?? [])
     }
 
     // MARK: Parental helpers
