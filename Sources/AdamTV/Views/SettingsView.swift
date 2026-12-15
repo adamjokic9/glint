@@ -165,7 +165,7 @@ private struct PlaylistsPane: View {
                 Button(live.playlistUpdating ? "Updating…" : "Update") { Task { await live.updatePlaylist() } }
                     .disabled(live.playlistUpdating)
             }
-            SettingRow(title: "Update TV Guide automatically", detail: "Programme times and titles, while the app is open.") {
+            SettingRow(title: "Update TV Guide automatically", detail: "The guide always updates when the app starts, then on this schedule while it's open.") {
                 menu($settings.epgRefreshMinutes, refreshIntervals)
             }
             SettingRow(title: "Update TV Guide now", detail: lastUpdated(settings.lastEPGUpdate), last: true) {

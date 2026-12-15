@@ -65,7 +65,7 @@ final class AppSettings: ObservableObject {
 
     private init() {
         d.register(defaults: [
-            "startupScreen": "live", "autoplayLast": false, "refreshOnStart": true, "epgRefreshMinutes": 360,
+            "startupScreen": "live", "autoplayLast": false, "refreshOnStart": true, "epgRefreshMinutes": 720,
             "timeFormat": "system", "streamFormat": "ts", "channelSort": "provider", "showNumbers": true,
             "showLogos": true, "showProgress": true, "showBadges": true, "zapDelay": 250,
             "epgShiftHours": 0.0, "guideHours": 3, "hwdec": true, "bufferSeconds": 10, "deinterlace": "auto",
