@@ -300,7 +300,7 @@ object SportsDb {
 
     /** Games on a local day (yyyyMMdd). TheSportsDB dates are UTC, so evening games sit on the next UTC day. */
     fun day(league: League, day: String): List<SportsGame> {
-        if (league.id !in Espn.logos) runCatching {
+        if (!Espn.logos.containsKey(league.id)) runCatching {
             getJson("https://www.thesportsdb.com/api/v1/json/$key/lookupleague.php?id=${league.tsdb}")
                 .optJSONArray("leagues")?.optJSONObject(0)?.let { l ->
                     l.optString("strBadge").ifBlank { l.optString("strLogo") }.takeIf { it.startsWith("http") }?.let { Espn.logos[league.id] = it }
