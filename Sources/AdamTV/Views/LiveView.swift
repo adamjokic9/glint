@@ -9,6 +9,8 @@ struct LiveView: View {
     @State private var expanded = false
     /// Theatre mode (⌘E) or full screen: only the video is shown.
     private var bare: Bool { expanded || store.fullScreen }
+    /// Size of the whole Live TV area, so full screen can match the screen's shape exactly.
+    @State private var areaSize = CGSize(width: 16, height: 9)
     @FocusState private var listFocused: Bool
     /// Keyboard cursor in the channel list (Return plays it). Lands on the first channel when a group is picked.
     @State private var cursor: String?
@@ -33,13 +35,17 @@ struct LiveView: View {
                     if let ch = store.current, !bare {
                         ScheduleCards(epg: store.nowNext[ch.id] ?? [])
                     }
-                    Spacer(minLength: 0)
+                    if !bare { Spacer(minLength: 0) }   // full screen: the video gets every point
                 }
             }
         }
         .padding(bare ? 0 : 20)
         .padding(.top, bare ? 0 : 12)
         .background(bare ? Color.black : .clear)
+        .background(GeometryReader { g in
+            Color.clear.onAppear { areaSize = g.size }.onChange(of: g.size) { _, s in areaSize = s }
+        })
+        .ignoresSafeArea(.all, edges: store.fullScreen ? .all : [])
         .overlay { if store.loading { ProgressView("Loading channels…") } }
         .overlay {
             if let e = store.error {
@@ -209,7 +215,8 @@ struct LiveView: View {
                               onFullScreen: { withAnimation(.snappy) { store.fullScreen.toggle() } })
             }
         }
-        .aspectRatio(store.fullScreen ? nil : 16/9, contentMode: .fit)
+        // Full screen uses the area's own shape (a nil ratio would shrink the player to its ideal size).
+        .aspectRatio(store.fullScreen ? areaSize.width / max(areaSize.height, 1) : 16/9, contentMode: .fit)
         .frame(maxWidth: .infinity, maxHeight: store.fullScreen ? .infinity : nil)
         .clipShape(RoundedRectangle(cornerRadius: bare ? 0 : 24))
         .shadow(color: .black.opacity(bare ? 0 : 0.5), radius: 30, y: 16)
