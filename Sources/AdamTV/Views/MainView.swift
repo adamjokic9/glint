@@ -1,7 +1,8 @@
 import SwiftUI
 
 enum AppSection: String, CaseIterable, Identifiable {
-    case home = "Home", live = "Live TV Guide", movies = "Movies", series = "Series", sports = "Sports", history = "History", settings = "Settings"
+    // Sports first (Adam's choice): the quickest thing to reach when the app opens.
+    case sports = "Sports", home = "Home", live = "Live TV Guide", movies = "Movies", series = "Series", history = "History", settings = "Settings"
     var id: String { rawValue }
     var icon: String {
         switch self {

@@ -77,11 +77,12 @@ import kotlinx.coroutines.launch
 private val RAIL_SLIM = 48.dp
 
 enum class Section(val label: String, val icon: ImageVector, val pref: String) {
+    // Sports first (Adam's choice): the quickest thing to reach when the app opens.
+    Sports("Sports", Icons.Filled.EmojiEvents, "sports"),
     Home("Home", Icons.Filled.Home, "home"),
     Live("Live TV Guide", Icons.Filled.LiveTv, "live"),
     Movies("Movies", Icons.Filled.Movie, "movies"),
     Series("Series", Icons.Filled.VideoLibrary, "series"),
-    Sports("Sports", Icons.Filled.EmojiEvents, "sports"),
     History("History", Icons.Filled.History, "history"),
     Settings("Settings", Icons.Filled.Settings, "settings"),
 }
