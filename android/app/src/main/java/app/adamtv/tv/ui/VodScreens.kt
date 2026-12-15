@@ -101,6 +101,7 @@ private fun <T> VodBrowser(
         CategorySidebar("Groups", store.visibleCategories(), category, ALL, null, null,
             isLocked = store::isLocked, onSelect = { category = it; jump++ }, onUnlock = { unlock = it },
             onMove = { id, d -> Prefs.moveCategory(store.kind, store.categories.value, id, d) },
+            onPreview = { category = it; scope.launch { runCatching { gridState.scrollToItem(0) } } },
             onRight = {
                 val firstVisible = gridState.firstVisibleItemIndex == 0
                 if (!firstVisible) scope.launch { gridState.scrollToItem(0); kotlinx.coroutines.delay(60); runCatching { firstFr.requestFocus() } }

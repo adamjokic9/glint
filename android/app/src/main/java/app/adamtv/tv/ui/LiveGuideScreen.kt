@@ -106,6 +106,10 @@ fun LiveGuide(
         if (jump > 0) { delay(120); runCatching { listState.scrollToItem(0) }; delay(80); runCatching { firstFr.requestFocus() } }
     }
 
+    // Group previewed from the sidebar: show it from the top.
+    var previewed by remember { mutableStateOf(0) }
+    LaunchedEffect(previewed) { if (previewed > 0) runCatching { listState.scrollToItem(0) } }
+
     if (pick) BackHandler(onBack = onCancel)
 
     fun activate(ch: Channel) {
@@ -128,6 +132,7 @@ fun LiveGuide(
             "Groups", store.visibleCategories(), category, LiveStore.ALL, LiveStore.FAV, counts,
             isLocked = store::isLocked, onSelect = { category = it; jump++ }, onUnlock = { unlock = it }, width = 190.dp,
             onMove = { id, d -> Prefs.moveCategory("live", store.categories.value, id, d) },
+            onPreview = { category = it; previewed++ },
             onRight = {
                 // Into the guide: the playing channel if it's in view, otherwise the first channel.
                 val vis = listState.layoutInfo.visibleItemsInfo
