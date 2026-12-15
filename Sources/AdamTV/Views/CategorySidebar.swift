@@ -201,3 +201,29 @@ struct PinSheet: View {
         if !verify || settings.check(pin) { onPin?(pin); onDone(true) } else { wrong = true; pin = "" }
     }
 }
+
+/// Brief confirmation at the bottom of the screen (e.g. after a long-press adds a favourite).
+struct FavoriteToast: View {
+    @Binding var message: String?
+
+    var body: some View {
+        Group {
+            if let message {
+                Text(message)
+                    .font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                    .padding(.horizontal, 16).padding(.vertical, 10)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .overlay(Capsule().stroke(Theme.stroke))
+                    .shadow(color: .black.opacity(0.4), radius: 12, y: 6)
+                    .padding(.bottom, 28)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .task(id: message) {
+                        try? await Task.sleep(for: .seconds(1.8))
+                        withAnimation(.easeOut(duration: 0.2)) { self.message = nil }
+                    }
+            }
+        }
+        .animation(.snappy(duration: 0.25), value: message)
+        .allowsHitTesting(false)
+    }
+}

@@ -10,6 +10,7 @@ struct LiveView: View {
     @FocusState private var listFocused: Bool
     /// Keyboard cursor in the channel list (Return plays it). Lands on the first channel when a group is picked.
     @State private var cursor: String?
+    @State private var toast: String?
 
     var body: some View {
         let list = store.visible(favorites: library.favorites)
@@ -65,6 +66,7 @@ struct LiveView: View {
         }
         .onAppear { store.attachViewer() }
         .onDisappear { store.detachViewer() }
+        .overlay(alignment: .bottom) { FavoriteToast(message: $toast) }
     }
 
     // MARK: Header
@@ -142,11 +144,12 @@ struct LiveView: View {
                                 }
                             }
                             .onTapGesture { selection = ch.id; cursor = ch.id; listFocused = true }
+                            .onLongPressGesture(minimumDuration: 0.5) { toast = library.toggleFavoriteWithMessage(ch) }
                             .onHover { inside in if inside { store.hoverProbe(ch) } else { store.endHover() } }
                             .onAppear { store.loadEPG(ch) }
                             .contextMenu {
-                                Button(library.isFavorite(ch.id) ? "Remove from Favorites" : "Add to Favorites") {
-                                    library.toggleFavorite(ch.id)
+                                Button(library.isFavorite(ch.id) ? "Remove from Favourites" : "Add to Favourites") {
+                                    toast = library.toggleFavoriteWithMessage(ch)
                                 }
                             }
                     }
