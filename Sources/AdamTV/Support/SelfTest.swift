@@ -13,16 +13,21 @@ struct SelfTestView: View {
     @State private var full = false
 
     var body: some View {
-        GeometryReader { g in
-            ZStack {
-                Color.black
-                VideoSurface(player: player)
+        // Same as the Live TV Guide: a small preview, then a *different* full-screen view takes over
+        // the same player (the case that went black for Adam).
+        Group {
+            if full {
+                ZStack { Color.black; VideoSurface(player: player) }
+            } else {
+                VStack {
+                    ZStack { Color.black; VideoSurface(player: player) }
+                        .aspectRatio(16/9, contentMode: .fit).frame(height: 300)
+                    Spacer()
+                }
+                .padding(40)
             }
-            // Same pattern as Live TV: a 16:9 pane that becomes the whole screen.
-            .aspectRatio(full ? g.size.width / max(g.size.height, 1) : 16/9, contentMode: .fit)
-            .padding(full ? 0 : 40)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.gray.opacity(0.2))
         .ignoresSafeArea(.all, edges: full ? .all : [])
         .task { await run() }
