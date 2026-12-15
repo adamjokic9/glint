@@ -219,7 +219,7 @@ struct UpdateBanner: View {
                 bar {
                     Image(systemName: "arrow.down.circle.fill").font(.title3).foregroundStyle(Theme.gradient)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("AdamTV \(rel.version) is available").font(.system(size: 13, weight: .bold))
+                        Text("ATV \(rel.version) is available").font(.system(size: 13, weight: .bold))
                         Text("You have \(Updater.currentVersion).").font(.caption).foregroundStyle(Theme.textDim)
                     }
                     Spacer()
@@ -270,7 +270,7 @@ struct UpdateBanner: View {
         if let f = updater.lastFailure { return ("exclamationmark.triangle.fill", f, true) }
         switch updater.state {
         case .checking: return ("arrow.triangle.2.circlepath", "Checking for updates…", false)
-        case .upToDate: return ("checkmark.circle.fill", "AdamTV \(Updater.currentVersion) is up to date.", false)
+        case .upToDate: return ("checkmark.circle.fill", "ATV \(Updater.currentVersion) is up to date.", false)
         case .failed(let m): return ("exclamationmark.triangle.fill", m, true)
         default: return nil
         }

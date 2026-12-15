@@ -396,9 +396,9 @@ private struct PlayerPane: View {
             SettingRow(title: "Skip back") { menu($settings.seekBack, [(5, "5 s"), (10, "10 s"), (15, "15 s"), (30, "30 s")]) }
             SettingRow(title: "Skip forward", last: true) { menu($settings.seekForward, [(10, "10 s"), (15, "15 s"), (30, "30 s"), (60, "60 s")]) }
         }
-        SettingsCard(title: "External player", footer: "Hand streams to another app instead of AdamTV's player.") {
+        SettingsCard(title: "External player", footer: "Hand streams to another app instead of ATV's player.") {
             SettingRow(title: "Play with") {
-                menu($settings.externalPlayer, [("builtin", "AdamTV (built-in)")] + ExternalPlayer.options.map {
+                menu($settings.externalPlayer, [("builtin", "ATV (built-in)")] + ExternalPlayer.options.map {
                     ($0.id, $0.name + (ExternalPlayer.isInstalled($0.id) ? "" : " (not installed)"))
                 })
             }
@@ -420,7 +420,7 @@ private struct ParentalPane: View {
     var body: some View {
         SettingsCard(title: "PIN", footer: "Lock groups under Settings → Groups. Locked groups stay hidden from “All” until you enter the PIN.") {
             if settings.hasPIN {
-                SettingRow(title: "PIN is on", detail: settings.unlocked ? "Unlocked until AdamTV quits" : "Locked groups need the PIN") {
+                SettingRow(title: "PIN is on", detail: settings.unlocked ? "Unlocked until ATV quits" : "Locked groups need the PIN") {
                     HStack {
                         if settings.unlocked { Button("Lock now") { settings.unlocked = false } }
                         Button("Change") { mode = .verifyToChange }
@@ -482,7 +482,7 @@ private struct StoragePane: View {
                     done = "Quality data cleared."
                 }
             }
-            SettingRow(title: "Reset all settings", detail: "Keeps your playlists, favorites and history. AdamTV will quit.", last: true) {
+            SettingRow(title: "Reset all settings", detail: "Keeps your playlists, favorites and history. ATV will quit.", last: true) {
                 Button("Reset…", role: .destructive) { confirmReset = true }
                     .confirmationDialog("Reset all settings and quit?", isPresented: $confirmReset) {
                         Button("Reset and Quit", role: .destructive) { settings.resetAll() }
@@ -518,12 +518,12 @@ private struct AboutPane: View {
         HStack(spacing: 16) {
             Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 72, height: 72)
             VStack(alignment: .leading, spacing: 4) {
-                Text("AdamTV").font(.title2.weight(.heavy))
+                Text("ATV").font(.title2.weight(.heavy))
                 Text("Version \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev")")
                     .foregroundStyle(Theme.textDim)
             }
         }
-        SettingsCard(title: "Updates", footer: "Updates download from the AdamTV release page and install in place. The Fire Stick app gets the same releases.") {
+        SettingsCard(title: "Updates", footer: "Updates download from the ATV release page and install in place. The Fire Stick app gets the same releases.") {
             SettingRow(title: "Check for updates automatically") {
                 Toggle("", isOn: $settings.autoUpdateCheck).labelsHidden().toggleStyle(.switch)
             }

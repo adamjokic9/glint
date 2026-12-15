@@ -32,7 +32,7 @@ struct SelfTestView: View {
         var last = (w: 0, h: 0, light: 0.0)
         var draws = 0
         MPVVideoLayer.probe = { w, h, light in DispatchQueue.main.async { last = (w, h, light); draws += 1 } }
-        player.prop("image-display-duration", "inf")
+        player.prop("loop-file", "inf")
         player.loadRaw(path)
         try? await Task.sleep(for: .seconds(5))
         let windowed = last

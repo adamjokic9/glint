@@ -35,8 +35,11 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleName</key><string>AdamTV</string>
-  <key>CFBundleDisplayName</key><string>AdamTV</string>
+  <!-- Shown as "ATV" (menu bar, Dock, Finder, Launchpad). The file stays AdamTV.app and the
+       bundle id stays the same so updates, logins and favourites carry over. -->
+  <key>CFBundleName</key><string>ATV</string>
+  <key>CFBundleDisplayName</key><string>ATV</string>
+  <key>LSHasLocalizedDisplayName</key><true/>
   <!-- Kept from the old name so the saved login and favorites carry over. -->
   <key>CFBundleIdentifier</key><string>app.glint.iptv</string>
   <key>CFBundleExecutable</key><string>AdamTV</string>
@@ -55,6 +58,10 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </dict>
 </plist>
 PLIST
+
+# Localized display name so Finder and the Dock show "ATV" for AdamTV.app.
+mkdir -p "$APP/Contents/Resources/en.lproj"
+printf '"CFBundleDisplayName" = "ATV";\n"CFBundleName" = "ATV";\n' > "$APP/Contents/Resources/en.lproj/InfoPlist.strings"
 
 # Ad-hoc signature so macOS will run it (right-click > Open the first time).
 codesign --force --deep --sign - "$APP"

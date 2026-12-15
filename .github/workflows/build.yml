@@ -63,7 +63,15 @@ jobs:
         run: |
           # Plays the app icon through the real mpv video surface, goes full screen, and checks
           # the picture isn't black and covers the screen.
-          ADAMTV_SELFTEST="av://lavfi:testsrc2=size=1280x720:rate=30" dist/AdamTV.app/Contents/MacOS/AdamTV > selftest.log 2>&1 &
+          # A short bright test clip in raw YUV4MPEG (no encoder needed).
+          python3 -c "
+          import sys
+          w,h=320,180
+          out=open('test.y4m','wb'); out.write(b'YUV4MPEG2 W%d H%d F30:1 Ip A1:1 C420jpeg\\n'%(w,h))
+          for i in range(90):
+              out.write(b'FRAME\\n'); out.write(bytes([200])*(w*h)); out.write(bytes([90])*(w*h//4)); out.write(bytes([160])*(w*h//4))
+          "
+          ADAMTV_SELFTEST="$PWD/test.y4m" dist/AdamTV.app/Contents/MacOS/AdamTV > selftest.log 2>&1 &
           PID=$!
           for i in $(seq 1 60); do kill -0 $PID 2>/dev/null || break; sleep 1; done
           kill $PID 2>/dev/null || true
@@ -138,7 +146,7 @@ jobs:
           gh release create "v${VERSION}" dist/* \
             --repo "${UPDATE_REPO}" \
             --target "${{ github.sha }}" \
-            --title "AdamTV ${VERSION}" \
+            --title "ATV ${VERSION}" \
             --notes "${NOTES}
 
           **Mac:** download AdamTV-mac.zip, unzip, move AdamTV to Applications. After that, updates install from inside the app.
