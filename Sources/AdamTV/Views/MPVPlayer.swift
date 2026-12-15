@@ -98,7 +98,7 @@ final class MPVPlayer: ObservableObject {
         prop("user-agent", st.userAgent.isEmpty ? "AdamTV/1.0" : st.userAgent)
     }
 
-    private func prop(_ name: String, _ value: String) { mpv_set_property_string(handle, name, value) }
+    func prop(_ name: String, _ value: String) { mpv_set_property_string(handle, name, value) }
 
     func load(_ url: URL, start: Double = 0) {
         applySettings()
@@ -306,6 +306,8 @@ final class MPVGLView: NSView {
 }
 
 final class MPVVideoLayer: CAOpenGLLayer {
+    /// Self-test hook (CI only): reports the drawn size in pixels and the average brightness (0...1).
+    nonisolated(unsafe) static var probe: ((Int, Int, Double) -> Void)?
     fileprivate(set) var renderCtx: OpaquePointer?
     private let pixelFormat: CGLPixelFormatObj
     private let glContext: CGLContextObj
@@ -376,6 +378,17 @@ final class MPVVideoLayer: CAOpenGLLayer {
                     ]
                     mpv_render_context_render(renderCtx, &params)
                 }
+            }
+            if let probe = Self.probe {
+                // Sample a 3x3 grid of pixels across the frame.
+                var sum = 0.0
+                for gx in 1...3 { for gy in 1...3 {
+                    var px = [UInt8](repeating: 0, count: 4)
+                    glReadPixels(viewport[2] * GLint(gx) / 4, viewport[3] * GLint(gy) / 4, 1, 1,
+                                 GLenum(GL_RGBA), GLenum(GL_UNSIGNED_BYTE), &px)
+                    sum += (Double(px[0]) + Double(px[1]) + Double(px[2])) / (3 * 255)
+                } }
+                probe(Int(viewport[2]), Int(viewport[3]), sum / 9)
             }
         }
         glFlush()

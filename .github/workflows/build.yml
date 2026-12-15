@@ -58,6 +58,17 @@ jobs:
           sleep 10
           if kill -0 $PID 2>/dev/null; then echo "AdamTV is running"; kill $PID; else echo "AdamTV exited early"; cat launch.log; exit 1; fi
 
+      - name: Video test (windowed and full screen)
+        run: |
+          # Plays the app icon through the real mpv video surface, goes full screen, and checks
+          # the picture isn't black and covers the screen.
+          ADAMTV_SELFTEST="$PWD/assets/AppIcon.png" dist/AdamTV.app/Contents/MacOS/AdamTV > selftest.log 2>&1 &
+          PID=$!
+          for i in $(seq 1 60); do kill -0 $PID 2>/dev/null || break; sleep 1; done
+          kill $PID 2>/dev/null || true
+          cat selftest.log | grep SELFTEST || cat selftest.log
+          grep -q "SELFTEST PASS" selftest.log
+
       - run: mv dist/AdamTV.zip dist/AdamTV-mac.zip
 
       - uses: actions/upload-artifact@v5
