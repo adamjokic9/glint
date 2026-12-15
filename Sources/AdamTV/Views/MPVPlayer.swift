@@ -111,6 +111,14 @@ final class MPVPlayer: ObservableObject {
         setFlag("pause", false)
     }
 
+    /// Loads anything mpv understands (used by the CI video test with a generated pattern).
+    func loadRaw(_ target: String) {
+        applySettings()
+        error = nil
+        command("loadfile", [target, "replace"])
+        setFlag("pause", false)
+    }
+
     func stop() { command("stop", []) ; playing = false }
     func togglePause() { setFlag("pause", !paused) }
     func seek(to seconds: Double) { command("seek", [String(seconds), "absolute"]) }
