@@ -176,6 +176,8 @@ fun CategorySidebar(
     width: Dp = 210.dp,
     /** Long-press a group, then ▲▼ to move it, OK or Back to finish. */
     onMove: ((String, Int) -> Unit)? = null,
+    /** ▶ from a group: move into the content (first channel / poster). Return true if handled. */
+    onRight: (() -> Boolean)? = null,
 ) {
     val state = rememberLazyListState()
     var moving by remember { mutableStateOf<String?>(null) }
@@ -184,6 +186,9 @@ fun CategorySidebar(
     // Groups always stay visible (Adam's choice); only the main menu shrinks.
     val open = true
     val entry = LocalGroupEntry.current
+    val right = Modifier.onPreviewKeyEvent { e ->
+        e.type == KeyEventType.KeyDown && e.key == Key.DirectionRight && moving == null && onRight?.invoke() == true
+    }
     Column(
         modifier.width(width).fillMaxHeight().card(radius = 20.dp)
             .padding(vertical = 12.dp)
@@ -193,18 +198,18 @@ fun CategorySidebar(
         LazyColumn(state = state, contentPadding = PaddingValues(horizontal = if (open) 8.dp else 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             item(key = allId) {
                 GroupRow("All", selected == allId, null, false, compact = !open,
-                    modifier = if (selected == allId && entry != null) Modifier.focusRequester(entry) else Modifier) { onSelect(allId) }
+                    modifier = right.then(if (selected == allId && entry != null) Modifier.focusRequester(entry) else Modifier)) { onSelect(allId) }
             }
             if (favId != null) item(key = favId) {
                 GroupRow("Favorites", selected == favId, null, false, star = true, compact = !open,
-                    modifier = if (selected == favId && entry != null) Modifier.focusRequester(entry) else Modifier) { onSelect(favId) }
+                    modifier = right.then(if (selected == favId && entry != null) Modifier.focusRequester(entry) else Modifier)) { onSelect(favId) }
             }
             items(categories, key = { it.id }) { c ->
                 val locked = isLocked(c)
                 val isMoving = moving == c.id
                 GroupRow(
                     c.name, selected == c.id, counts?.get(c.id), locked, moving = isMoving, compact = !open,
-                    modifier = (if (selected == c.id && entry != null) Modifier.focusRequester(entry) else Modifier).onPreviewKeyEvent { e ->
+                    modifier = right.then(if (selected == c.id && entry != null) Modifier.focusRequester(entry) else Modifier).onPreviewKeyEvent { e ->
                         if (!isMoving || e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                         val d = when (e.key) { Key.DirectionUp -> -1; Key.DirectionDown -> 1; else -> 0 }
                         if (d == 0) return@onPreviewKeyEvent false

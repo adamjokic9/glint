@@ -128,6 +128,16 @@ fun LiveGuide(
             "Groups", store.visibleCategories(), category, LiveStore.ALL, LiveStore.FAV, counts,
             isLocked = store::isLocked, onSelect = { category = it; jump++ }, onUnlock = { unlock = it }, width = 190.dp,
             onMove = { id, d -> Prefs.moveCategory("live", store.categories.value, id, d) },
+            onRight = {
+                // Into the guide: the playing channel if it's in view, otherwise the first channel.
+                val vis = listState.layoutInfo.visibleItemsInfo
+                when {
+                    list.isEmpty() -> false
+                    vis.any { it.key == store.current.value?.id } -> runCatching { currentFr.requestFocus() }.isSuccess
+                    vis.any { it.key == list.first().id } -> runCatching { firstFr.requestFocus() }.isSuccess
+                    else -> { jump++; true }   // scrolls to the top, then focuses the first channel
+                }
+            },
         )
         Column(Modifier.weight(1f).fillMaxHeight()) {
             if (mode is GuideMode.Pick) {
