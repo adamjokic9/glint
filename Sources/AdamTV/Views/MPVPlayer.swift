@@ -22,6 +22,15 @@ final class MPVPlayer: ObservableObject {
     private let queue = DispatchQueue(label: "glint.mpv.events")
     weak var renderView: MPVGLView?
 
+    /// The one video view for this player. It's moved between screens (preview, full screen)
+    /// instead of being rebuilt: tearing down mpv's render context mid-stream turns video off,
+    /// which is what left full screen black.
+    @MainActor lazy var videoView: MPVGLView = {
+        let v = MPVGLView(frame: .zero)
+        v.attach(to: self)
+        return v
+    }()
+
     init() {
         handle = mpv_create()
         opt("vo", "libmpv")
@@ -466,17 +475,49 @@ final class MPVVideoLayer: CAOpenGLLayer {
 struct VideoSurface: NSViewRepresentable {
     let player: MPVPlayer
 
-    func makeNSView(context: Context) -> MPVGLView {
-        let v = MPVGLView(frame: .zero)
-        v.attach(to: player)
-        return v
+    func makeNSView(context: Context) -> VideoHost {
+        let host = VideoHost()
+        host.show(player.videoView)
+        return host
     }
 
-    func updateNSView(_ v: MPVGLView, context: Context) {
-        if v.player !== player { v.attach(to: player) }
+    func updateNSView(_ host: VideoHost, context: Context) {
+        if host.hosted !== player.videoView || player.videoView.superview !== host { host.show(player.videoView) }
     }
 
-    static func dismantleNSView(_ v: MPVGLView, coordinator: ()) {
-        v.freeRenderContext()
+    static func dismantleNSView(_ host: VideoHost, coordinator: ()) {
+        // Only let go if the video hasn't already moved on to the next screen.
+        if let v = host.hosted, v.superview === host { v.removeFromSuperview() }
+    }
+}
+
+/// Holds a player's video view and keeps it filling this space.
+final class VideoHost: NSView {
+    private(set) weak var hosted: MPVGLView?
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.backgroundColor = NSColor.black.cgColor
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isOpaque: Bool { true }
+
+    func show(_ v: MPVGLView) {
+        hosted = v
+        if v.superview !== self {
+            v.removeFromSuperview()
+            addSubview(v)
+        }
+        v.frame = bounds
+        v.autoresizingMask = [.width, .height]
+        v.videoLayer.setNeedsDisplay()
+    }
+
+    override func layout() {
+        super.layout()
+        if let v = hosted, v.superview === self { v.frame = bounds }
     }
 }
