@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -70,6 +72,9 @@ import app.adamtv.tv.data.seriesStore
 import app.adamtv.tv.player.PlayerHost
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+/** Width of the retracted left menu. */
+private val RAIL_SLIM = 48.dp
 
 enum class Section(val label: String, val icon: ImageVector, val pref: String) {
     Home("Home", Icons.Filled.Home, "home"),
@@ -185,48 +190,9 @@ private fun MainScreen(account: Account) {
     }
 
     GlowBackground {
-        Column(Modifier.fillMaxSize()) {
-            // Tabs across the top: logo, sections, clock.
-            Row(
-                Modifier.fillMaxWidth().height(50.dp).padding(horizontal = 22.dp)
-                    .onFocusChanged { tabsFocused = it.hasFocus }
-                    .holdBack {
-                        // Hold Back on the tabs while in the Live TV Guide: preview channel to full screen.
-                        val ch = live.current.value
-                        if (section != Section.Live || ch == null) false
-                        else { fullscreen = live.list(LiveStore.ALL, ""); true }
-                    },
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Row(Modifier.width(150.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Image(painterResource(R.mipmap.ic_launcher), null, Modifier.size(26.dp).clip(RoundedCornerShape(7.dp)))
-                    SpacerW(8.dp)
-                    T("ATV", size = 13.sp, weight = FontWeight.Bold)
-                }
-                Row(Modifier.weight(1f), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                    for (s in Section.entries) {
-                        val on = s == section
-                        Focusable({ section = s }, Modifier.onPreviewKeyEvent { e ->
-                            // ▼ from the chosen tab goes straight to the groups sidebar.
-                            if (e.type == KeyEventType.KeyDown && e.key == Key.DirectionDown && s == section &&
-                                (s == Section.Live || s == Section.Movies || s == Section.Series || s == Section.Sports)
-                            ) runCatching { groupEntry.requestFocus() }.isSuccess else false
-                        }.padding(horizontal = 2.dp).focusRequester(railFocus[s]!!), radius = 50.dp, solidFocus = true) { f ->
-                            Row(
-                                Modifier.then(if (on && !f) Modifier.background(C.surfaceHigh) else Modifier)
-                                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Icon(s.icon, tint = if (f) C.bg else if (on) C.text else C.dim, size = 15.dp)
-                                SpacerW(6.dp)
-                                T(s.label, size = 12.sp, weight = if (on) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (f) C.bg else if (on) C.text else C.dim)
-                            }
-                        }
-                    }
-                }
-                Row(Modifier.width(150.dp), horizontalArrangement = Arrangement.End) { Clock() }
-            }
+        Box(Modifier.fillMaxSize()) {
+          // Content sits right of the slim rail; the rail opens over it only while it has focus.
+          Column(Modifier.fillMaxSize().padding(start = RAIL_SLIM)) {
             Updater.available.value?.let { u -> UpdateBanner(u.version) { Updater.start(ctx, u) } }
             Box(Modifier.weight(1f)) {
                 androidx.compose.runtime.CompositionLocalProvider(LocalGroupEntry provides groupEntry) {
@@ -248,6 +214,58 @@ private fun MainScreen(account: Account) {
                 }
                 }
             }
+          }
+          // Low-profile menu on the left: icons only, opening with labels while focused and
+          // retracting again as soon as you move into a section (picking a group, a movie...).
+          val railW by androidx.compose.animation.core.animateDpAsState(if (tabsFocused) 176.dp else RAIL_SLIM, label = "rail")
+          Column(
+              Modifier.width(railW).fillMaxHeight()
+                  .background(if (tabsFocused) Brush.horizontalGradient(listOf(C.bg, C.bg.copy(alpha = 0.97f)))
+                      else Brush.horizontalGradient(listOf(C.bg.copy(alpha = 0.55f), Color.Transparent)))
+                  .onFocusChanged { tabsFocused = it.hasFocus }
+                  .holdBack {
+                      // Hold Back on the menu while in the Live TV Guide: preview channel to full screen.
+                      val ch = live.current.value
+                      if (section != Section.Live || ch == null) false
+                      else { fullscreen = live.list(LiveStore.ALL, ""); true }
+                  }
+                  .padding(horizontal = 6.dp, vertical = 12.dp),
+              verticalArrangement = Arrangement.spacedBy(4.dp),
+          ) {
+              Row(Modifier.padding(start = 5.dp, bottom = 10.dp).height(30.dp), verticalAlignment = Alignment.CenterVertically) {
+                  Image(painterResource(R.mipmap.ic_launcher), null, Modifier.size(28.dp).clip(RoundedCornerShape(8.dp)))
+                  if (tabsFocused) { SpacerW(10.dp); T("ATV", size = 14.sp, weight = FontWeight.Bold) }
+              }
+              for (s in Section.entries) {
+                  val on = s == section
+                  val hasGroups = s == Section.Live || s == Section.Movies || s == Section.Series || s == Section.Sports
+                  Focusable({
+                      section = s
+                      // Picking a section with groups goes straight to its groups, and the menu retracts.
+                      if (hasGroups) scope.launch { delay(180); runCatching { groupEntry.requestFocus() } }
+                  }, Modifier.onPreviewKeyEvent { e ->
+                      // ▶ from the chosen section goes straight to the groups sidebar.
+                      if (e.type == KeyEventType.KeyDown && e.key == Key.DirectionRight && on && hasGroups)
+                          runCatching { groupEntry.requestFocus() }.isSuccess else false
+                  }.fillMaxWidth().height(38.dp).focusRequester(railFocus[s]!!), radius = 10.dp, solidFocus = true) { f ->
+                      Row(
+                          Modifier.fillMaxSize().then(if (on && !f) Modifier.background(C.surfaceHigh) else Modifier).padding(start = 10.dp),
+                          verticalAlignment = Alignment.CenterVertically,
+                      ) {
+                          Icon(s.icon, tint = if (f) C.bg else if (on) C.text else C.dim, size = 18.dp)
+                          if (tabsFocused) {
+                              SpacerW(12.dp)
+                              T(s.label, size = 13.sp, weight = if (on) FontWeight.Bold else FontWeight.Medium,
+                                  color = if (f) C.bg else if (on) C.text else C.dim, maxLines = 1)
+                          }
+                      }
+                  }
+              }
+              if (tabsFocused) {
+                  Spacer(Modifier.weight(1f))
+                  Box(Modifier.padding(start = 10.dp)) { Clock() }
+              }
+          }
         }
     }
 

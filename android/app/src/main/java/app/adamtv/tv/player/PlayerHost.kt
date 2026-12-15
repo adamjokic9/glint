@@ -144,6 +144,21 @@ object PlayerHost {
         p.playWhenReady = true
     }
 
+    /**
+     * A live stream that was already playing on another view has just moved to a new one. Restart it
+     * so the decoder is rebuilt on the new surface; many Fire TV decoders freeze the picture otherwise.
+     * Does nothing while a stream is still starting (that one already opens on the current surface).
+     */
+    fun restartLiveOnNewSurface() {
+        val p = _player ?: return
+        val url = currentUrl.value ?: return
+        if (!isLive || p.playbackState != Player.STATE_READY) return
+        p.stop()
+        p.setMediaItem(item(url, true))
+        p.prepare()
+        p.playWhenReady = true
+    }
+
     fun stop() {
         currentUrl.value = null
         main.removeCallbacksAndMessages(null)

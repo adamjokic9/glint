@@ -43,15 +43,17 @@ struct MainView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            if !(live.fullScreen && section == .live) {
-                topBar.id(settings.palette)
-            }
+        let showRail = !(live.fullScreen && section == .live)
+        ZStack(alignment: .leading) {
             content
             // New colours redraw everything (Settings keeps its own state while you pick them).
             .id(section == .settings ? Palette.standard : settings.palette)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(.leading, showRail ? Self.railSlim : 0)
             .ignoresSafeArea(.all, edges: live.fullScreen ? .all : [])
+            if showRail {
+                rail.id(settings.palette)
+            }
         }
         .background(GlowBackground().id(settings.palette))
         .overlay {
@@ -132,46 +134,81 @@ struct MainView: View {
         }
     }
 
-    /// Tabs across the top: logo on the left, sections in the middle, server ping and clock on the right.
-    private var topBar: some View {
-        HStack(spacing: 0) {
+    static let railSlim: CGFloat = 58
+    @State private var railOpen = false
+
+    /// Low-profile menu down the left: icons only, opening over the content (with labels, ping and
+    /// clock) while the pointer is on it, and retracting as soon as you pick a section or move away.
+    private var rail: some View {
+        VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 10) {
                 Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 30, height: 30)
-                Text("ATV").font(.system(size: 15, weight: .heavy)).tracking(4)
+                if railOpen { Text("ATV").font(.system(size: 15, weight: .heavy)).tracking(4).fixedSize() }
             }
-            .frame(width: 200, alignment: .leading)
-            Spacer(minLength: 0)
-            HStack(spacing: 6) {
-                ForEach(AppSection.allCases) { s in
-                    let on = section == s
-                    Button { withAnimation(.snappy(duration: 0.2)) { section = s } } label: {
-                        VStack(spacing: 5) {
-                            Text(s.rawValue)
-                                .font(.system(size: 14, weight: on ? .bold : .medium))
-                                .foregroundStyle(on ? Theme.text : Theme.textDim)
+            .padding(.leading, 4).padding(.top, 14).padding(.bottom, 16)
+            ForEach(AppSection.allCases) { s in
+                let on = section == s
+                Button {
+                    withAnimation(.snappy(duration: 0.2)) { section = s; railOpen = false }
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: s.icon)
+                            .font(.system(size: 15, weight: on ? .semibold : .regular))
+                            .frame(width: 22)
+                        if railOpen {
+                            Text(s.rawValue).font(.system(size: 13, weight: on ? .bold : .medium))
                                 .lineLimit(1).fixedSize()
-                            Capsule().fill(on ? AnyShapeStyle(Theme.gradient) : AnyShapeStyle(Color.clear))
-                                .frame(width: 26, height: 3)
                         }
-                        .padding(.horizontal, 10).padding(.top, 8)
-                        .contentShape(Rectangle())
+                        Spacer(minLength: 0)
                     }
-                    .buttonStyle(.plain)
-                    .help(s.rawValue)
-                    .keyboardShortcut(KeyEquivalent(Character(String(AppSection.allCases.firstIndex(of: s)! + 1))), modifiers: .command)
+                    .foregroundStyle(on ? Theme.text : Theme.textDim)
+                    .padding(.horizontal, 9).frame(height: 36)
+                    .background {
+                        if on {
+                            RoundedRectangle(cornerRadius: 10).fill(Theme.surfaceHigh)
+                                .overlay(alignment: .leading) {
+                                    Capsule().fill(Theme.gradient).frame(width: 3, height: 16).offset(x: -1)
+                                }
+                        }
+                    }
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .help(s.rawValue)
+                .keyboardShortcut(KeyEquivalent(Character(String(AppSection.allCases.firstIndex(of: s)! + 1))), modifiers: .command)
             }
             Spacer(minLength: 0)
-            HStack(spacing: 12) {
-                if let ms = live.serverPing { PingPill(ms: ms) }
-                TimelineView(.everyMinute) { ctx in
-                    Text(Fmt.time(ctx.date)).font(.system(size: 15, weight: .bold).monospacedDigit())
+            VStack(alignment: .leading, spacing: 8) {
+                if let ms = live.serverPing {
+                    if railOpen { PingPill(ms: ms) } else {
+                        Circle().fill(PingBadge.color(ms)).frame(width: 7, height: 7).padding(.leading, 16)
+                            .help(ms < 0 ? "Server offline" : "Server \(Int(ms)) ms")
+                    }
                 }
+                TimelineView(.everyMinute) { ctx in
+                    Text(Fmt.time(ctx.date))
+                        .font(.system(size: railOpen ? 15 : 10, weight: .bold).monospacedDigit())
+                        .foregroundStyle(railOpen ? Theme.text : Theme.textDim)
+                        .lineLimit(1).fixedSize()
+                }
+                .padding(.leading, railOpen ? 4 : 0)
             }
-            .frame(width: 200, alignment: .trailing)
+            .padding(.bottom, 14)
         }
-        .padding(.horizontal, 28)
-        .frame(height: 56)
+        .padding(.horizontal, 8)
+        .frame(width: railOpen ? 200 : Self.railSlim, alignment: .leading)
+        .frame(maxHeight: .infinity)
+        .background {
+            if railOpen {
+                Rectangle().fill(Theme.background.opacity(0.97))
+                    .shadow(color: .black.opacity(0.35), radius: 18, x: 6)
+            } else {
+                LinearGradient(colors: [Theme.background.opacity(0.6), .clear], startPoint: .leading, endPoint: .trailing)
+            }
+        }
+        .clipped()
+        .contentShape(Rectangle())
+        .onHover { h in withAnimation(.snappy(duration: 0.18)) { railOpen = h } }
     }
 }
 

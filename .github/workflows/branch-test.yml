@@ -1,0 +1,115 @@
+name: Branch test Build and release AdamTV
+
+# One push to main builds the Mac app and the Fire Stick app and publishes them together
+# as a single versioned release. Both apps check that release feed for updates.
+#
+# Optional settings (repo Settings > Secrets and variables > Actions):
+#   vars.RELEASE_REPO      owner/name to publish to (default: this repo)
+#   secrets.RELEASE_TOKEN  token that can write releases there (only needed if RELEASE_REPO is another repo)
+#   secrets.ANDROID_KEYSTORE_B64 / ANDROID_KEYSTORE_PASSWORD / ANDROID_KEY_ALIAS / ANDROID_KEY_PASSWORD
+
+on:
+  push:
+    branches: [claude/project-thread-m1b1d4]
+
+jobs:
+  # Blocks every build and release if anything that looks like an Xtream login,
+  # stream URL with credentials, keystore or secrets file is anywhere in git history.
+  secret-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Scan full history with gitleaks
+        run: |
+          curl -sSfL -o gl.tgz https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  gl.tgz" | sha256sum -c -
+          tar -xzf gl.tgz gitleaks
+          ./gitleaks git --config .gitleaks.toml --redact --no-banner --verbose .
+
+  mac:
+    needs: secret-scan
+    if: inputs.platforms != 'firestick'
+    # GitHub's Mac runner pools take turns being short on capacity (queued jobs get cancelled
+    # unstarted). Either pool builds the same universal app; switch here or set vars.MAC_RUNNER.
+    runs-on: ${{ vars.MAC_RUNNER || 'macos-15-intel' }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Build AdamTV.app
+        env:
+          BUILD: ${{ github.run_number }}
+        run: bash scripts/bundle.sh
+
+      - name: Launch test
+        run: |
+          xattr -cr dist/AdamTV.app
+          codesign --verify --deep --strict --verbose=2 dist/AdamTV.app
+          dist/AdamTV.app/Contents/MacOS/AdamTV > launch.log 2>&1 &
+          PID=$!
+          sleep 10
+          if kill -0 $PID 2>/dev/null; then echo "AdamTV is running"; kill $PID; else echo "AdamTV exited early"; cat launch.log; exit 1; fi
+
+      - name: Video test (windowed and full screen)
+        continue-on-error: true   # informational while the test media is sorted out; never blocks a release
+        run: |
+          # Plays a test clip through the real mpv video surface, goes full screen, and checks
+          # the picture isn't black and covers the screen.
+          # A short test clip in MPEG-TS/H.264, like an IPTV stream (ffmpeg from the imageio-ffmpeg wheel).
+          python3 -m venv "$RUNNER_TEMP/ff" && "$RUNNER_TEMP/ff/bin/pip" install --quiet imageio-ffmpeg
+          FF=$("$RUNNER_TEMP/ff/bin/python" -c "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())")
+          "$FF" -loglevel error -f lavfi -i testsrc2=size=1280x720:rate=30 -t 5 -c:v libx264 -pix_fmt yuv420p -f mpegts test.ts
+          ADAMTV_SELFTEST="$PWD/test.ts" dist/AdamTV.app/Contents/MacOS/AdamTV > selftest.log 2>&1 &
+          PID=$!
+          for i in $(seq 1 90); do kill -0 $PID 2>/dev/null || break; sleep 1; done
+          kill $PID 2>/dev/null || true
+          cat selftest.log | grep SELFTEST || cat selftest.log
+          grep -q "SELFTEST PASS" selftest.log
+
+      - run: mv dist/AdamTV.zip dist/AdamTV-mac.zip
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: mac
+          path: dist/AdamTV-mac.zip
+
+  android:
+    needs: secret-scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Is there an Android app yet?
+        id: has
+        run: |
+          if [ -f android/gradlew ]; then echo "yes=true" >> "$GITHUB_OUTPUT"; else echo "yes=false" >> "$GITHUB_OUTPUT"; fi
+
+      - if: steps.has.outputs.yes == 'true'
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle   # fewer Maven Central downloads (avoids HTTP 429 rate limits)
+
+      - name: Build Fire Stick APK
+        if: steps.has.outputs.yes == 'true'
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleRelease \
+            -PversionCode=${{ github.run_number }} \
+            -PversionName=${{ env.VERSION }} \
+            -PupdateRepo=${{ env.UPDATE_REPO }}
+
+      - if: steps.has.outputs.yes == 'true'
+        uses: actions/upload-artifact@v5
+        with:
+          name: android
+          path: android/app/build/outputs/apk/release/AdamTV-firestick.apk
+

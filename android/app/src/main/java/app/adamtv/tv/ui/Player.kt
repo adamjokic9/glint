@@ -68,9 +68,13 @@ import app.adamtv.tv.data.Prefs
 import app.adamtv.tv.player.PlayerHost
 import kotlinx.coroutines.delay
 
-/** Shows whatever PlayerHost is playing. */
+/**
+ * Shows whatever PlayerHost is playing. [handoff]: this view takes over a live stream that was
+ * already showing on another view (preview <-> full screen). Fire TV decoders often can't move to a
+ * new surface mid-stream (picture freezes, sound carries on), so the stream restarts on this one.
+ */
 @Composable
-fun PlayerSurface(modifier: Modifier = Modifier, player: androidx.media3.common.Player? = null) {
+fun PlayerSurface(modifier: Modifier = Modifier, player: androidx.media3.common.Player? = null, handoff: Boolean = false) {
     val target = player ?: PlayerHost.player
     val resize = when (Prefs.aspect) {
         "fill" -> AspectRatioFrameLayout.RESIZE_MODE_FILL
@@ -87,6 +91,11 @@ fun PlayerSurface(modifier: Modifier = Modifier, player: androidx.media3.common.
                 isFocusableInTouchMode = false
                 layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
                 this.player = target
+                if (handoff) (videoSurfaceView as? android.view.SurfaceView)?.holder?.addCallback(object : android.view.SurfaceHolder.Callback {
+                    override fun surfaceCreated(h: android.view.SurfaceHolder) { postDelayed({ PlayerHost.restartLiveOnNewSurface() }, 120) }
+                    override fun surfaceChanged(h: android.view.SurfaceHolder, f: Int, w: Int, ht: Int) {}
+                    override fun surfaceDestroyed(h: android.view.SurfaceHolder) {}
+                })
             }
         },
         update = { it.resizeMode = resize; if (it.player !== target) it.player = target },
@@ -204,7 +213,7 @@ private fun LiveFullscreenBody(store: LiveStore, list: List<Channel>, onMultivie
             }
             .focusRequester(fr).focusable()
     ) {
-        PlayerSurface(Modifier.fillMaxSize())
+        PlayerSurface(Modifier.fillMaxSize(), handoff = true)
         StatusOverlay()
         if (listOpen) ChannelPanel(store, panelList, panelName, cursor)
         else if ((showInfo || controls) && ch != null) LiveInfoBar(store, ch, controls, multiFr, onMultiview,
