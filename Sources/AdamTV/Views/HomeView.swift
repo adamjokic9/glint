@@ -50,7 +50,7 @@ struct HomeView: View {
         let history = library.history
         let continuing = history.filter(\.inProgress)
         let channels = history.filter { $0.kind == .live }
-        let hero = continuing.first ?? history.first { $0.kind != .live }
+        let hero = continuing.first ?? history.first(where: { $0.kind != .live })
 
         ZStack(alignment: .topLeading) {
             if let hero {
