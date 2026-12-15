@@ -127,7 +127,13 @@ fun LiveGuide(
     }
     if (pick) LaunchedEffect(Unit) { delay(120); runCatching { (if (list.any { it.id == current?.id }) currentFr else firstFr).requestFocus() } }
 
-    Row(Modifier.fillMaxSize().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    // Hold Back: the channel in the preview goes back to full screen.
+    val holdBack = if (pick) Modifier else Modifier.holdBack {
+        val ch = store.current.value ?: return@holdBack false
+        onFullscreen(if (list.any { it.id == ch.id }) list else store.list(LiveStore.ALL, ""))
+        true
+    }
+    Row(Modifier.fillMaxSize().then(holdBack).padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         CategorySidebar(
             "Groups", store.visibleCategories(), category, LiveStore.ALL, LiveStore.FAV, counts,
             isLocked = store::isLocked, onSelect = { category = it; jump++ }, onUnlock = { unlock = it }, width = 190.dp,

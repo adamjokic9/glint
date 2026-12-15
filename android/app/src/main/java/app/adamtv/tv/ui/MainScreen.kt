@@ -179,6 +179,12 @@ private fun MainScreen(account: Account) {
             Column(
                 Modifier.padding(12.dp).width(railW).fillMaxHeight().card(radius = 24.dp)
                     .onFocusChanged { railFocused = it.hasFocus }
+                    .holdBack {
+                        // Hold Back on the menu while in the Live TV Guide: preview channel to full screen.
+                        val ch = live.current.value
+                        if (section != Section.Live || ch == null) false
+                        else { fullscreen = live.list(LiveStore.ALL, ""); true }
+                    }
                     .padding(vertical = 14.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(8.dp),
