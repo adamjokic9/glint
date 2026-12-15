@@ -122,6 +122,9 @@ jobs:
 
   publish:
     needs: [secret-scan, mac, android]
+    # Releases are on hold at Adam's request (waiting for the redesign). Pushes still build and test;
+    # to publish, run this workflow by hand (Actions > Build and release AdamTV > Run workflow).
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
