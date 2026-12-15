@@ -314,17 +314,33 @@ struct SeriesDetail: View {
 
     var body: some View {
         let seasons = (info?.seasons.keys.sorted()) ?? []
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                Button(action: onBack) { Label("Series", systemImage: "chevron.left") }
-                    .buttonStyle(.plain).foregroundStyle(Theme.accent)
-                    .keyboardShortcut(.cancelAction)
-                HStack(alignment: .top, spacing: 24) {
-                    RemoteImage(url: series.cover, maxPixel: 400, contentMode: .fill)
-                        .frame(width: 180, height: 270).clipShape(RoundedRectangle(cornerRadius: 12))
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text(series.name).font(.largeTitle.weight(.semibold))
-                        if !series.plot.isEmpty { Text(series.plot).foregroundStyle(Theme.textDim).lineLimit(6) }
+        let episodes = info?.seasons[season] ?? []
+        ZStack(alignment: .top) {
+            Backdrop(backdrop: info?.backdrops.first ?? "", poster: series.cover)
+                .frame(height: 540)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    Button(action: onBack) { Label("Series", systemImage: "chevron.left") }
+                        .buttonStyle(.plain).foregroundStyle(Theme.accent)
+                        .keyboardShortcut(.cancelAction)
+                    Text(series.name).font(.system(size: 48, weight: .heavy)).tracking(-0.8).lineLimit(2)
+                        .frame(maxWidth: 640, alignment: .leading)
+                    Text(metaLine(seasons.count)).font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.text.opacity(0.75))
+                    if !series.plot.isEmpty {
+                        Text(series.plot).font(.system(size: 14)).foregroundStyle(Theme.text.opacity(0.7)).lineLimit(4)
+                            .frame(maxWidth: 560, alignment: .leading)
+                    }
+                    HStack(spacing: 10) {
+                        if let next = nextEpisode() {
+                            Button { play(next.0) } label: {
+                                Label("\(next.1 ? "Resume" : "Play") S\(next.0.season) E\(next.0.episodeNum)", systemImage: "play.fill")
+                                    .font(.system(size: 14, weight: .bold))
+                                    .padding(.horizontal, 22).frame(height: 42)
+                                    .background(Theme.gradient, in: Capsule())
+                                    .shadow(color: Theme.violet.opacity(0.45), radius: 12, y: 6)
+                            }
+                            .buttonStyle(.plain)
+                        }
                         if seasons.count > 1 {
                             Picker("", selection: $season) {
                                 ForEach(seasons, id: \.self) { n in
@@ -334,43 +350,95 @@ struct SeriesDetail: View {
                             .pickerStyle(.menu)
                             .labelsHidden()
                             .fixedSize()
-                            .padding(.top, 6)
                         } else if let only = seasons.first {
-                            Text("Season \(only)").font(.headline).foregroundStyle(Theme.textDim).padding(.top, 6)
+                            Text("Season \(only)").font(.headline).foregroundStyle(Theme.textDim)
                         }
                     }
-                }
-                if info == nil { ProgressView() }
-                ForEach(info?.seasons[season] ?? []) { ep in
-                    let key = "ep." + ep.id
-                    Button {
-                        if ExternalPlayer.openIfPreferred(api.episodeURL(ep)) { return }
-                        playback.request = PlayRequest(url: api.episodeURL(ep), item: HistoryItem(
-                            kind: .episode, streamId: ep.id, ext: ep.container, title: series.name,
-                            subtitle: "S\(ep.season) E\(ep.episodeNum) · \(ep.shortTitle)", image: series.cover))
-                    } label: {
-                        HStack(spacing: 14) {
-                            Text("\(ep.episodeNum)").font(.title3.monospacedDigit()).foregroundStyle(Theme.textDim).frame(width: 34)
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(ep.shortTitle).font(.headline).lineLimit(1)
-                                if !ep.plot.isEmpty { Text(ep.plot).font(.caption).foregroundStyle(Theme.textDim).lineLimit(2) }
-                            }
-                            Spacer()
-                            if library.resumePosition(key) > 0 { Text("Resume").font(.caption).foregroundStyle(Theme.accent) }
-                            Image(systemName: "play.fill").foregroundStyle(Theme.accent)
+                    .padding(.top, 8)
+                    if info == nil { ProgressView().padding(.top, 20) }
+                    LazyVStack(spacing: 8) {
+                        ForEach(episodes) { ep in
+                            Button { play(ep) } label: { episodeRow(ep) }
+                                .buttonStyle(.plain)
                         }
-                        .padding(14)
-                        .card(radius: 14)
-                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .padding(.top, 18)
                 }
+                .padding(.horizontal, 36).padding(.top, 20).padding(.bottom, 28)
             }
-            .padding(24).padding(.top, 10)
         }
         .task {
             info = try? await api.seriesInfo(series.id)
-            if let first = info?.seasons.keys.sorted().first { season = first }
+            if let next = nextEpisode() { season = next.0.season }
+            else if let first = info?.seasons.keys.sorted().first { season = first }
         }
+    }
+
+    private func metaLine(_ seasonCount: Int) -> String {
+        var parts: [String] = []
+        if series.year > 0 { parts.append(String(series.year)) }
+        if let g = info?.genre, !g.isEmpty { parts.append(g) }
+        if seasonCount > 0 { parts.append(seasonCount == 1 ? "1 season" : "\(seasonCount) seasons") }
+        if let r = Double(series.rating), r > 0 { parts.append("★ " + String(format: "%.1f", r)) }
+        return parts.joined(separator: "  ·  ")
+    }
+
+    private func historyItem(_ ep: Episode) -> HistoryItem? { library.history.first { $0.key == "ep." + ep.id } }
+
+    /// The episode to resume (last one started and not finished), else the one after the last watched, else the first.
+    private func nextEpisode() -> (Episode, Bool)? {
+        guard let info else { return nil }
+        let all = info.seasons.keys.sorted().flatMap { info.seasons[$0] ?? [] }
+        guard !all.isEmpty else { return nil }
+        let watched = library.history.filter { $0.kind == .episode && $0.seriesId == series.id }
+        guard let last = watched.first, let i = all.firstIndex(where: { "ep." + $0.id == last.key }) else { return (all[0], false) }
+        if last.inProgress { return (all[i], true) }
+        return (all[min(i + 1, all.count - 1)], false)
+    }
+
+    private func episodeRow(_ ep: Episode) -> some View {
+        let h = historyItem(ep)
+        let done = (h?.progress ?? 0) >= 0.95
+        let started = h?.inProgress ?? false
+        var meta: [String] = []
+        if !ep.airDate.isEmpty { meta.append(ep.airDate) }
+        if !ep.length.isEmpty { meta.append(ep.length) }
+        if let h, started { meta.append(HomeView.left(h)) }
+        return HStack(spacing: 16) {
+            ZStack(alignment: .bottomLeading) {
+                RemoteImage(url: ep.image.isEmpty ? series.cover : ep.image, maxPixel: 400, contentMode: .fill)
+                    .frame(width: 160, height: 90).clipped()
+                Text(String(format: "S%02dE%02d", ep.season, ep.episodeNum))
+                    .font(.system(size: 9, weight: .heavy))
+                    .padding(.horizontal, 5).padding(.vertical, 2)
+                    .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 4))
+                    .padding(6).padding(.bottom, started ? 4 : 0)
+                if started { GradientBar(value: h?.progress ?? 0, height: 4) }
+            }
+            .overlay(alignment: .topTrailing) {
+                if done {
+                    Image(systemName: "checkmark.circle.fill").font(.system(size: 16)).foregroundStyle(.white, .green).padding(6)
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+            VStack(alignment: .leading, spacing: 4) {
+                Text("\(ep.episodeNum). \(ep.shortTitle)").font(.system(size: 15, weight: .bold)).lineLimit(1)
+                if !meta.isEmpty { Text(meta.joined(separator: " · ")).font(.system(size: 11.5)).foregroundStyle(Theme.textDim) }
+                if !ep.plot.isEmpty { Text(ep.plot).font(.system(size: 12)).foregroundStyle(Theme.text.opacity(0.65)).lineLimit(2) }
+            }
+            Spacer(minLength: 0)
+            Image(systemName: "play.fill").foregroundStyle(Theme.accent).padding(.trailing, 8)
+        }
+        .padding(8)
+        .background(Theme.background.opacity(0.55), in: RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(started ? AnyShapeStyle(Theme.gradient) : AnyShapeStyle(Theme.stroke), lineWidth: started ? 1.5 : 1))
+        .contentShape(Rectangle())
+    }
+
+    private func play(_ ep: Episode) {
+        if ExternalPlayer.openIfPreferred(api.episodeURL(ep)) { return }
+        playback.request = PlayRequest(url: api.episodeURL(ep), item: HistoryItem(
+            kind: .episode, streamId: ep.id, ext: ep.container, title: series.name,
+            subtitle: "S\(ep.season) E\(ep.episodeNum) · \(ep.shortTitle)", image: series.cover, seriesId: series.id))
     }
 }

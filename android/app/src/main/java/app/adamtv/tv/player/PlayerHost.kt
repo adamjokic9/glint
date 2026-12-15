@@ -160,6 +160,30 @@ object PlayerHost {
         _player = null
     }
 
+    /** Next audio track. Returns a short label for a toast, e.g. "Audio: English (2/3)". */
+    fun cycleAudio(): String = cycle(C.TRACK_TYPE_AUDIO, "Audio")
+    /** Next subtitle track, then off. Returns a short label for a toast. */
+    fun cycleSubtitles(): String = cycle(C.TRACK_TYPE_TEXT, "Subtitles")
+
+    private fun cycle(type: Int, label: String): String {
+        val p = _player ?: return "$label: nothing playing"
+        val groups = p.currentTracks.groups.filter { it.type == type && it.isSupported }
+        if (groups.isEmpty()) return "$label: none in this stream"
+        val cur = groups.indexOfFirst { it.isSelected }
+        val b = p.trackSelectionParameters.buildUpon()
+        val next = if (type == C.TRACK_TYPE_TEXT) cur + 1 else (cur + 1) % groups.size
+        if (next >= groups.size) {
+            p.trackSelectionParameters = b.setTrackTypeDisabled(type, true).build()
+            return "$label: off"
+        }
+        val g = groups[next]
+        p.trackSelectionParameters = b.setTrackTypeDisabled(type, false)
+            .setOverrideForType(androidx.media3.common.TrackSelectionOverride(g.mediaTrackGroup, 0)).build()
+        val f = g.getTrackFormat(0)
+        val name = f.label ?: f.language?.let { java.util.Locale(it).displayLanguage.ifBlank { it } } ?: "Track ${next + 1}"
+        return "$label: $name (${next + 1}/${groups.size})"
+    }
+
     fun position() = _player?.currentPosition ?: 0L
     fun duration() = _player?.duration?.takeIf { it > 0 } ?: 0L
 }

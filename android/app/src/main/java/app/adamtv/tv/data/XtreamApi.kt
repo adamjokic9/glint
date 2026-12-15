@@ -202,7 +202,11 @@ class XtreamApi(input: Credentials) {
             }
             else -> {}
         }
-        return SeriesInfo(seasons, info.s("plot"), info.s("genre"), info.s("cast"))
+        val backdrop = when (val b = info?.get("backdrop_path")) {
+            is JsonArray -> b.firstOrNull().str()
+            else -> b.str()
+        }
+        return SeriesInfo(seasons, info.s("plot"), info.s("genre"), info.s("cast"), backdrop)
     }
 
     // MARK: Guide

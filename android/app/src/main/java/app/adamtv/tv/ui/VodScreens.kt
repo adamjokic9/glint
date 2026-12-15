@@ -254,17 +254,20 @@ private fun SeriesDetail(api: XtreamApi, s: Series, play: PlayVod, onBack: () ->
         season = seasons.firstOrNull { sn -> info!!.seasons[sn]!!.any { it.id == last?.streamId } } ?: seasons.firstOrNull()
     }
     val fr = remember { FocusRequester() }
-    Row(Modifier.fillMaxSize().padding(32.dp)) {
-        Column(Modifier.width(240.dp)) {
-            RemoteImage(s.cover, Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(16.dp)), ContentScale.Crop, sizePx = 480)
+    Box(Modifier.fillMaxSize()) {
+        Backdrop(info?.backdrop.orEmpty(), s.cover, Modifier.fillMaxWidth().height(300.dp))
+        Column(Modifier.fillMaxSize().padding(start = 28.dp, end = 28.dp, top = 12.dp)) {
+            // Title, details and plot over the backdrop.
+            Column(Modifier.width(460.dp)) {
+                T(s.name, size = 30.sp, weight = FontWeight.Bold, maxLines = 2)
+                SpacerH(4.dp)
+                val seasonsCount = info?.seasons?.size ?: 0
+                T(listOf(metaLine(s.year, s.rating), info?.genre.orEmpty(), if (seasonsCount > 0) "$seasonsCount season${if (seasonsCount == 1) "" else "s"}" else "")
+                    .filter { it.isNotBlank() }.joinToString("  ·  "), size = 13.sp, color = C.text.copy(alpha = 0.75f), maxLines = 1)
+                SpacerH(6.dp)
+                T(info?.plot?.ifBlank { s.plot } ?: s.plot, size = 12.sp, color = C.text.copy(alpha = 0.7f), maxLines = 3)
+            }
             SpacerH(12.dp)
-            T(s.name, size = 20.sp, weight = FontWeight.Bold, maxLines = 2)
-            T(listOf(metaLine(s.year, s.rating), info?.genre.orEmpty()).filter { it.isNotBlank() }.joinToString(" · "), size = 12.sp, color = C.label, maxLines = 2)
-            SpacerH(8.dp)
-            T(info?.plot?.ifBlank { s.plot } ?: s.plot, size = 12.sp, color = C.dim, maxLines = 7)
-        }
-        SpacerW(28.dp)
-        Column(Modifier.weight(1f)) {
             val i = info
             when {
                 failed -> Centered("Couldn't load episodes.")
@@ -272,10 +275,27 @@ private fun SeriesDetail(api: XtreamApi, s: Series, play: PlayVod, onBack: () ->
                 i.seasons.isEmpty() -> Centered("No episodes")
                 else -> {
                     val seasons = i.seasons.keys.sorted()
-                    Pill("Season ${season ?: seasons.first()}  (${seasons.size} seasons)", { picking = true }, Modifier.focusRequester(fr), icon = Icons.Filled.ArrowDropDown)
-                    SpacerH(14.dp)
+                    val all = seasons.flatMap { i.seasons[it].orEmpty() }
+                    // Resume the last started episode, else the one after the last watched, else the first.
+                    val last = Library.history.firstOrNull { it.seriesId == s.id }
+                    val li = all.indexOfFirst { it.id == last?.streamId }
+                    val nextEp = when {
+                        li < 0 -> all.firstOrNull()
+                        last!!.inProgress -> all[li]
+                        else -> all[(li + 1).coerceAtMost(all.size - 1)]
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        nextEp?.let { e ->
+                            val resumeAt = Library.resumePosition("ep.${e.id}")
+                            val item = HistoryItem("episode", e.id, e.container, "${s.name} · S${e.season}E${e.episodeNum}", e.shortTitle, s.cover, seriesId = s.id)
+                            Pill("${if (resumeAt > 0) "Resume" else "Play"} S${e.season} E${e.episodeNum}", { play(item, api.episodeUrl(e), resumeAt) },
+                                Modifier.focusRequester(fr), icon = Icons.Filled.PlayArrow, primary = true)
+                        }
+                        Pill("Season ${season ?: seasons.first()}  (${seasons.size} seasons)", { picking = true }, icon = Icons.Filled.ArrowDropDown)
+                    }
+                    SpacerH(12.dp)
                     val eps = i.seasons[season].orEmpty().distinctBy { it.id }
-                    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
                         items(eps, key = { it.id }) { e -> EpisodeRow(api, s, e, play) }
                     }
                     if (picking) ChoiceDialog("Season", seasons.map { it.toString() to "Season $it  ·  ${i.seasons[it]!!.size} episodes" },
@@ -296,10 +316,14 @@ private fun EpisodeRow(api: XtreamApi, s: Series, e: Episode, play: PlayVod) {
         s.cover, seriesId = s.id)
     var ask by remember { mutableStateOf(false) }
     Focusable({ if (resume > 0) ask = true else play(item, api.episodeUrl(e), 0) }, Modifier.fillMaxWidth().height(86.dp), radius = 14.dp) {
-        Row(Modifier.fillMaxSize().card(radius = 14.dp).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxSize().clip(RoundedCornerShape(14.dp)).background(C.bg.copy(alpha = 0.6f)).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.width(118.dp).fillMaxHeight().clip(RoundedCornerShape(10.dp)).background(C.surfaceHigh), contentAlignment = Alignment.Center) {
-                T("E${e.episodeNum}", size = 16.sp, weight = FontWeight.Bold, color = C.dim)
-                RemoteImage(e.image, Modifier.fillMaxSize(), ContentScale.Crop, sizePx = 260)
+                RemoteImage(e.image.ifBlank { s.cover }, Modifier.fillMaxSize(), ContentScale.Crop, sizePx = 260)
+                T("S%02dE%02d".format(e.season, e.episodeNum), Modifier.align(Alignment.BottomStart).padding(4.dp)
+                    .clip(RoundedCornerShape(4.dp)).background(Color.Black.copy(alpha = 0.6f)).padding(horizontal = 4.dp, vertical = 1.dp),
+                    size = 8.sp, weight = FontWeight.Bold, color = Color.White)
+                if (h != null && h.progress >= 0.95f) T("✓", Modifier.align(Alignment.TopEnd).padding(4.dp).clip(RoundedCornerShape(50))
+                    .background(C.good).padding(horizontal = 5.dp), size = 10.sp, weight = FontWeight.Bold, color = Color.White)
             }
             SpacerW(14.dp)
             Column(Modifier.weight(1f)) {

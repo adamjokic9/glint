@@ -87,6 +87,8 @@ struct HistoryItem: Codable, Identifiable, Hashable {
     var position: Double = 0
     var duration: Double = 0
     var date = Date()
+    /// For episodes: the series they belong to (used to show the series backdrop on Home).
+    var seriesId: String? = nil
 
     var key: String {
         switch kind {

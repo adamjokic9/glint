@@ -68,7 +68,7 @@ data class Episode(
         }
 }
 
-data class SeriesInfo(val seasons: Map<Int, List<Episode>>, val plot: String, val genre: String, val cast: String)
+data class SeriesInfo(val seasons: Map<Int, List<Episode>>, val plot: String, val genre: String, val cast: String, val backdrop: String = "")
 
 data class MovieInfo(val plot: String, val genre: String, val duration: String, val cast: String, val director: String, val backdrop: String)
 

@@ -1,10 +1,11 @@
 import SwiftUI
 
 enum AppSection: String, CaseIterable, Identifiable {
-    case live = "Live TV Guide", movies = "Movies", series = "Series", history = "History", settings = "Settings"
+    case home = "Home", live = "Live TV Guide", movies = "Movies", series = "Series", sports = "Sports", history = "History", settings = "Settings"
     var id: String { rawValue }
     var icon: String {
         switch self {
+        case .home: return "house"
         case .live: return "dot.radiowaves.left.and.right"
         case .movies: return "film"
         case .series: return "play.square.stack"
@@ -29,14 +30,12 @@ struct MainView: View {
         case "series": return .series
         case "sports": return .sports
         case "history": return .history
+        case "home": return .home
         default: return .live
         }
     }()
 
-    /// Accordion: the main menu shrinks to icons while you're in the groups or content.
-    @State private var railCompact = false
     @State private var liveStartedFullScreen = false
-    private var compact: Bool { settings.collapseSidebars && railCompact }
 
     init(api: XtreamAPI) {
         self.api = api
@@ -44,25 +43,15 @@ struct MainView: View {
     }
 
     var body: some View {
-        HStack(spacing: 0) {
+        VStack(spacing: 0) {
             if !(live.fullScreen && section == .live) {
-            rail
-                .id(settings.palette)
-                .padding(.leading, 14).padding(.vertical, 14)
-                .onHover { inside in
-                    if inside && railCompact { withAnimation(.snappy(duration: 0.25)) { railCompact = false } }
-                }
+                topBar.id(settings.palette)
             }
             content
             // New colours redraw everything (Settings keeps its own state while you pick them).
             .id(section == .settings ? Palette.standard : settings.palette)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .ignoresSafeArea(.all, edges: live.fullScreen ? .all : [])
-            .onHover { inside in
-                if inside && !railCompact && section != .settings {
-                    withAnimation(.snappy(duration: 0.25)) { railCompact = true }
-                }
-            }
         }
         .background(GlowBackground().id(settings.palette))
         .overlay {
@@ -117,6 +106,12 @@ struct MainView: View {
 
     @ViewBuilder private var content: some View {
         switch section {
+        case .home:
+            HomeView(api: api, live: live) { item in
+                if let ch = live.channels.first(where: { $0.id == item.streamId }) {
+                    live.play(ch); section = .live
+                }
+            } onOpen: { section = $0 }
         case .live: LiveGuideView(store: live)
         case .movies: MoviesView(api: api)
         case .series: SeriesView(api: api)
@@ -137,39 +132,60 @@ struct MainView: View {
         }
     }
 
-    private var rail: some View {
-        VStack(spacing: 10) {
-            Image(nsImage: NSApp.applicationIconImage).resizable()
-                .frame(width: compact ? 34 : 50, height: compact ? 34 : 50)
-                .padding(.top, 22).padding(.bottom, 14)
-            ForEach(AppSection.allCases) { s in
-                let on = section == s
-                Button { withAnimation(.snappy(duration: 0.2)) { section = s } } label: {
-                    VStack(spacing: 4) {
-                        Image(systemName: s.icon).font(.system(size: 17, weight: .semibold))
-                        if !compact {
-                            Text(s.rawValue).font(.system(size: 9.5, weight: .semibold))
-                                .multilineTextAlignment(.center).lineLimit(2).fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                    .frame(width: compact ? 42 : 72, height: compact ? 42 : 60)
-                    .foregroundStyle(on ? .white : Theme.textDim)
-                    .background {
-                        if on {
-                            RoundedRectangle(cornerRadius: 16).fill(Theme.gradient)
-                                .shadow(color: Theme.violet.opacity(0.45), radius: 12, y: 6)
-                        }
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help(s.rawValue)
-                .keyboardShortcut(KeyEquivalent(Character(String(AppSection.allCases.firstIndex(of: s)! + 1))), modifiers: .command)
+    /// Tabs across the top: logo on the left, sections in the middle, server ping and clock on the right.
+    private var topBar: some View {
+        HStack(spacing: 0) {
+            HStack(spacing: 10) {
+                Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 30, height: 30)
+                Text("ATV").font(.system(size: 15, weight: .heavy)).tracking(4)
             }
-            Spacer()
+            .frame(width: 200, alignment: .leading)
+            Spacer(minLength: 0)
+            HStack(spacing: 6) {
+                ForEach(AppSection.allCases) { s in
+                    let on = section == s
+                    Button { withAnimation(.snappy(duration: 0.2)) { section = s } } label: {
+                        VStack(spacing: 5) {
+                            Text(s.rawValue)
+                                .font(.system(size: 14, weight: on ? .bold : .medium))
+                                .foregroundStyle(on ? Theme.text : Theme.textDim)
+                                .lineLimit(1).fixedSize()
+                            Capsule().fill(on ? AnyShapeStyle(Theme.gradient) : AnyShapeStyle(Color.clear))
+                                .frame(width: 26, height: 3)
+                        }
+                        .padding(.horizontal, 10).padding(.top, 8)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(s.rawValue)
+                    .keyboardShortcut(KeyEquivalent(Character(String(AppSection.allCases.firstIndex(of: s)! + 1))), modifiers: .command)
+                }
+            }
+            Spacer(minLength: 0)
+            HStack(spacing: 12) {
+                if let ms = live.serverPing { PingPill(ms: ms) }
+                TimelineView(.everyMinute) { ctx in
+                    Text(Fmt.time(ctx.date)).font(.system(size: 15, weight: .bold).monospacedDigit())
+                }
+            }
+            .frame(width: 200, alignment: .trailing)
         }
-        .frame(width: compact ? 56 : 88)
-        .frame(maxHeight: .infinity)
-        .card(radius: 24)
+        .padding(.horizontal, 28)
+        .frame(height: 56)
+    }
+}
+
+/// "● 38 ms" server or channel response time.
+struct PingPill: View {
+    let ms: Double
+    var body: some View {
+        HStack(spacing: 5) {
+            Circle().fill(PingBadge.color(ms))
+                .frame(width: 6, height: 6)
+            Text(ms < 0 ? "offline" : "\(Int(ms)) ms").font(.system(size: 11, weight: .semibold).monospacedDigit())
+        }
+        .foregroundStyle(Theme.text.opacity(0.75))
+        .padding(.horizontal, 8).padding(.vertical, 4)
+        .background(Theme.surfaceHigh, in: Capsule())
     }
 }

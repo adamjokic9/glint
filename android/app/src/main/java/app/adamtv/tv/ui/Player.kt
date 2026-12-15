@@ -8,6 +8,8 @@ import android.net.Uri
 import android.view.ViewGroup
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,11 +29,15 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Headphones
+import androidx.compose.material.icons.filled.ClosedCaption
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -110,8 +116,9 @@ private fun StatusOverlay() {
 }
 
 /**
- * Full-screen live TV. Up/Down zap, Left last channel, OK or Right shows the controls
- * (Multiview, Favorite), Menu toggles favorite, Back returns to the guide.
+ * Full-screen live TV. ▲▼ zap, ◀ last channel, ▶ opens the channel list on the left (▲▼ browse,
+ * ◀▶ switch group, OK watch), OK shows the round buttons (Channels, Audio, Subtitles, Multiview,
+ * Favourite, Last channel), Menu toggles favourite, Back closes whatever is open, then leaves.
  */
 @Composable
 fun LiveFullscreen(store: LiveStore, list: List<Channel>, onMultiview: () -> Unit, onExit: () -> Unit) {
@@ -119,32 +126,79 @@ fun LiveFullscreen(store: LiveStore, list: List<Channel>, onMultiview: () -> Uni
     androidx.compose.runtime.CompositionLocalProvider(LocalFg provides Color.White) { LiveFullscreenBody(store, list, onMultiview, onExit) }
 }
 
+private data class Group(val id: String, val name: String)
+
 @Composable
 private fun LiveFullscreenBody(store: LiveStore, list: List<Channel>, onMultiview: () -> Unit, onExit: () -> Unit) {
     val fr = remember { FocusRequester() }
     val multiFr = remember { FocusRequester() }
     var showInfo by remember { mutableStateOf(true) }
     var controls by remember { mutableStateOf(false) }
+    var listOpen by remember { mutableStateOf(false) }
     var poke by remember { mutableLongStateOf(0L) }
+    var zapList by remember { mutableStateOf(list) }
+    var groupIdx by remember { mutableIntStateOf(-1) }   // -1 = the list full screen was opened from
+    var cursor by remember { mutableIntStateOf(0) }
+    var toast by remember { mutableStateOf<String?>(null) }
     val ch = store.current.value
-    // Back closes the controls if they're open, otherwise leaves full screen right away.
-    BackHandler {
-        if (controls) { controls = false; runCatching { fr.requestFocus() } } else onExit()
+    val groups = remember(store.categories.value) {
+        listOf(Group(LiveStore.FAV, "Favourites"), Group(LiveStore.ALL, "All channels")) +
+            store.visibleCategories().filter { !store.isLocked(it) }.map { Group(it.id, it.name) }
     }
-    LaunchedEffect(poke, ch?.id, controls) { showInfo = true; delay(if (controls) 8000 else 4500); showInfo = false; if (controls) { controls = false; runCatching { fr.requestFocus() } } }
+    val panelList = if (groupIdx < 0) list else store.list(groups[groupIdx].id, "")
+    val panelName = if (groupIdx < 0) "Channels" else groups[groupIdx].name
+
+    fun openList() {
+        cursor = panelList.indexOfFirst { it.id == ch?.id }.coerceAtLeast(0)
+        controls = false; listOpen = true
+        runCatching { fr.requestFocus() }
+    }
+    fun switchGroup(d: Int) {
+        val n = groups.size
+        groupIdx = if (groupIdx < 0) (if (d > 0) 0 else n - 1) else (groupIdx + d + n) % n
+        val l = store.list(groups[groupIdx].id, "")
+        cursor = l.indexOfFirst { it.id == ch?.id }.coerceAtLeast(0)
+    }
+
+    BackHandler {
+        when {
+            listOpen -> listOpen = false
+            controls -> { controls = false; runCatching { fr.requestFocus() } }
+            else -> onExit()
+        }
+    }
+    LaunchedEffect(poke, ch?.id, controls, listOpen) {
+        showInfo = true
+        if (listOpen) return@LaunchedEffect
+        delay(if (controls) 8000 else 4500); showInfo = false
+        if (controls) { controls = false; runCatching { fr.requestFocus() } }
+    }
     LaunchedEffect(controls) { if (controls) { delay(50); runCatching { multiFr.requestFocus() } } }
+    LaunchedEffect(toast) { if (toast != null) { delay(2200); toast = null } }
     Box(
         Modifier.fillMaxSize().background(Color.Black)
             .onKeyEvent { e ->
                 if (e.type != KeyEventType.KeyDown) return@onKeyEvent false
                 // Back must not count as activity, or it would keep re-showing the info bar.
                 if (e.key != Key.Back && e.key != Key.Escape) poke = System.nanoTime()
+                if (listOpen) return@onKeyEvent when (e.key) {
+                    Key.DirectionUp -> { cursor = (cursor - 1).coerceAtLeast(0); true }
+                    Key.DirectionDown -> { cursor = (cursor + 1).coerceAtMost((panelList.size - 1).coerceAtLeast(0)); true }
+                    Key.DirectionLeft -> { switchGroup(-1); true }
+                    Key.DirectionRight -> { switchGroup(1); true }
+                    Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
+                        panelList.getOrNull(cursor)?.let { store.play(it); zapList = panelList }
+                        listOpen = false; true
+                    }
+                    else -> false
+                }
                 when (e.key) {
-                    Key.DirectionUp, Key.ChannelUp -> { store.step(-1, list); true }
-                    Key.DirectionDown, Key.ChannelDown -> { store.step(1, list); true }
+                    Key.DirectionUp, Key.ChannelUp -> { store.step(-1, zapList); true }
+                    Key.DirectionDown, Key.ChannelDown -> { store.step(1, zapList); true }
                     Key.Menu -> { ch?.let { Library.toggleFavorite(it.id) }; true }
                     Key.DirectionLeft -> if (!controls) { store.lastChannel(); true } else false
-                    Key.DirectionCenter, Key.Enter, Key.DirectionRight -> if (!controls) { controls = true; true } else false
+                    Key.DirectionRight -> if (!controls) { openList(); true } else false
+                    Key.DirectionCenter, Key.Enter -> if (!controls) { controls = true; true } else false
                     else -> false
                 }
             }
@@ -152,54 +206,164 @@ private fun LiveFullscreenBody(store: LiveStore, list: List<Channel>, onMultivie
     ) {
         PlayerSurface(Modifier.fillMaxSize())
         StatusOverlay()
-        if ((showInfo || controls) && ch != null) LiveInfoBar(store, ch, controls, multiFr, onMultiview)
+        if (listOpen) ChannelPanel(store, panelList, panelName, cursor)
+        else if ((showInfo || controls) && ch != null) LiveInfoBar(store, ch, controls, multiFr, onMultiview,
+            onChannels = { openList() }, onToast = { toast = it })
+        toast?.let {
+            Box(Modifier.fillMaxSize().padding(top = 24.dp), contentAlignment = Alignment.TopCenter) {
+                T(it, Modifier.clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.7f)).padding(horizontal = 16.dp, vertical = 8.dp),
+                    size = 14.sp, weight = FontWeight.SemiBold)
+            }
+        }
     }
     LaunchedEffect(Unit) { delay(50); runCatching { fr.requestFocus() } }
 }
 
+/** Channel list sliding in from the left over a dark fade. Moved with the remote, no focus needed. */
 @Composable
-private fun LiveInfoBar(store: LiveStore, ch: Channel, controls: Boolean, multiFr: FocusRequester, onMultiview: () -> Unit) {
+private fun ChannelPanel(store: LiveStore, list: List<Channel>, name: String, cursor: Int) {
+    val h24 = Fmt.is24()
+    val state = androidx.compose.foundation.lazy.rememberLazyListState()
+    LaunchedEffect(cursor, list.size) { if (list.isNotEmpty()) state.animateScrollToItem((cursor - 3).coerceAtLeast(0)) }
+    Box(
+        Modifier.fillMaxSize().background(Brush.horizontalGradient(
+            0f to Color(0xF2050816), 0.3f to Color(0xD9050816), 0.55f to Color.Transparent))
+    ) {
+        Column(Modifier.width(340.dp).fillMaxSize().padding(start = 24.dp, top = 18.dp, bottom = 14.dp)) {
+            T("‹  ${name.uppercase()} · ${list.size} CHANNELS  ›", Modifier.padding(start = 8.dp), size = 10.sp,
+                weight = FontWeight.Bold, color = Color.White.copy(alpha = 0.65f))
+            SpacerH(8.dp)
+            androidx.compose.foundation.lazy.LazyColumn(Modifier.weight(1f), state = state, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                itemsIndexed(list, key = { _, c -> c.id }) { i, c ->
+                    LaunchedEffect(c.id) { store.loadEpg(c) }
+                    val now = store.nowNext[c.id].orEmpty().firstOrNull { it.isNow() }
+                    val sel = i == cursor
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                            .then(if (sel) Modifier.background(Color(0xD90D1B3D)).border(2.dp, Color.White, RoundedCornerShape(10.dp)) else Modifier)
+                            .padding(horizontal = 8.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(Modifier.size(34.dp, 28.dp).clip(RoundedCornerShape(6.dp)).background(Color.White.copy(alpha = 0.08f)).padding(3.dp)) {
+                            RemoteImage(c.logo, Modifier.fillMaxSize(), sizePx = 100)
+                        }
+                        SpacerW(10.dp)
+                        Column(Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                T(listOf(c.num, c.name).filter { it.isNotBlank() && it != "0" }.joinToString("  "), Modifier.weight(1f, fill = false), size = 13.sp, weight = FontWeight.Bold)
+                                if (Library.isFavorite(c.id)) { SpacerW(5.dp); Icon(Icons.Filled.Star, tint = C.warn, size = 11.dp) }
+                            }
+                            if (now != null) {
+                                T(now.title, size = 11.sp, color = Color.White.copy(alpha = 0.68f))
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (c.id == store.current.value?.id) { T("● LIVE ", size = 9.sp, weight = FontWeight.Bold, color = Color(0xFFFF4D63)) }
+                                    T("${Fmt.time(now.start, h24)} – ${Fmt.time(now.end, h24)}", size = 9.sp, color = Color.White.copy(alpha = 0.45f))
+                                }
+                                SpacerH(2.dp)
+                                GradientBar(now.progress(), Modifier.width(150.dp), height = 2.dp)
+                            }
+                        }
+                    }
+                }
+            }
+            SpacerH(6.dp)
+            T("▲▼ browse   ◀▶ group   OK watch   Back close", Modifier.padding(start = 8.dp), size = 10.sp, color = Color.White.copy(alpha = 0.45f))
+        }
+    }
+}
+
+@Composable
+private fun LiveInfoBar(
+    store: LiveStore, ch: Channel, controls: Boolean, multiFr: FocusRequester, onMultiview: () -> Unit,
+    onChannels: () -> Unit, onToast: (String) -> Unit,
+) {
     val h24 = Fmt.is24()
     val epg = store.nowNext[ch.id].orEmpty()
     val q by PlayerHost.quality
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
-        Row(
-            Modifier.fillMaxWidth()
-                .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.92f))))
-                .padding(start = 40.dp, end = 40.dp, top = 50.dp, bottom = 28.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(Modifier.size(84.dp).card(radius = 14.dp), contentAlignment = Alignment.Center) {
-                RemoteImage(ch.logo, Modifier.size(64.dp), sizePx = 160)
+    val now = epg.firstOrNull { it.isNow() }
+    val next = epg.firstOrNull { it.start >= (now?.end ?: System.currentTimeMillis()) }
+    Box(Modifier.fillMaxSize()) {
+        // Top right: stream quality, ping, clock.
+        Row(Modifier.align(Alignment.TopEnd).padding(top = 14.dp, end = 22.dp), verticalAlignment = Alignment.CenterVertically) {
+            q?.let { T(it, Modifier.clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.45f)).padding(horizontal = 10.dp, vertical = 4.dp), size = 11.sp) }
+            store.probes[ch.id]?.let { ms ->
+                SpacerW(8.dp)
+                T("● ${if (ms < 0) "no reply" else "$ms ms"}", Modifier.clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.45f)).padding(horizontal = 8.dp, vertical = 4.dp),
+                    size = 11.sp, color = pingColor(ms))
             }
-            SpacerW(20.dp)
-            Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (ch.num.isNotBlank()) { T(ch.num, size = 22.sp, color = C.label, weight = FontWeight.Bold); SpacerW(10.dp) }
-                    T(ch.name, size = 22.sp, weight = FontWeight.Bold)
-                    if (Library.isFavorite(ch.id)) { SpacerW(8.dp); Icon(Icons.Filled.Star, tint = C.warn, size = 18.dp) }
-                    if (q != null) { SpacerW(10.dp); Badge(q!!, C.cyan) }
+            SpacerW(10.dp)
+            T(Fmt.time(System.currentTimeMillis(), h24), size = 14.sp, weight = FontWeight.Bold)
+        }
+        Column(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.88f))))
+                .padding(start = 28.dp, end = 28.dp, top = 40.dp, bottom = 22.dp)
+        ) {
+            Row(verticalAlignment = Alignment.Bottom) {
+                // Now playing card.
+                Row(
+                    Modifier.clip(RoundedCornerShape(14.dp)).background(Color(0xB80A1026))
+                        .border(1.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(14.dp))
+                        .padding(start = 8.dp, end = 16.dp, top = 8.dp, bottom = 8.dp).width(300.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.size(44.dp, 36.dp).clip(RoundedCornerShape(8.dp)).background(Color.White.copy(alpha = 0.1f)).padding(4.dp)) {
+                        RemoteImage(ch.logo, Modifier.fillMaxSize(), sizePx = 120)
+                    }
+                    SpacerW(10.dp)
+                    Column(Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            T(listOf(ch.num, ch.name).filter { it.isNotBlank() && it != "0" }.joinToString("  "), Modifier.weight(1f, fill = false), size = 14.sp, weight = FontWeight.Bold)
+                            if (Library.isFavorite(ch.id)) { SpacerW(6.dp); Icon(Icons.Filled.Star, tint = C.warn, size = 12.dp) }
+                        }
+                        T(now?.title ?: "Live", size = 12.sp, color = Color.White.copy(alpha = 0.75f))
+                        Row {
+                            T("● LIVE  ", size = 9.sp, weight = FontWeight.Bold, color = Color(0xFFFF4D63))
+                            T(listOfNotNull(now?.let { "${Fmt.time(it.start, h24)} – ${Fmt.time(it.end, h24)}" }, next?.let { "Next: ${it.title}" }).joinToString("  ·  "),
+                                size = 9.sp, color = Color.White.copy(alpha = 0.5f))
+                        }
+                    }
                 }
-                val now = epg.firstOrNull { it.isNow() }
-                val next = epg.firstOrNull { it.start >= (now?.end ?: System.currentTimeMillis()) }
-                if (now != null) {
-                    SpacerH(6.dp)
-                    T("${Fmt.time(now.start, h24)} – ${Fmt.time(now.end, h24)}  ${now.title}", size = 16.sp)
-                    SpacerH(6.dp)
-                    GradientBar(now.progress(), Modifier.width(420.dp))
-                }
-                if (next != null) { SpacerH(6.dp); T("Next  ${Fmt.time(next.start, h24)}  ${next.title}", size = 14.sp, color = C.dim) }
-                SpacerH(10.dp)
+                Spacer(Modifier.weight(1f))
                 if (controls) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Pill("Multiview", onMultiview, Modifier.focusRequester(multiFr), icon = Icons.Filled.GridView, primary = true)
-                        Pill(if (Library.isFavorite(ch.id)) "Unfavorite" else "Favorite", { Library.toggleFavorite(ch.id) }, icon = Icons.Filled.Star)
-                        Pill("Last channel", { store.lastChannel() }, icon = Icons.Filled.History)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
+                        RoundButton("Channels", Icons.AutoMirrored.Filled.List) { onChannels() }
+                        RoundButton("Audio", Icons.Filled.Headphones) { onToast(PlayerHost.cycleAudio()) }
+                        RoundButton("Subtitles", Icons.Filled.ClosedCaption) { onToast(PlayerHost.cycleSubtitles()) }
+                        RoundButton("Multiview", Icons.Filled.GridView, Modifier.focusRequester(multiFr), onMultiview)
+                        RoundButton(if (Library.isFavorite(ch.id)) "Unfavourite" else "Favourite", Icons.Filled.Star) { Library.toggleFavorite(ch.id) }
+                        RoundButton("Last channel", Icons.Filled.History) { store.lastChannel() }
                     }
                 } else {
-                    T("▲▼ change channel   ◀ last channel   OK or ▶ multiview and more   ☰ favorite", size = 12.sp, color = C.dim)
+                    T("OK buttons   ▶ channel list   ▲▼ zap   ◀ last", size = 11.sp, color = Color.White.copy(alpha = 0.5f))
                 }
             }
+            SpacerH(12.dp)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                T(now?.let { Fmt.time(it.start, h24) } ?: "", size = 11.sp, color = Color.White.copy(alpha = 0.6f))
+                SpacerW(10.dp)
+                GradientBar(now?.progress() ?: 1f, Modifier.weight(1f), height = 3.dp)
+                SpacerW(10.dp)
+                now?.let { T(Fmt.time(it.end, h24), size = 11.sp, color = Color.White.copy(alpha = 0.6f)); SpacerW(6.dp) }
+                T("● LIVE", size = 11.sp, weight = FontWeight.Bold, color = Color(0xFFFF4D63))
+            }
+        }
+    }
+}
+
+/** Round control with its name shown above it while focused. */
+@Composable
+private fun RoundButton(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        T(if (focused) label else " ", size = 10.sp, weight = FontWeight.SemiBold)
+        SpacerH(4.dp)
+        Focusable(onClick, modifier.size(36.dp), shape = androidx.compose.foundation.shape.CircleShape, focusScale = 1.1f,
+            onFocus = { focused = it }) { f ->
+            Box(
+                Modifier.fillMaxSize().background(if (f) C.gradient else Brush.linearGradient(listOf(Color(0xB30A1026), Color(0xB30A1026)))),
+                contentAlignment = Alignment.Center,
+            ) { Icon(icon, tint = Color.White, size = 17.dp) }
         }
     }
 }
