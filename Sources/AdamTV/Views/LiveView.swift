@@ -7,6 +7,8 @@ struct LiveView: View {
     @State private var selection: String?
     @State private var zapTask: Task<Void, Never>?
     @State private var expanded = false
+    /// Theatre mode (⌘E) or full screen: only the video is shown.
+    private var bare: Bool { expanded || store.fullScreen }
     @FocusState private var listFocused: Bool
     /// Keyboard cursor in the channel list (Return plays it). Lands on the first channel when a group is picked.
     @State private var cursor: String?
@@ -15,11 +17,11 @@ struct LiveView: View {
     var body: some View {
         let list = store.visible(favorites: library.favorites)
         VStack(alignment: .leading, spacing: 0) {
-            if !expanded {
+            if !bare {
                 header(list).padding(.bottom, 16)
             }
             HStack(alignment: .top, spacing: 16) {
-                if !expanded {
+                if !bare {
                     CategorySidebar(items: sidebarItems, selected: $store.selectedCategory,
                                     onMove: { settings.moveCategory("live", in: store.categories, from: $0, to: $1) },
                                     onShift: { settings.shiftCategory("live", in: store.categories, id: $0, step: $1) })
@@ -28,16 +30,16 @@ struct LiveView: View {
                 }
                 VStack(spacing: 16) {
                     playerPane(list)
-                    if let ch = store.current, !expanded {
+                    if let ch = store.current, !bare {
                         ScheduleCards(epg: store.nowNext[ch.id] ?? [])
                     }
                     Spacer(minLength: 0)
                 }
             }
         }
-        .padding(expanded ? 0 : 20)
-        .padding(.top, expanded ? 0 : 12)
-        .background(expanded ? Color.black : .clear)
+        .padding(bare ? 0 : 20)
+        .padding(.top, bare ? 0 : 12)
+        .background(bare ? Color.black : .clear)
         .overlay { if store.loading { ProgressView("Loading channels…") } }
         .overlay {
             if let e = store.error {
@@ -202,15 +204,15 @@ struct LiveView: View {
             VideoSurface(player: store.player).opacity(store.current == nil ? 0 : 1)
             if let ch = store.current {
                 PlayerOverlay(player: store.player, isLive: true, channel: ch,
-                              programme: store.nowNext[ch.id]?.first) {
-                    withAnimation(.snappy) { expanded.toggle() }
-                }
+                              programme: store.nowNext[ch.id]?.first,
+                              onExpand: { withAnimation(.snappy) { expanded.toggle() } },
+                              onFullScreen: { withAnimation(.snappy) { store.fullScreen.toggle() } })
             }
         }
-        .aspectRatio(16/9, contentMode: .fit)
-        .frame(maxWidth: .infinity)
-        .clipShape(RoundedRectangle(cornerRadius: expanded ? 0 : 24))
-        .shadow(color: .black.opacity(expanded ? 0 : 0.5), radius: 30, y: 16)
+        .aspectRatio(store.fullScreen ? nil : 16/9, contentMode: .fit)
+        .frame(maxWidth: .infinity, maxHeight: store.fullScreen ? .infinity : nil)
+        .clipShape(RoundedRectangle(cornerRadius: bare ? 0 : 24))
+        .shadow(color: .black.opacity(bare ? 0 : 0.5), radius: 30, y: 16)
         .background {
             // Keyboard shortcuts while watching.
             Group {
@@ -218,6 +220,9 @@ struct LiveView: View {
                 Button("") { store.step(-1, in: list) }.keyboardShortcut(.upArrow, modifiers: .command)
                 Button("") { store.lastChannel() }.keyboardShortcut("l", modifiers: .command)
                 Button("") { withAnimation(.snappy) { expanded.toggle() } }.keyboardShortcut("e", modifiers: .command)
+                Button("") { withAnimation(.snappy) { store.fullScreen.toggle() } }.keyboardShortcut("f", modifiers: .command)
+                Button("") { if store.fullScreen { withAnimation(.snappy) { store.fullScreen = false } } }
+                    .keyboardShortcut(.cancelAction)
                 Button("") { if let c = store.current { library.toggleFavorite(c.id) } }.keyboardShortcut("d", modifiers: .command)
             }
             .opacity(0)

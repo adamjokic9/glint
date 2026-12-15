@@ -138,12 +138,12 @@ struct VODPlayer: View {
                 Button("") { player.togglePause() }.keyboardShortcut(.space, modifiers: [])
                 Button("") { player.seek(by: -Double(AppSettings.shared.seekBack)) }.keyboardShortcut(.leftArrow, modifiers: [])
                 Button("") { player.seek(by: Double(AppSettings.shared.seekForward)) }.keyboardShortcut(.rightArrow, modifiers: [])
-                Button("") { NSApp.keyWindow?.toggleFullScreen(nil) }.keyboardShortcut("f", modifiers: [])
+                Button("") { AppWindow.toggleFullScreen() }.keyboardShortcut("f", modifiers: [])
             }
             .opacity(0)
         }
         .onAppear {
-            startedFullScreen = NSApp.keyWindow?.styleMask.contains(.fullScreen) ?? false
+            startedFullScreen = AppWindow.isFullScreen
             player.load(url, start: library.resumePosition(resumeKey))
         }
         .onDisappear { saveProgress(); player.stop() }
@@ -153,7 +153,7 @@ struct VODPlayer: View {
         saveProgress()
         player.stop()
         // Leave full screen again if the player is what put the window there.
-        if let w = NSApp.keyWindow, w.styleMask.contains(.fullScreen), !startedFullScreen { w.toggleFullScreen(nil) }
+        if AppWindow.isFullScreen && !startedFullScreen { AppWindow.toggleFullScreen() }
         onClose()
     }
 

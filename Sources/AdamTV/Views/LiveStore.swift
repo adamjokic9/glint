@@ -13,6 +13,8 @@ final class LiveStore: ObservableObject {
     /// Full schedules shown in the TV guide, kept here so a guide update refreshes them in place.
     @Published var schedules: [String: [Programme]] = [:]
     @Published var playlistUpdating = false
+    /// Live video fills the whole screen (menu, groups and list hidden; window in macOS full screen).
+    @Published var fullScreen = false
     @Published var epgUpdating = false
     @Published var loading = false
     @Published var error: String?

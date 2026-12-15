@@ -34,6 +34,7 @@ struct MainView: View {
 
     /// Accordion: the main menu shrinks to icons while you're in the groups or content.
     @State private var railCompact = false
+    @State private var liveStartedFullScreen = false
     private var compact: Bool { settings.collapseSidebars && railCompact }
 
     init(api: XtreamAPI) {
@@ -43,11 +44,13 @@ struct MainView: View {
 
     var body: some View {
         HStack(spacing: 0) {
+            if !(live.fullScreen && section == .live) {
             rail
                 .padding(.leading, 14).padding(.vertical, 14)
                 .onHover { inside in
                     if inside && railCompact { withAnimation(.snappy(duration: 0.25)) { railCompact = false } }
                 }
+            }
             content
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .onHover { inside in
@@ -83,6 +86,21 @@ struct MainView: View {
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .openSettings)) { _ in section = .settings }
+        .onChange(of: live.fullScreen) { _, on in
+            // Live full screen: the video fills the screen and the window goes macOS full screen.
+            if on {
+                liveStartedFullScreen = AppWindow.isFullScreen
+                if section != .live { section = .live }
+                AppWindow.setFullScreen(true)
+            } else if !liveStartedFullScreen {
+                AppWindow.setFullScreen(false)
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification)) { _ in
+            // Leaving full screen with the green button or Esc also brings back the normal layout.
+            if live.fullScreen { liveStartedFullScreen = true; live.fullScreen = false }
+        }
+        .onChange(of: section) { _, s in if s != .live && live.fullScreen { live.fullScreen = false } }
         .onReceive(session.$account) { acc in live.maxConnections = Int(acc?.maxConnections ?? "") ?? 1 }
     }
 

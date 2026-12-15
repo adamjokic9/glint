@@ -8,6 +8,8 @@ struct PlayerOverlay: View {
     var channel: Channel? = nil
     var programme: Programme? = nil
     var onExpand: (() -> Void)? = nil
+    /// Live TV handles full screen itself (video fills the whole screen); otherwise the window goes full screen.
+    var onFullScreen: (() -> Void)? = nil
 
     @State private var visible = true
     @State private var hideTask: Task<Void, Never>?
@@ -134,7 +136,9 @@ struct PlayerOverlay: View {
         }
     }
 
-    private func toggleFullScreen() { NSApp.keyWindow?.toggleFullScreen(nil) }
+    private func toggleFullScreen() {
+        if let onFullScreen { onFullScreen() } else { AppWindow.toggleFullScreen() }
+    }
 
     static func fmt(_ t: Double) -> String {
         guard t.isFinite, t > 0 else { return "0:00" }
@@ -142,4 +146,14 @@ struct PlayerOverlay: View {
         return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s % 3600 / 60, s % 60)
                          : String(format: "%d:%02d", s / 60, s % 60)
     }
+}
+
+/// The app's main window, found even when it isn't key (e.g. right after a click on the video).
+enum AppWindow {
+    static var main: NSWindow? {
+        NSApp.keyWindow ?? NSApp.mainWindow ?? NSApp.windows.first { $0.isVisible && $0.canBecomeMain }
+    }
+    static var isFullScreen: Bool { main?.styleMask.contains(.fullScreen) ?? false }
+    static func toggleFullScreen() { main?.toggleFullScreen(nil) }
+    static func setFullScreen(_ on: Bool) { if isFullScreen != on { toggleFullScreen() } }
 }

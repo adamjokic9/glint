@@ -90,8 +90,8 @@ struct GuideView: View {
             .clipShape(RoundedRectangle(cornerRadius: 16))
             .overlay(RoundedRectangle(cornerRadius: 16).stroke(Theme.stroke))
             .contentShape(Rectangle())
-            .onTapGesture(count: 2) { if store.current != nil { onOpenLive() } }
-            .help("Double-click to watch in Live TV")
+            .onTapGesture(count: 2) { if store.current != nil { withAnimation(.snappy) { store.fullScreen = true } } }
+            .help("Double-click to watch full screen")
 
             infoPanel
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -110,7 +110,12 @@ struct GuideView: View {
                     Text(ch.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(.white.opacity(0.75))
                     Spacer()
                     Button { onOpenLive() } label: {
-                        Label("Watch", systemImage: "arrow.up.left.and.arrow.down.right")
+                        Image(systemName: "tv").frame(width: 30, height: 30).card(radius: 9)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Open in Live TV")
+                    Button { withAnimation(.snappy) { store.fullScreen = true } } label: {
+                        Label("Full screen", systemImage: "arrow.up.left.and.arrow.down.right")
                             .font(.system(size: 12, weight: .bold))
                             .padding(.horizontal, 12).frame(height: 30)
                             .background(Theme.gradient, in: RoundedRectangle(cornerRadius: 9))
