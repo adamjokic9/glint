@@ -196,10 +196,24 @@ fun CategorySidebar(
     onMove: ((String, Int) -> Unit)? = null,
     /** ▶ from a group: move into the content (first channel / poster). Return true if handled. */
     onRight: (() -> Boolean)? = null,
+    /** Cursor resting on a group: show that group's content without moving focus. */
+    onPreview: ((String) -> Unit)? = null,
 ) {
     val state = rememberLazyListState()
     var moving by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+    // Preview the group under the cursor after a short pause, so fast scrolling stays smooth.
+    var hovered by remember { mutableStateOf<String?>(null) }
+    val preview by androidx.compose.runtime.rememberUpdatedState(onPreview)
+    val chosen by androidx.compose.runtime.rememberUpdatedState(selected)
+    androidx.compose.runtime.LaunchedEffect(hovered) {
+        val id = hovered ?: return@LaunchedEffect
+        kotlinx.coroutines.delay(220)
+        if (moving == null && id != chosen) preview?.invoke(id)
+    }
+    fun hover(id: String, canPreview: Boolean): (Boolean) -> Unit = { f ->
+        if (f) hovered = if (canPreview) id else null else if (hovered == id) hovered = null
+    }
     if (moving != null) androidx.activity.compose.BackHandler { moving = null }
     // Groups always stay visible (Adam's choice); only the main menu shrinks.
     val open = true
@@ -215,18 +229,18 @@ fun CategorySidebar(
         else Box(Modifier.fillMaxWidth().padding(bottom = 8.dp), contentAlignment = Alignment.Center) { Icon(Icons.Filled.Menu, tint = C.label, size = 16.dp) }
         LazyColumn(state = state, contentPadding = PaddingValues(horizontal = if (open) 8.dp else 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             item(key = allId) {
-                GroupRow("All", selected == allId, null, false, compact = !open,
+                GroupRow("All", selected == allId, null, false, compact = !open, onFocus = hover(allId, true),
                     modifier = right.then(if (selected == allId && entry != null) Modifier.focusRequester(entry) else Modifier)) { onSelect(allId) }
             }
             if (favId != null) item(key = favId) {
-                GroupRow("Favorites", selected == favId, null, false, star = true, compact = !open,
+                GroupRow("Favorites", selected == favId, null, false, star = true, compact = !open, onFocus = hover(favId, true),
                     modifier = right.then(if (selected == favId && entry != null) Modifier.focusRequester(entry) else Modifier)) { onSelect(favId) }
             }
             items(categories, key = { it.id }) { c ->
                 val locked = isLocked(c)
                 val isMoving = moving == c.id
                 GroupRow(
-                    c.name, selected == c.id, counts?.get(c.id), locked, moving = isMoving, compact = !open,
+                    c.name, selected == c.id, counts?.get(c.id), locked, moving = isMoving, compact = !open, onFocus = hover(c.id, !locked),
                     modifier = right.then(if (selected == c.id && entry != null) Modifier.focusRequester(entry) else Modifier).onPreviewKeyEvent { e ->
                         if (!isMoving || e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                         val d = when (e.key) { Key.DirectionUp -> -1; Key.DirectionDown -> 1; else -> 0 }
@@ -252,11 +266,12 @@ fun CategorySidebar(
 @Composable
 private fun GroupRow(
     name: String, selected: Boolean, count: Int?, locked: Boolean, star: Boolean = false, moving: Boolean = false,
-    compact: Boolean = false, modifier: Modifier = Modifier, onLongClick: (() -> Unit)? = null, onClick: () -> Unit,
+    compact: Boolean = false, modifier: Modifier = Modifier, onLongClick: (() -> Unit)? = null,
+    onFocus: ((Boolean) -> Unit)? = null, onClick: () -> Unit,
 ) {
     if (compact) {
         // Collapsed: just the first letters, the chosen group highlighted.
-        Focusable(onClick, modifier.fillMaxWidth().height(34.dp), selected = selected, radius = 10.dp) {
+        Focusable(onClick, modifier.fillMaxWidth().height(34.dp), selected = selected, radius = 10.dp, onFocus = onFocus) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 if (star) Icon(Icons.Filled.Star, tint = C.warn, size = 14.dp)
                 else T(name.filter { it.isLetterOrDigit() }.take(2).uppercase(), size = 10.sp, weight = FontWeight.Bold,
@@ -265,7 +280,7 @@ private fun GroupRow(
         }
         return
     }
-    Focusable(onClick, modifier.fillMaxWidth().height(34.dp), onLongClick = onLongClick, selected = selected, radius = 10.dp) { f ->
+    Focusable(onClick, modifier.fillMaxWidth().height(34.dp), onLongClick = onLongClick, selected = selected, radius = 10.dp, onFocus = onFocus) { f ->
         Row(Modifier.fillMaxSize().then(if (moving) Modifier.background(C.gradient) else Modifier).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             if (moving) { T("⇅", size = 14.sp, weight = FontWeight.Bold); SpacerW(6.dp) }
             if (star) { Icon(Icons.Filled.Star, tint = C.warn, size = 14.dp); Spacer(Modifier.width(6.dp)) }
