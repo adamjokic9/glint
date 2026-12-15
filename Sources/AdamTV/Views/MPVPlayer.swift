@@ -437,9 +437,19 @@ final class MPVVideoLayer: CAOpenGLLayer {
         mpv_render_context_set_update_callback(renderCtx, { ctx in
             guard let ctx else { return }
             let layer = Unmanaged<MPVVideoLayer>.fromOpaque(ctx).takeUnretainedValue()
-            DispatchQueue.main.async { layer.setNeedsDisplay() }
+            DispatchQueue.main.async { layer.frameReady() }
         }, Unmanaged.passUnretained(self).toOpaque())
         setNeedsDisplay()
+    }
+
+    /// mpv says something changed: ask it what, and draw right away when there's a new frame.
+    @MainActor
+    func frameReady() {
+        guard let renderCtx else { return }
+        let flags = mpv_render_context_update(renderCtx)
+        if flags & UInt64(MPV_RENDER_UPDATE_FRAME.rawValue) != 0 {
+            display()
+        }
     }
 
     @MainActor

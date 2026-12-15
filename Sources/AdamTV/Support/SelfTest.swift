@@ -47,7 +47,9 @@ struct SelfTestView: View {
             (w: Int(s.frame.width * s.backingScaleFactor), h: Int(s.frame.height * s.backingScaleFactor)) } ?? (w: 0, h: 0)
         print("SELFTEST fullscreen: \(fs.w)x\(fs.h) brightness \(String(format: "%.2f", fs.light)) screen \(screen.w)x\(screen.h) windowFS \(AppWindow.isFullScreen)")
 
-        let ok = windowed.light > 0.05 && fs.light > 0.05 && fs.w >= screen.w * 9 / 10 && fs.h >= screen.h * 9 / 10
+        print("SELFTEST frames drawn: \(draws)")
+        // ~11 s of 30 fps video should give hundreds of frames; a handful means the picture froze.
+        let ok = draws > 60 && windowed.light > 0.05 && fs.light > 0.05 && fs.w >= screen.w * 9 / 10 && fs.h >= screen.h * 9 / 10
         print(ok ? "SELFTEST PASS" : "SELFTEST FAIL")
         fflush(stdout)
         exit(ok ? 0 : 1)
