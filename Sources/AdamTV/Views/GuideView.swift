@@ -10,8 +10,6 @@ struct GuideView: View {
 
     @State private var windowStart = GuideView.roundedNow()
     @State private var selected: Programme?
-    @State private var groupsFolded = false
-    private var folded: Bool { settings.collapseSidebars && groupsFolded }
 
     private var span: TimeInterval { Double(max(settings.guideHours, 1)) * 3600 }
     private let rowHeight: CGFloat = 58
@@ -34,10 +32,8 @@ struct GuideView: View {
             HStack(alignment: .top, spacing: 14) {
             CategorySidebar(items: sidebarItems, selected: $store.selectedCategory,
                             onMove: { settings.moveCategory("live", in: store.categories, from: $0, to: $1) },
-                            onShift: { settings.shiftCategory("live", in: store.categories, id: $0, step: $1) },
-                            collapsed: folded,
-                            onExpand: { withAnimation(.snappy(duration: 0.25)) { groupsFolded = false } })
-                .frame(width: folded ? CategorySidebar.collapsedWidth : 200)
+                            onShift: { settings.shiftCategory("live", in: store.categories, id: $0, step: $1) })
+                .frame(width: 200)
                 .padding(.leading, 20).padding(.bottom, 16)
             GeometryReader { geo in
                 let gridWidth = geo.size.width - channelWidth
@@ -60,12 +56,8 @@ struct GuideView: View {
                             if let first = store.visible(favorites: library.favorites).first?.id {
                                 proxy.scrollTo(first, anchor: .top)
                             }
-                            if settings.collapseSidebars { withAnimation(.snappy(duration: 0.25)) { groupsFolded = true } }
                         }
                     }
-                }
-                .onHover { inside in
-                    if inside && !groupsFolded { withAnimation(.snappy(duration: 0.25)) { groupsFolded = true } }
                 }
             }
             }

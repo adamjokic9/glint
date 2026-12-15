@@ -32,6 +32,10 @@ struct MainView: View {
         }
     }()
 
+    /// Accordion: the main menu shrinks to icons while you're in the groups or content.
+    @State private var railCompact = false
+    private var compact: Bool { settings.collapseSidebars && railCompact }
+
     init(api: XtreamAPI) {
         self.api = api
         _live = StateObject(wrappedValue: LiveStore(api: api))
@@ -41,8 +45,16 @@ struct MainView: View {
         HStack(spacing: 0) {
             rail
                 .padding(.leading, 14).padding(.vertical, 14)
+                .onHover { inside in
+                    if inside && railCompact { withAnimation(.snappy(duration: 0.25)) { railCompact = false } }
+                }
             content
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .onHover { inside in
+                if inside && !railCompact && section != .settings {
+                    withAnimation(.snappy(duration: 0.25)) { railCompact = true }
+                }
+            }
         }
         .background(GlowBackground())
         .overlay {
@@ -98,16 +110,17 @@ struct MainView: View {
 
     private var rail: some View {
         VStack(spacing: 10) {
-            Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 50, height: 50)
+            Image(nsImage: NSApp.applicationIconImage).resizable()
+                .frame(width: compact ? 34 : 50, height: compact ? 34 : 50)
                 .padding(.top, 22).padding(.bottom, 14)
             ForEach(AppSection.allCases) { s in
                 let on = section == s
                 Button { withAnimation(.snappy(duration: 0.2)) { section = s } } label: {
                     VStack(spacing: 4) {
                         Image(systemName: s.icon).font(.system(size: 17, weight: .semibold))
-                        Text(s.rawValue).font(.system(size: 10, weight: .semibold))
+                        if !compact { Text(s.rawValue).font(.system(size: 10, weight: .semibold)) }
                     }
-                    .frame(width: 70, height: 56)
+                    .frame(width: compact ? 42 : 70, height: compact ? 42 : 56)
                     .foregroundStyle(on ? .white : Theme.textDim)
                     .background {
                         if on {
@@ -118,11 +131,12 @@ struct MainView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .help(s.rawValue)
                 .keyboardShortcut(KeyEquivalent(Character(String(AppSection.allCases.firstIndex(of: s)! + 1))), modifiers: .command)
             }
             Spacer()
         }
-        .frame(width: 88)
+        .frame(width: compact ? 56 : 88)
         .frame(maxHeight: .infinity)
         .card(radius: 24)
     }

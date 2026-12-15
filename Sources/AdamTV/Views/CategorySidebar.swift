@@ -21,63 +21,23 @@ struct CategorySidebar: View {
     var onMove: ((String, String) -> Void)? = nil
     /// Move a group by a number of places (Move up / down in the right-click menu).
     var onShift: ((String, Int) -> Void)? = nil
-    /// Accordion: shrinks to a slim strip while you browse the content next to it.
-    var collapsed = false
-    var onExpand: (() -> Void)? = nil
     @EnvironmentObject var settings: AppSettings
     @State private var pending: String?
     @State private var follow: String?
-    @State private var hoverTask: Task<Void, Never>?
     @State private var reordering = false
     @State private var dragging: String?
 
     private var canReorder: Bool { onMove != nil }
 
-    static let collapsedWidth: CGFloat = 54
-
     var body: some View {
-        Group {
-            if collapsed && !reordering { strip } else { list }
-        }
-        .card(radius: 18)
-        .sheet(item: Binding(get: { pending.map { PendingID(id: $0) } }, set: { pending = $0?.id })) { p in
-            PinSheet(title: "Enter PIN to open this group") { ok in
-                if ok { settings.unlocked = true; selected = p.id }
-                pending = nil
+        list
+            .card(radius: 18)
+            .sheet(item: Binding(get: { pending.map { PendingID(id: $0) } }, set: { pending = $0?.id })) { p in
+                PinSheet(title: "Enter PIN to open this group") { ok in
+                    if ok { settings.unlocked = true; selected = p.id }
+                    pending = nil
+                }
             }
-        }
-    }
-
-    /// Collapsed state: the current group's icon and name, written sideways. Hover or click to open.
-    private var strip: some View {
-        let current = items.first { $0.id == selected }
-        return VStack(spacing: 14) {
-            Image(systemName: current?.icon ?? "sidebar.left")
-                .font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.gradient)
-                .padding(.top, 16)
-            Text(current?.name ?? "Groups")
-                .font(.system(size: 12, weight: .bold)).lineLimit(1).truncationMode(.tail)
-                .frame(width: 190)
-                .rotationEffect(.degrees(-90))
-                .frame(width: 20, height: 190)
-                .foregroundStyle(.white.opacity(0.8))
-            Spacer()
-            Image(systemName: "chevron.right").font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.textDim)
-                .padding(.bottom, 16)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .contentShape(Rectangle())
-        .onTapGesture { onExpand?() }
-        .onHover { inside in
-            // Open after a short pause so passing over the strip doesn't flick it open.
-            hoverTask?.cancel()
-            guard inside else { return }
-            hoverTask = Task {
-                try? await Task.sleep(for: .milliseconds(250))
-                if !Task.isCancelled { onExpand?() }
-            }
-        }
-        .help("Show groups")
     }
 
     private var list: some View {

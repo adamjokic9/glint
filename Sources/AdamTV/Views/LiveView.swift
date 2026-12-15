@@ -10,8 +10,6 @@ struct LiveView: View {
     @FocusState private var listFocused: Bool
     /// Keyboard cursor in the channel list (Return plays it). Lands on the first channel when a group is picked.
     @State private var cursor: String?
-    @State private var groupsFolded = false
-    private var folded: Bool { settings.collapseSidebars && groupsFolded }
 
     var body: some View {
         let list = store.visible(favorites: library.favorites)
@@ -23,14 +21,9 @@ struct LiveView: View {
                 if !expanded {
                     CategorySidebar(items: sidebarItems, selected: $store.selectedCategory,
                                     onMove: { settings.moveCategory("live", in: store.categories, from: $0, to: $1) },
-                                    onShift: { settings.shiftCategory("live", in: store.categories, id: $0, step: $1) },
-                                    collapsed: folded,
-                                    onExpand: { withAnimation(.snappy(duration: 0.25)) { groupsFolded = false } })
-                        .frame(width: folded ? CategorySidebar.collapsedWidth : 210)
+                                    onShift: { settings.shiftCategory("live", in: store.categories, id: $0, step: $1) })
+                        .frame(width: 210)
                     channelList(list).frame(width: 370)
-                        .onHover { inside in
-                            if inside && !groupsFolded { withAnimation(.snappy(duration: 0.25)) { groupsFolded = true } }
-                        }
                 }
                 VStack(spacing: 16) {
                     playerPane(list)
@@ -173,7 +166,6 @@ struct LiveView: View {
                 cursor = first
                 listFocused = true
                 if let first { proxy.scrollTo(first, anchor: .top) }
-                if settings.collapseSidebars { withAnimation(.snappy(duration: 0.25)) { groupsFolded = true } }
             }
             .onChange(of: store.current?.id) { _, id in
                 if let id { withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(id) } }

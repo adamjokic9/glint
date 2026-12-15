@@ -189,8 +189,8 @@ private struct GeneralPane: View {
             SettingRow(title: "Play last channel on startup") {
                 Toggle("", isOn: $settings.autoplayLast).labelsHidden().toggleStyle(.switch)
             }
-            SettingRow(title: "Shrink group sidebars while browsing",
-                       detail: "The groups list folds into a slim strip while you scroll channels, the guide, movies or series. Hover it to open.",
+            SettingRow(title: "Shrink the main menu while browsing",
+                       detail: "The menu on the far left becomes icons only once you move into the groups or content, giving them more room. Hover it to open.",
                        last: true) {
                 Toggle("", isOn: $settings.collapseSidebars).labelsHidden().toggleStyle(.switch)
             }
