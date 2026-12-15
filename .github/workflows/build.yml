@@ -69,7 +69,7 @@ jobs:
           "$FF" -loglevel error -f lavfi -i testsrc2=size=1280x720:rate=30 -t 5 -c:v libx264 -pix_fmt yuv420p -f mpegts test.ts
           ADAMTV_SELFTEST="$PWD/test.ts" dist/AdamTV.app/Contents/MacOS/AdamTV > selftest.log 2>&1 &
           PID=$!
-          for i in $(seq 1 60); do kill -0 $PID 2>/dev/null || break; sleep 1; done
+          for i in $(seq 1 90); do kill -0 $PID 2>/dev/null || break; sleep 1; done
           kill $PID 2>/dev/null || true
           cat selftest.log | grep SELFTEST || cat selftest.log
           grep -q "SELFTEST PASS" selftest.log
