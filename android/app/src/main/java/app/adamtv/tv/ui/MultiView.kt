@@ -157,6 +157,12 @@ fun MultiView(
 
 @Composable
 private fun TileView(t: Tile, hasAudio: Boolean, fr: FocusRequester, modifier: Modifier, onClick: () -> Unit, onMenu: () -> Unit) {
+    // Drawn over video: white text whatever the theme.
+    androidx.compose.runtime.CompositionLocalProvider(LocalFg provides Color.White) { TileViewBody(t, hasAudio, fr, modifier, onClick, onMenu) }
+}
+
+@Composable
+private fun TileViewBody(t: Tile, hasAudio: Boolean, fr: FocusRequester, modifier: Modifier, onClick: () -> Unit, onMenu: () -> Unit) {
     val epg = remember(t.channel.id) { t.channel }
     Focusable(
         onClick, modifier.padding(2.dp).onPreviewKeyEvent { e ->
@@ -190,6 +196,12 @@ private fun TileView(t: Tile, hasAudio: Boolean, fr: FocusRequester, modifier: M
 
 @Composable
 private fun AddTile(fr: FocusRequester, modifier: Modifier, onClick: () -> Unit) {
+    // Drawn over video: white text whatever the theme.
+    androidx.compose.runtime.CompositionLocalProvider(LocalFg provides Color.White) { AddTileBody(fr, modifier, onClick) }
+}
+
+@Composable
+private fun AddTileBody(fr: FocusRequester, modifier: Modifier, onClick: () -> Unit) {
     Focusable(onClick, modifier.padding(2.dp).focusRequester(fr), radius = 6.dp) { f ->
         Column(Modifier.fillMaxSize().background(C.surface), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
             Icon(Icons.Filled.Add, tint = if (f) Color.White else C.dim, size = 40.dp)

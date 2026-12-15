@@ -2,6 +2,10 @@ package app.adamtv.tv.ui
 
 import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -58,7 +62,7 @@ import java.text.DateFormat
 import java.util.Date
 
 private val sections = listOf(
-    "playlists" to "Playlists", "general" to "General", "live" to "Live TV", "groups" to "Groups",
+    "playlists" to "Playlists", "general" to "General", "appearance" to "Appearance", "live" to "Live TV", "groups" to "Groups",
     "guide" to "TV Guide", "player" to "Player", "parental" to "Parental control", "storage" to "Storage",
     "about" to "About & updates",
 )
@@ -83,6 +87,7 @@ fun SettingsScreen(
             when (section) {
                 "playlists" -> PlaylistsPane(account, onAddPlaylist)
                 "general" -> GeneralPane()
+                "appearance" -> AppearancePane()
                 "live" -> LivePane(live)
                 "groups" -> GroupsPane(live, movies, series)
                 "guide" -> GuidePane(live)
@@ -192,6 +197,95 @@ private fun GeneralPane() = Pane {
     item { ChoiceRow("Time format", listOf("system" to "System", "h12" to "12-hour", "h24" to "24-hour"), Prefs.timeFormat) { Prefs.timeFormat = it } }
 }
 
+/** Same themes and colour names as the Mac app. */
+@Composable
+private fun AppearancePane() {
+    val cur = C.palette.value
+    var editing by remember { mutableStateOf<String?>(null) }
+    Pane {
+        item { Caption("Theme") }
+        items(Presets.chunked(4).size) { r ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (p in Presets.chunked(4)[r]) {
+                    Focusable({ applyTheme(p) }, Modifier.weight(1f).height(72.dp), selected = cur.name == p.name, radius = 14.dp) {
+                        Column(Modifier.fillMaxSize().padding(3.dp).clip(RoundedCornerShape(11.dp)).background(p.bg).padding(10.dp),
+                            verticalArrangement = Arrangement.SpaceBetween) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                T(p.name, Modifier.weight(1f), size = 14.sp, weight = FontWeight.SemiBold, color = p.text)
+                                if (cur.name == p.name) T("✓", size = 14.sp, weight = FontWeight.Bold, color = p.hi1)
+                            }
+                            Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(50))
+                                .background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(p.hi1, p.hi2))))
+                        }
+                    }
+                }
+            }
+        }
+        item { SpacerH(6.dp); Caption("Custom colours") }
+        item { ColourRow("Highlight", cur.hi1) { editing = "hi1" } }
+        item { ColourRow("Second highlight", cur.hi2) { editing = "hi2" } }
+        item { ColourRow("Background", cur.bg) { editing = "bg" } }
+        item { ColourRow("Text", cur.text) { editing = "text" } }
+        item { SettingRow("Reset", "Ocean", "Back to the standard colours") { applyTheme(Presets[0]) } }
+    }
+    editing?.let { field ->
+        val now = when (field) { "hi1" -> cur.hi1; "hi2" -> cur.hi2; "bg" -> cur.bg; else -> cur.text }
+        SwatchDialog(now, { c ->
+            val n = cur.copy(name = "Custom")
+            applyTheme(when (field) { "hi1" -> n.copy(hi1 = c); "hi2" -> n.copy(hi2 = c); "bg" -> n.copy(bg = c); else -> n.copy(text = c) })
+        }) { editing = null }
+    }
+}
+
+@Composable
+private fun ColourRow(title: String, colour: androidx.compose.ui.graphics.Color, onClick: () -> Unit) {
+    Focusable(onClick, Modifier.fillMaxWidth().height(50.dp), radius = 12.dp) {
+        Row(Modifier.fillMaxSize().card(radius = 12.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            T(title, Modifier.weight(1f), size = 15.sp, weight = FontWeight.Medium)
+            T("#" + colour.toHex(), size = 13.sp, color = C.dim)
+            SpacerW(10.dp)
+            Box(Modifier.size(26.dp).clip(RoundedCornerShape(50)).background(colour).border(1.dp, C.stroke, RoundedCornerShape(50)))
+        }
+    }
+}
+
+private val swatches = (Presets.flatMap { listOf(it.bg, it.hi1, it.hi2, it.text) } +
+    listOf("000000", "1A1F2E", "22C55E", "F97316").mapNotNull { parseHex(it) }).distinct()
+
+/** Colour picker for the remote: a grid of swatches plus a hex box. */
+@Composable
+private fun SwatchDialog(current: androidx.compose.ui.graphics.Color, onPick: (androidx.compose.ui.graphics.Color) -> Unit, onDismiss: () -> Unit) {
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
+        val first = remember { androidx.compose.ui.focus.FocusRequester() }
+        var hexText by remember { mutableStateOf(current.toHex()) }
+        Column(Modifier.width(420.dp).clip(RoundedCornerShape(20.dp)).background(C.panel)
+            .border(1.dp, C.stroke, RoundedCornerShape(20.dp)).padding(16.dp)) {
+            T("Pick a colour", size = 18.sp, weight = FontWeight.Bold)
+            SpacerH(10.dp)
+            val start = swatches.indexOf(current).coerceAtLeast(0)
+            for (row in swatches.chunked(6).withIndex()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for ((j, c) in row.value.withIndex()) {
+                        val idx = row.index * 6 + j
+                        Focusable({ onPick(c); onDismiss() },
+                            Modifier.size(54.dp, 40.dp).then(if (idx == start) Modifier.focusRequester(first) else Modifier),
+                            selected = c == current, radius = 10.dp) {
+                            Box(Modifier.fillMaxSize().padding(4.dp).clip(RoundedCornerShape(7.dp)).background(c)
+                                .border(1.dp, C.stroke, RoundedCornerShape(7.dp)))
+                        }
+                    }
+                }
+                SpacerH(8.dp)
+            }
+            T("Or type a hex colour, then OK", size = 12.sp, color = C.dim)
+            SpacerH(6.dp)
+            TvTextField(hexText, { hexText = it.take(7) }, "e.g. 5EE7FF", Modifier.fillMaxWidth(),
+                onDone = { parseHex(hexText.trim())?.let { onPick(it); onDismiss() } })
+        }
+        LaunchedEffect(Unit) { kotlinx.coroutines.delay(80); runCatching { first.requestFocus() } }
+    }
+}
+
 @Composable
 private fun LivePane(live: LiveStore) = Pane {
     item { Caption("Live TV") }
@@ -259,8 +353,8 @@ private fun GroupsPane(live: LiveStore, movies: VodStore<Movie>, series: VodStor
             val hidden = Prefs.isHidden(key)
             val locked = key in Prefs.lockedCategories
             Row(Modifier.fillMaxWidth().height(50.dp).card(radius = 12.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                T(c.name, Modifier.weight(1f), size = 14.sp, color = if (hidden) C.dim else Color.White)
-                IconButton(if (hidden) Icons.Filled.VisibilityOff else Icons.Filled.Visibility, if (hidden) C.dim else Color.White) {
+                T(c.name, Modifier.weight(1f), size = 14.sp, color = if (hidden) C.dim else C.text)
+                IconButton(if (hidden) Icons.Filled.VisibilityOff else Icons.Filled.Visibility, if (hidden) C.dim else C.text) {
                     Prefs.hiddenCategories = if (hidden) Prefs.hiddenCategories - key else Prefs.hiddenCategories + key
                 }
                 IconButton(if (locked) Icons.Filled.Lock else Icons.Filled.LockOpen, if (locked) C.warn else C.dim) {
@@ -268,8 +362,8 @@ private fun GroupsPane(live: LiveStore, movies: VodStore<Movie>, series: VodStor
                     else Prefs.lockedCategories = if (locked) Prefs.lockedCategories - key else Prefs.lockedCategories + key
                 }
                 val isMoved = moved?.first == key
-                IconButton(Icons.Filled.ArrowUpward, Color.White, if (isMoved) Modifier.focusRequester(upFr) else Modifier) { move(i, -1) }
-                IconButton(Icons.Filled.ArrowDownward, Color.White, if (isMoved) Modifier.focusRequester(downFr) else Modifier) { move(i, 1) }
+                IconButton(Icons.Filled.ArrowUpward, C.text, if (isMoved) Modifier.focusRequester(upFr) else Modifier) { move(i, -1) }
+                IconButton(Icons.Filled.ArrowDownward, C.text, if (isMoved) Modifier.focusRequester(downFr) else Modifier) { move(i, 1) }
             }
         }
         item { Pill("Reset group order", { Prefs.categoryOrder = Prefs.categoryOrder.filter { !it.startsWith("$kind:") } }) }

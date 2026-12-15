@@ -203,9 +203,9 @@ private fun MainScreen(account: Account) {
                             Modifier.fillMaxSize().then(if (on) Modifier.background(C.gradient) else Modifier),
                             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
                         ) {
-                            Icon(s.icon, tint = if (on || f) Color.White else C.dim, size = 20.dp)
+                            Icon(s.icon, tint = if (on || f) C.text else C.dim, size = 20.dp)
                             if (railFocused) SpacerH(3.dp)
-                            if (railFocused) T(s.label, size = 10.sp, weight = FontWeight.SemiBold, color = if (on || f) Color.White else C.dim, maxLines = 2,
+                            if (railFocused) T(s.label, size = 10.sp, weight = FontWeight.SemiBold, color = if (on || f) C.text else C.dim, maxLines = 2,
                                 align = androidx.compose.ui.text.style.TextAlign.Center)
                         }
                     }
@@ -263,7 +263,7 @@ private fun InstallPermissionDialog(u: app.adamtv.tv.UpdateInfo, onDismiss: () -
     androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
         val fr = remember { FocusRequester() }
         Column(
-            Modifier.width(560.dp).clip(RoundedCornerShape(20.dp)).background(Color(0xFF111633)).padding(24.dp),
+            Modifier.width(560.dp).clip(RoundedCornerShape(20.dp)).background(C.panel).padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             T("One-time step to install updates", size = 20.sp, weight = FontWeight.Bold)

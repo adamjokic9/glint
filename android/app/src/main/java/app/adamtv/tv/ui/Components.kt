@@ -126,7 +126,7 @@ fun TvTextField(
             .height(44.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(C.surface)
-            .border(if (focused) 2.dp else 1.dp, if (focused) Color.White else C.stroke, RoundedCornerShape(12.dp))
+            .border(if (focused) 2.dp else 1.dp, if (focused) C.text else C.stroke, RoundedCornerShape(12.dp))
             .focusRequester(outer)
             .onFocusChanged { boxFocused = it.isFocused }
             .onKeyEvent { e ->
@@ -161,7 +161,7 @@ fun TvTextField(
                             } else false
                         },
                     singleLine = true,
-                    textStyle = TextStyle(color = Color.White, fontSize = 15.sp),
+                    textStyle = TextStyle(color = C.text, fontSize = 15.sp),
                     cursorBrush = SolidColor(C.cyan),
                     visualTransformation = if (password) PasswordVisualTransformation() else VisualTransformation.None,
                     keyboardOptions = KeyboardOptions(
@@ -275,7 +275,7 @@ private fun GroupRow(
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 if (star) Icon(Icons.Filled.Star, tint = C.warn, size = 14.dp)
                 else T(name.filter { it.isLetterOrDigit() }.take(2).uppercase(), size = 10.sp, weight = FontWeight.Bold,
-                    color = if (selected) Color.White else C.dim)
+                    color = if (selected) C.text else C.dim)
             }
         }
         return
@@ -285,7 +285,7 @@ private fun GroupRow(
             if (moving) { T("⇅", size = 14.sp, weight = FontWeight.Bold); SpacerW(6.dp) }
             if (star) { Icon(Icons.Filled.Star, tint = C.warn, size = 14.dp); Spacer(Modifier.width(6.dp)) }
             T(name, Modifier.weight(1f), size = 14.sp, weight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                color = if (selected || f) Color.White else Color.White.copy(alpha = 0.75f))
+                color = if (selected || f) C.text else C.text.copy(alpha = 0.75f))
             if (locked) Icon(Icons.Filled.Lock, tint = C.dim, size = 14.dp)
             else if (count != null) T("$count", size = 12.sp, color = C.dim)
         }
@@ -298,7 +298,7 @@ fun ChoiceDialog(title: String, options: List<Pair<String, String>>, selected: S
     Dialog(onDismissRequest = onDismiss) {
         val first = remember { FocusRequester() }
         Column(
-            Modifier.width(380.dp).clip(RoundedCornerShape(20.dp)).background(Color(0xFF111633))
+            Modifier.width(380.dp).clip(RoundedCornerShape(20.dp)).background(C.panel)
                 .border(1.dp, C.stroke, RoundedCornerShape(20.dp)).padding(16.dp)
         ) {
             T(title, size = 18.sp, weight = FontWeight.Bold)
@@ -327,7 +327,7 @@ fun PinDialog(title: String, onResult: (String?) -> Unit) {
     Dialog(onDismissRequest = { onResult(null) }) {
         val fr = remember { FocusRequester() }
         Column(
-            Modifier.width(360.dp).clip(RoundedCornerShape(20.dp)).background(Color(0xFF111633))
+            Modifier.width(360.dp).clip(RoundedCornerShape(20.dp)).background(C.panel)
                 .border(1.dp, C.stroke, RoundedCornerShape(20.dp)).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
