@@ -39,6 +39,11 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
@@ -102,6 +107,7 @@ private fun MainScreen(account: Account) {
     var resumed by remember { mutableIntStateOf(0) }
     var railFocused by remember { mutableStateOf(false) }
     val railFocus = remember { Section.entries.associateWith { FocusRequester() } }
+    val groupEntry = remember { FocusRequester() }
 
     // Pick live playback back up after returning to the app.
     val owner = LocalLifecycleOwner.current
@@ -181,7 +187,12 @@ private fun MainScreen(account: Account) {
                 SpacerH(10.dp)
                 for (s in Section.entries) {
                     val on = s == section
-                    Focusable({ section = s }, Modifier.size(if (railFocused) 68.dp else 46.dp, if (!railFocused) 46.dp else if (s == Section.Live) 66.dp else 58.dp).focusRequester(railFocus[s]!!), radius = 16.dp) { f ->
+                    Focusable({ section = s }, Modifier.onPreviewKeyEvent { e ->
+                        // ▶ from the menu goes straight to the chosen group in the sidebar.
+                        if (e.type == KeyEventType.KeyDown && e.key == Key.DirectionRight && s == section &&
+                            (s == Section.Live || s == Section.Movies || s == Section.Series)
+                        ) runCatching { groupEntry.requestFocus() }.isSuccess else false
+                    }.size(if (railFocused) 68.dp else 46.dp, if (!railFocused) 46.dp else if (s == Section.Live) 66.dp else 58.dp).focusRequester(railFocus[s]!!), radius = 16.dp) { f ->
                         Column(
                             Modifier.fillMaxSize().then(if (on) Modifier.background(C.gradient) else Modifier),
                             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
@@ -197,6 +208,7 @@ private fun MainScreen(account: Account) {
             Column(Modifier.weight(1f).fillMaxHeight()) {
                 Updater.available.value?.let { u -> UpdateBanner(u.version) { scope.launch { Updater.install(ctx, u) } } }
                 Box(Modifier.weight(1f)) {
+                    androidx.compose.runtime.CompositionLocalProvider(LocalGroupEntry provides groupEntry) {
                     when (section) {
                         Section.Live -> LiveGuide(
                             live, GuideMode.Browse(showPreview = fullscreen == null && multiview == null && vod == null, focusKey = guideFocusKey),
@@ -212,6 +224,7 @@ private fun MainScreen(account: Account) {
                             }
                         }
                         Section.Settings -> SettingsScreen(live, movies, series, info) { adding = true }
+                    }
                     }
                 }
             }

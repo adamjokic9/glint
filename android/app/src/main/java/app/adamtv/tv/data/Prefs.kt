@@ -54,7 +54,7 @@ object Prefs {
     var timeFormat by Pref("timeFormat", "system")   // system | h12 | h24
     /** Automatic updates while the app is open, in hours (0 = off). */
     var playlistRefreshHours by Pref("playlistRefreshHours", 0)
-    var epgRefreshHours by Pref("epgRefreshHours", 1)
+    var epgRefreshHours by Pref("epgRefreshHours", 12)  // the guide is also fetched fresh every time the app starts
 
     // Live TV
     var streamFormat by Pref("streamFormat", "ts")   // ts | m3u8
