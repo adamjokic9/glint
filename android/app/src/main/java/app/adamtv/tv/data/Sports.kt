@@ -149,9 +149,18 @@ private fun str(v: Any?): String? = when (v) {
 object Espn {
     private fun base(l: League) = "https://site.api.espn.com/apis/site/v2/sports/${l.path}"
 
+    /** League logos seen in the feeds (league id -> image URL). */
+    val logos = java.util.concurrent.ConcurrentHashMap<String, String>()
+
     fun scoreboard(league: League, day: String): List<SportsGame> {
         if (league.tsdb.isNotEmpty()) return SportsDb.day(league, day)
-        return parse(getJson(base(league) + "/scoreboard?dates=$day&limit=200"), league.id)
+        val root = getJson(base(league) + "/scoreboard?dates=$day&limit=200")
+        // The league's logo, the version made for dark backgrounds when there is one.
+        root.optJSONArray("leagues")?.optJSONObject(0)?.optJSONArray("logos").objects().let { ls ->
+            val dark = ls.firstOrNull { l -> l.optJSONArray("rel")?.let { r -> (0 until r.length()).any { r.optString(it) == "dark" } } == true }
+            (dark ?: ls.firstOrNull())?.optString("href")?.takeIf { it.startsWith("http") }?.let { logos[league.id] = it }
+        }
+        return parse(root, league.id)
     }
 
     /** A team's coming games (next five). */
@@ -291,6 +300,12 @@ object SportsDb {
 
     /** Games on a local day (yyyyMMdd). TheSportsDB dates are UTC, so evening games sit on the next UTC day. */
     fun day(league: League, day: String): List<SportsGame> {
+        if (!Espn.logos.containsKey(league.id)) runCatching {
+            getJson("https://www.thesportsdb.com/api/v1/json/$key/lookupleague.php?id=${league.tsdb}")
+                .optJSONArray("leagues")?.optJSONObject(0)?.let { l ->
+                    l.optString("strBadge").ifBlank { l.optString("strLogo") }.takeIf { it.startsWith("http") }?.let { Espn.logos[league.id] = it }
+                }
+        }
         val local = SimpleDateFormat("yyyyMMdd", Locale.US).parse(day) ?: return emptyList()
         val utc = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
         val out = ArrayList<SportsGame>()
@@ -368,6 +383,16 @@ object Sports {
     private val alerted = HashSet<String>()
 
     fun enabled() = Leagues.filter { it.id !in Prefs.sportsOff }
+
+    /** League logos (league id -> URL), kept between runs so the sidebar has them at once. */
+    val leagueLogos = mutableStateMapOf<String, String>().apply {
+        for (e in Prefs.sportsLeagueLogos) { val i = e.indexOf('|'); if (i > 0) put(e.substring(0, i), e.substring(i + 1)) }
+    }
+    private fun syncLogos() {
+        var changed = false
+        for ((k, v) in Espn.logos) if (leagueLogos[k] != v) { leagueLogos[k] = v; changed = true }
+        if (changed) Prefs.sportsLeagueLogos = leagueLogos.map { "${it.key}|${it.value}" }.toSet()
+    }
 
     fun dayMillis(offset: Int): Long = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, offset) }.timeInMillis
     fun dayKey(offset: Int): String = SimpleDateFormat("yyyyMMdd", Locale.US).format(dayMillis(offset))
@@ -456,6 +481,7 @@ object Sports {
             if (!vis) wait = maxOf(wait, 60_000L)
             due[k] = System.currentTimeMillis() + wait
         }
+        syncLogos()
         updated.longValue = System.currentTimeMillis()
     }
 

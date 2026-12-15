@@ -82,6 +82,15 @@ struct MainView: View {
             }
         }
         .animation(.snappy(duration: 0.3), value: sports.alert)
+        .overlay(alignment: .bottom) {
+            if let n = live.notice {
+                Text(n).font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
+                    .padding(.horizontal, 16).padding(.vertical, 10)
+                    .background(.black.opacity(0.8), in: RoundedRectangle(cornerRadius: 12))
+                    .padding(.bottom, 40)
+                    .task(id: n) { try? await Task.sleep(for: .seconds(5)); if live.notice == n { live.notice = nil } }
+            }
+        }
         .overlay { EasterEggPopup(egg: egg) }
         .animation(.easeOut(duration: 0.2), value: egg.showing)
         .onAppear { egg.start() }
@@ -136,9 +145,9 @@ struct MainView: View {
         case .movies: MoviesView(api: api)
         case .series: SeriesView(api: api)
         case .sports:
-            SportsView(store: sports, live: live, onPlay: { ch in
-                // Watch: straight to the game, full screen.
-                live.play(ch)
+            SportsView(store: sports, live: live, onPlay: { ch, backups in
+                // Watch: straight to the game, full screen (next channel if it doesn't start).
+                live.playGame(ch, backups: backups)
                 section = .live
                 live.fullScreen = true
             }, onFind: { network in

@@ -10,6 +10,8 @@ struct CategorySidebar: View {
         let name: String
         var count: Int? = nil
         var icon: String? = nil
+        /// A picture shown instead of the icon (league logos in Sports).
+        var imageURL: String? = nil
         var locked = false
         /// Number of games live right now (Sports); shown as a red badge.
         var live: Int? = nil
@@ -134,6 +136,8 @@ struct CategorySidebar: View {
             if reordering && item.movable {
                 Image(systemName: "line.3.horizontal").font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(Theme.accent).frame(width: 16)
+            } else if let url = item.imageURL {
+                RemoteImage(url: url, maxPixel: 48).frame(width: 16, height: 16)
             } else if let icon = item.icon {
                 Image(systemName: icon).font(.system(size: 11, weight: .semibold)).frame(width: 16)
             }

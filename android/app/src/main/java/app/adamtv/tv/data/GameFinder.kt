@@ -9,8 +9,57 @@ import kotlinx.coroutines.coroutineScope
  * 90 = a channel named after both teams; 70 = the guide names one team; below that = a league
  * package or TV network channel we couldn't confirm. Same rules as the Mac app.
  */
-data class GameMatch(val channel: Channel, val score: Int, val programme: String?) {
+data class GameMatch(
+    val channel: Channel, val score: Int, val programme: String?,
+    /** Checked just now: true = the stream answers with video, false = it doesn't, null = not checked. */
+    val streaming: Boolean? = null,
+) {
     companion object { const val SURE = 70 }
+}
+
+private val probeClient by lazy {
+    XtreamApi.http.newBuilder()
+        .connectTimeout(4, java.util.concurrent.TimeUnit.SECONDS)
+        .readTimeout(4, java.util.concurrent.TimeUnit.SECONDS)
+        .callTimeout(6, java.util.concurrent.TimeUnit.SECONDS)
+        .build()
+}
+
+/**
+ * True when the channel's stream answers right now and sends data (event and package channels
+ * are often off the air outside game time). Opens one connection briefly, then closes it.
+ */
+suspend fun LiveStore.isStreaming(ch: Channel): Boolean = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+    runCatching {
+        val req = okhttp3.Request.Builder().url(api.liveUrl(ch))
+            .header("User-Agent", Prefs.userAgent.ifBlank { "AdamTV/1.0" }).build()
+        probeClient.newCall(req).execute().use { r ->
+            if (!r.isSuccessful) return@use false
+            val src = r.body?.source() ?: return@use false
+            // A few TS packets (or the start of an HLS playlist) means it's on the air.
+            src.request(1880L) || src.buffer.size > 0
+        }
+    }.getOrDefault(false)
+}
+
+/**
+ * Puts a channel that is actually streaming first: checks the likely channels in order (at most
+ * four) and stops at the first one on the air. Channels found off the air move to the end.
+ */
+suspend fun LiveStore.verifyStreams(matches: List<GameMatch>): List<GameMatch> {
+    val out = matches.toMutableList()
+    var checked = 0
+    for (i in out.indices) {
+        if (checked >= 4) break
+        val m = out[i]
+        if (m.score < 40 && i > 0) break
+        checked++
+        val ok = isStreaming(m.channel)
+        out[i] = m.copy(streaming = ok)
+        if (ok) break
+    }
+    val (dead, rest) = out.partition { it.streaming == false }
+    return rest + dead
 }
 
 private val sportsNetworks = listOf(

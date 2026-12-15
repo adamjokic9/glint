@@ -63,6 +63,7 @@ import app.adamtv.tv.data.Sports
 import app.adamtv.tv.data.SportsGame
 import app.adamtv.tv.data.SportsTeam
 import app.adamtv.tv.data.findChannels
+import app.adamtv.tv.data.verifyStreams
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -91,7 +92,8 @@ internal fun sportIcon(sport: String): ImageVector = when (sport) {
 @Composable
 fun SportsScreen(
     live: app.adamtv.tv.data.LiveStore,
-    onPlay: (app.adamtv.tv.data.Channel) -> Unit,
+    /** Play a channel full screen; the backups are tried in turn if it doesn't start. */
+    onPlay: (app.adamtv.tv.data.Channel, List<app.adamtv.tv.data.Channel>) -> Unit,
     onFind: (String) -> Unit,
     onMultiview: (List<app.adamtv.tv.data.Channel>) -> Unit,
 ) {
@@ -109,11 +111,15 @@ fun SportsScreen(
         if (finding != null) return
         finding = g.id
         scope.launch {
-            val matches = runCatching { live.findChannels(g) }.getOrDefault(emptyList())
+            var matches = runCatching { live.findChannels(g) }.getOrDefault(emptyList())
+            // Only play a channel that is on the air right now; dead event channels go last.
+            if (g.state != GameState.Final) matches = runCatching { live.verifyStreams(matches) }.getOrDefault(matches)
             finding = null
             val best = matches.firstOrNull()
-            if (!choose && best != null && best.score >= app.adamtv.tv.data.GameMatch.SURE) onPlay(best.channel)
-            else choice = g to matches
+            if (!choose && best != null && best.score >= app.adamtv.tv.data.GameMatch.SURE && best.streaming != false) {
+                val backups = matches.drop(1).filter { it.score >= 40 && it.streaming != false }.map { it.channel }.take(3)
+                onPlay(best.channel, backups)
+            } else choice = g to matches
         }
     }
     fun openMulti() {
@@ -186,7 +192,7 @@ fun SportsScreen(
         }
     }
     choice?.let { (g, matches) ->
-        GameChannelDialog(g, matches, onPlay = { choice = null; onPlay(it) }, onFind = { choice = null; onFind(it) }) { choice = null }
+        GameChannelDialog(g, matches, onPlay = { choice = null; onPlay(it, emptyList()) }, onFind = { choice = null; onFind(it) }) { choice = null }
     }
     detail?.let { g0 ->
         // Follow live updates of the open game.
@@ -220,7 +226,9 @@ private fun LeagueSidebar(leagues: List<League>, selected: String, onSelect: (St
                     .then(if (on && entry != null) Modifier.focusRequester(entry) else Modifier),
                     selected = on, radius = 10.dp, onFocus = { if (it) onSelect(id) }) { f ->
                     Row(Modifier.fillMaxSize().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(icon, tint = if (on || f) C.text else C.dim, size = 14.dp)
+                        val logo = Sports.leagueLogos[id]
+                        if (logo != null) RemoteImage(logo, Modifier.size(18.dp), sizePx = 54)
+                        else Icon(icon, tint = if (on || f) C.text else C.dim, size = 14.dp)
                         SpacerW(8.dp)
                         T(name, Modifier.weight(1f), size = 13.sp, weight = if (on) FontWeight.Bold else FontWeight.Medium,
                             color = if (on || f) C.text else C.text.copy(alpha = 0.75f))
@@ -349,7 +357,7 @@ private fun GameGrid(groups: List<Pair<League, List<SportsGame>>>, showHeaders: 
         for ((league, games) in groups) {
             if (showHeaders) item(key = "h-" + league.id, span = { GridItemSpan(maxLineSpan) }) {
                 Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(sportIcon(league.sport), tint = C.label, size = 13.dp); SpacerW(6.dp); Caption(league.name)
+                    LeagueMark(league, 22.dp); SpacerW(8.dp); Caption(league.name)
                 }
             }
             items(games, key = { league.id + "-" + it.id }) { g ->
@@ -367,6 +375,7 @@ private fun GameCard(g: SportsGame, finding: Boolean, favorite: Boolean, inMulti
         Column(Modifier.fillMaxWidth().card(radius = 14.dp, highlighted = g.state == GameState.Live).padding(horizontal = 11.dp, vertical = 9.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (favorite) { Icon(Icons.Filled.Star, tint = Gold, size = 11.dp); SpacerW(3.dp) }
+                LeagueById[g.league]?.let { LeagueMark(it, 13.dp); SpacerW(4.dp) }
                 T(LeagueById[g.league]?.short.orEmpty(), Modifier.weight(1f), size = 9.sp, weight = FontWeight.Bold, color = C.label)
                 if (inMulti) { Icon(Icons.Filled.GridView, tint = C.cyan, size = 11.dp); SpacerW(5.dp) }
                 Status(g, h24)
@@ -453,7 +462,11 @@ private fun GameChannelDialog(
                                 T(m.channel.name, size = 13.sp, weight = FontWeight.SemiBold)
                                 m.programme?.let { T(it, size = 10.5.sp, color = C.dim) }
                             }
-                            if (m.score >= app.adamtv.tv.data.GameMatch.SURE) {
+                            if (m.streaming == false) {
+                                Box(Modifier.clip(RoundedCornerShape(50)).background(C.surfaceHigh).padding(horizontal = 8.dp, vertical = 2.dp)) {
+                                    T("Not streaming now", size = 9.5.sp, weight = FontWeight.Bold, color = C.dim)
+                                }
+                            } else if (m.score >= app.adamtv.tv.data.GameMatch.SURE) {
                                 Box(Modifier.clip(RoundedCornerShape(50)).background(C.gradient).padding(horizontal = 8.dp, vertical = 2.dp)) {
                                     T("Showing it", size = 9.5.sp, weight = FontWeight.Bold, color = Color.White)
                                 }
@@ -470,4 +483,12 @@ private fun GameChannelDialog(
         }
         LaunchedEffect(Unit) { kotlinx.coroutines.delay(100); runCatching { first.requestFocus() } }
     }
+}
+
+/** The league's own logo once the feed has given it, else the sport's icon. */
+@Composable
+internal fun LeagueMark(league: League, size: androidx.compose.ui.unit.Dp) {
+    val logo = Sports.leagueLogos[league.id]
+    if (logo != null) RemoteImage(logo, Modifier.size(size), sizePx = 64)
+    else Icon(sportIcon(league.sport), tint = C.label, size = size * 0.8f)
 }
