@@ -1,11 +1,19 @@
 import SwiftUI
 import AppKit
+import AVFoundation
 
 /// Hidden easter egg: ↑ ↑ ↓ ↓ ← → ← → anywhere in the app shows a photo popup.
 /// Arrow keys still reach the app as usual; we only watch them go by.
 @MainActor
 final class EasterEgg: ObservableObject {
-    @Published var showing = false
+    @Published var showing = false {
+        didSet {
+            guard showing != oldValue else { return }
+            if showing { player?.currentTime = 0; player?.play() } else { player?.stop() }
+        }
+    }
+    // Short wild-west jingle (William Tell galop, public domain, synthesized for the app).
+    private lazy var player: AVAudioPlayer? = Bundle.main.url(forResource: "egg", withExtension: "m4a").flatMap { try? AVAudioPlayer(contentsOf: $0) }
     private var monitor: Any?
     private var recent: [UInt16] = []
     // macOS key codes: up 126, down 125, left 123, right 124.
