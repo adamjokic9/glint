@@ -116,7 +116,7 @@ private fun MainScreen(account: Account) {
             if (e == Lifecycle.Event.ON_START) resumed++
             // Back from Fire TV settings with "Install unknown apps" now on: carry on with the update.
             if (e == Lifecycle.Event.ON_RESUME) Updater.needsPermission.value?.let { u ->
-                if (Updater.canInstall(ctx)) scope.launch { Updater.install(ctx, u) }
+                if (Updater.canInstall(ctx)) Updater.start(ctx, u)
             }
         }
         owner.lifecycle.addObserver(obs)
@@ -142,7 +142,7 @@ private fun MainScreen(account: Account) {
     }
     // Update check: at start, then every 6 hours.
     LaunchedEffect(Unit) {
-        while (true) { Updater.check(); Updater.message.value = null; delay(6 * 3_600_000L) }
+        while (true) { Updater.check()?.let { Updater.prefetch(ctx, it) }; Updater.message.value = null; delay(6 * 3_600_000L) }
     }
 
     // Live playback follows the selected channel while Live, Guide or full screen is showing.
@@ -206,7 +206,7 @@ private fun MainScreen(account: Account) {
                 }
             }
             Column(Modifier.weight(1f).fillMaxHeight()) {
-                Updater.available.value?.let { u -> UpdateBanner(u.version) { scope.launch { Updater.install(ctx, u) } } }
+                Updater.available.value?.let { u -> UpdateBanner(u.version) { Updater.start(ctx, u) } }
                 Box(Modifier.weight(1f)) {
                     androidx.compose.runtime.CompositionLocalProvider(LocalGroupEntry provides groupEntry) {
                     when (section) {
@@ -269,7 +269,7 @@ private fun InstallPermissionDialog(u: app.adamtv.tv.UpdateInfo, onDismiss: () -
             T("If you don't see Developer options: My Fire TV > About, press OK on your Fire TV's name 7 times.", size = 12.sp, color = C.dim, maxLines = 2)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Pill("Open Fire TV settings", { Updater.openPermissionSettings(ctx) }, Modifier.focusRequester(fr), icon = Icons.Filled.Settings, primary = true)
-                Pill("Try again", { scope.launch { Updater.install(ctx, u) } })
+                Pill("Try again", { Updater.start(ctx, u) })
                 Pill("Later", onDismiss)
             }
             T("Or reinstall with Downloader: ${Updater.downloadLink}", size = 11.sp, color = C.dim, maxLines = 2)

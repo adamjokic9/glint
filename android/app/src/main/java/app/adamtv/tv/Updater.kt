@@ -10,7 +10,13 @@ import androidx.core.content.FileProvider
 import app.adamtv.tv.data.XtreamApi
 import app.adamtv.tv.data.obj
 import app.adamtv.tv.data.s
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -72,7 +78,58 @@ object Updater {
         }
     }
 
-    /** Downloads the APK and opens the system installer. */
+    // Downloads run in an app-wide scope, so leaving a screen never cancels an update halfway.
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var job: Deferred<File?>? = null
+    private var jobCode = 0
+    @Volatile private var showProgress = false
+
+    private fun apkFile(ctx: Context, code: Int) = File(File(ctx.cacheDir, "updates"), "AdamTV-$code.apk")
+
+    /** One shared download per version: a background prefetch and a press of Update reuse it. */
+    private fun download(ctx: Context, info: UpdateInfo): Deferred<File?> {
+        job?.let { if (jobCode == info.code && it.isActive) return it }
+        val done = apkFile(ctx, info.code)
+        if (done.exists() && done.length() > 0) return CompletableDeferred(done)
+        jobCode = info.code
+        return appScope.async(Dispatchers.IO) {
+            val dir = done.parentFile!!.apply { mkdirs(); listFiles()?.forEach { it.delete() } }
+            val part = File(dir, "download.part")
+            try {
+                XtreamApi.http.newCall(Request.Builder().url(info.apkUrl).build()).execute().use { resp ->
+                    if (!resp.isSuccessful) throw Exception("HTTP ${resp.code}")
+                    val body = resp.body!!
+                    val total = body.contentLength().toFloat()
+                    body.byteStream().use { input ->
+                        part.outputStream().use { o ->
+                            val buf = ByteArray(64 * 1024)
+                            var got = 0L
+                            while (true) {
+                                val n = input.read(buf)
+                                if (n < 0) break
+                                o.write(buf, 0, n)
+                                got += n
+                                if (total > 0 && showProgress) progress.value = got / total
+                            }
+                        }
+                    }
+                }
+                if (!part.renameTo(done)) throw Exception("rename")
+                done
+            } catch (e: Exception) {
+                part.delete()
+                null
+            }
+        }.also { job = it }
+    }
+
+    /** Fetch a newer version quietly in the background, so pressing Update opens the installer straight away. */
+    fun prefetch(ctx: Context, info: UpdateInfo) { download(ctx.applicationContext, info) }
+
+    /** One press of Update: download if needed, then open the installer. */
+    fun start(ctx: Context, info: UpdateInfo) { appScope.launch { install(ctx, info) } }
+
+    /** Downloads the APK (or reuses the prefetched one) and opens the system installer. */
     suspend fun install(ctx: Context, info: UpdateInfo) {
         if (!canInstall(ctx)) {
             // Show the on-screen steps; the install continues by itself once it's allowed.
@@ -80,41 +137,25 @@ object Updater {
             return
         }
         needsPermission.value = null
-        val file = withContext(Dispatchers.IO) {
-            try {
-                val dir = File(ctx.cacheDir, "updates").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
-                val out = File(dir, ASSET)
-                progress.value = 0f
-                XtreamApi.http.newCall(Request.Builder().url(info.apkUrl).build()).execute().use { resp ->
-                    if (!resp.isSuccessful) throw Exception("HTTP ${resp.code}")
-                    val body = resp.body!!
-                    val total = body.contentLength().toFloat()
-                    body.byteStream().use { input ->
-                        out.outputStream().use { o ->
-                            val buf = ByteArray(64 * 1024)
-                            var done = 0L
-                            while (true) {
-                                val n = input.read(buf)
-                                if (n < 0) break
-                                o.write(buf, 0, n)
-                                done += n
-                                if (total > 0) progress.value = done / total
-                            }
-                        }
-                    }
-                }
-                out
-            } catch (e: Exception) {
-                message.value = "Download failed. Check your connection and try again."
-                null
-            } finally {
-                progress.value = null
-            }
-        } ?: return
+        if (showProgress) return   // already on its way
+        showProgress = true
+        message.value = null
+        progress.value = progress.value ?: 0f
+        val file = try { download(ctx.applicationContext, info).await() } finally {
+            showProgress = false
+            progress.value = null
+        }
+        if (file == null) {
+            job = null
+            message.value = "Download failed. Check your connection and try again."
+            return
+        }
         val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", file)
         val intent = Intent(Intent.ACTION_VIEW)
             .setDataAndType(uri, "application/vnd.android.package-archive")
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-        ctx.startActivity(intent)
+        try { ctx.startActivity(intent) } catch (e: Exception) {
+            message.value = "Couldn't open the installer. Use the Downloader link instead."
+        }
     }
 }

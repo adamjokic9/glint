@@ -385,11 +385,11 @@ private fun AboutPane() {
     Pane {
         item { Caption("About") }
         item { SettingRow("AdamTV for Fire TV", "Version ${BuildConfig.VERSION_NAME}") {} }
-        item { SettingRow("Check for updates", Updater.message.value ?: "") { scope.launch { Updater.check() } } }
+        item { SettingRow("Check for updates", Updater.message.value ?: "") { scope.launch { Updater.check()?.let { Updater.prefetch(ctx, it) } } } }
         if (avail != null) item {
             val p = Updater.progress.value
             SettingRow("Install version ${avail.version}", if (p != null) "${(p * 100).toInt()}%" else "Update", "Downloads and opens the installer") {
-                if (p == null) scope.launch { Updater.install(ctx, avail) }
+                if (p == null) Updater.start(ctx, avail)
             }
         }
         item { T("Download link for a fresh install (Downloader app):", size = 12.sp, color = C.dim) }
