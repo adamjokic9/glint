@@ -173,7 +173,7 @@ fun LiveGuide(
                     Box(Modifier.fillMaxHeight().width(284.dp).clip(RoundedCornerShape(14.dp)).background(Color.Black)) {
                         val show = (mode as GuideMode.Browse).showPreview
                         if (current != null && show) {
-                            PlayerSurface(Modifier.fillMaxSize())
+                            PlayerSurface(Modifier.fillMaxSize(), handoff = true)
                             val err = PlayerHost.error.value
                             if (err != null) T(err, Modifier.align(Alignment.Center).padding(10.dp), size = 12.sp, maxLines = 3)
                             else if (PlayerHost.buffering.value) T("Loading…", Modifier.align(Alignment.Center), color = C.dim)
