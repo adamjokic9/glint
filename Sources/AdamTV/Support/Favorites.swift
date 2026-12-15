@@ -100,3 +100,12 @@ struct HistoryItem: Codable, Identifiable, Hashable {
     var progress: Double { duration > 0 ? min(position / duration, 1) : 0 }
     var inProgress: Bool { kind != .live && position > 10 && progress < 0.95 }
 }
+
+extension Library {
+    /// Toggles a channel's favourite and returns a short confirmation to show.
+    @discardableResult
+    func toggleFavoriteWithMessage(_ ch: Channel) -> String {
+        toggleFavorite(ch.id)
+        return isFavorite(ch.id) ? "★ Added \(ch.name) to Favourites" : "Removed \(ch.name) from Favourites"
+    }
+}

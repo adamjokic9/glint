@@ -10,6 +10,7 @@ struct GuideView: View {
 
     @State private var windowStart = GuideView.roundedNow()
     @State private var selected: Programme?
+    @State private var toast: String?
 
     private var span: TimeInterval { Double(max(settings.guideHours, 1)) * 3600 }
     private let rowHeight: CGFloat = 58
@@ -65,6 +66,7 @@ struct GuideView: View {
         .padding(.top, 28)
         .onAppear { store.attachViewer() }
         .onDisappear { store.detachViewer() }
+        .overlay(alignment: .bottom) { FavoriteToast(message: $toast) }
     }
 
     // MARK: Preview (fixed height, so the guide never changes size)
@@ -176,18 +178,25 @@ struct GuideView: View {
         let windowEnd = windowStart + span
         let progs = (schedules[ch.id] ?? []).filter { $0.end > windowStart && $0.start < windowEnd }
         return HStack(spacing: 0) {
-            Button { selected = nil; store.play(ch) } label: {
-                HStack(spacing: 8) {
-                    RemoteImage(url: ch.logo, maxPixel: 80).frame(width: 36, height: 26)
-                    Text(ch.name).lineLimit(1).font(.system(size: 12, weight: .medium))
-                    Spacer(minLength: 0)
+            HStack(spacing: 8) {
+                RemoteImage(url: ch.logo, maxPixel: 80).frame(width: 36, height: 26)
+                Text(ch.name).lineLimit(1).font(.system(size: 12, weight: .medium))
+                Spacer(minLength: 0)
+                if library.isFavorite(ch.id) {
+                    Image(systemName: "star.fill").font(.system(size: 9)).foregroundStyle(.yellow)
                 }
-                .padding(.horizontal, 10)
-                .frame(width: channelWidth, height: rowHeight)
-                .background(Theme.surface)
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .padding(.horizontal, 10)
+            .frame(width: channelWidth, height: rowHeight)
+            .background(Theme.surface)
+            .contentShape(Rectangle())
+            .onTapGesture { selected = nil; store.play(ch) }
+            .onLongPressGesture(minimumDuration: 0.5) { toast = library.toggleFavoriteWithMessage(ch) }
+            .contextMenu {
+                Button(library.isFavorite(ch.id) ? "Remove from Favourites" : "Add to Favourites") {
+                    toast = library.toggleFavoriteWithMessage(ch)
+                }
+            }
 
             ZStack(alignment: .leading) {
                 if progs.isEmpty {
