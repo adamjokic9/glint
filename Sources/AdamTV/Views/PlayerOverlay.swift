@@ -156,4 +156,26 @@ enum AppWindow {
     static var isFullScreen: Bool { main?.styleMask.contains(.fullScreen) ?? false }
     static func toggleFullScreen() { main?.toggleFullScreen(nil) }
     static func setFullScreen(_ on: Bool) { if isFullScreen != on { toggleFullScreen() } }
+
+    /// Big enough for the player, channel list, groups and menu side by side, but never bigger
+    /// than the screen (90% of it).
+    static var comfortableSize: CGSize {
+        let screen = NSScreen.main?.visibleFrame.size ?? CGSize(width: 1440, height: 900)
+        return CGSize(width: min(1480, screen.width * 0.92), height: min(920, screen.height * 0.92))
+    }
+
+    /// Windows saved by older versions may be too small and cut things off: enlarge once, centred.
+    static func fitIfTooSmall() {
+        DispatchQueue.main.async {
+            guard let w = main, !isFullScreen,
+                  !UserDefaults.standard.bool(forKey: "fittedWindow1") else { return }
+            UserDefaults.standard.set(true, forKey: "fittedWindow1")
+            let want = comfortableSize
+            guard w.frame.width < want.width - 40 || w.frame.height < want.height - 40,
+                  let vis = w.screen?.visibleFrame else { return }
+            let size = CGSize(width: max(w.frame.width, want.width), height: max(w.frame.height, want.height))
+            let origin = CGPoint(x: vis.midX - size.width / 2, y: vis.midY - size.height / 2)
+            w.setFrame(CGRect(origin: origin, size: size), display: true, animate: true)
+        }
+    }
 }

@@ -13,6 +13,7 @@ struct AdamTVApp: App {
                 .preferredColorScheme(.dark)
         }
         .windowStyle(.hiddenTitleBar)
+        .defaultSize(AppWindow.comfortableSize)
         .commands {
             CommandGroup(after: .appInfo) {
                 Button("Check for Updates…") {
@@ -49,6 +50,7 @@ struct RootView: View {
         .background(GlowBackground())
         .overlay(alignment: .top) { UpdateBanner().animation(.snappy, value: Updater.shared.available).animation(.snappy, value: Updater.shared.showStatus) }
         .task {
+            AppWindow.fitIfTooSmall()
             // Report a failed install from last time, then check on launch and every 6 hours.
             Updater.shared.verifyLastInstall()
             while !Task.isCancelled {

@@ -176,6 +176,7 @@ struct GuideView: View {
             }
             .frame(width: width, height: 24, alignment: .leading)
         }
+        .frame(height: 24)   // Color.clear above is flexible; without this the time row ate half the grid
         .background(Theme.surface)
     }
 
