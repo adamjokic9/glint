@@ -73,6 +73,9 @@ struct LiveGuideView: View {
             }
         }
         .padding(.horizontal, 16).padding(.top, 22).padding(.bottom, 14)
+        .background {
+            Button("") { resumeFullScreen() }.keyboardShortcut("f", modifiers: .command).opacity(0)
+        }
         .overlay { if store.loading { ProgressView("Loading channels…") } }
         .overlay {
             if let e = store.error {
@@ -256,6 +259,11 @@ struct LiveGuideView: View {
                     .onKeyPress(.downArrow) { moveCursor(1, list, proxy); return .handled }
                     .onKeyPress(.upArrow) { moveCursor(-1, list, proxy); return .handled }
                     .onKeyPress(.return) { if let c = list.first(where: { $0.id == cursor }) { activate(c) }; return .handled }
+                    .onKeyPress(.escape, phases: [.down, .repeat]) { press in
+                        // Hold Esc (like holding Back on the remote) to return to full screen.
+                        if press.phase == .repeat { resumeFullScreen(); return .handled }
+                        return .ignored
+                    }
                     .onChange(of: store.selectedCategory) { _, _ in
                         // A new group starts at its first channel.
                         let first = store.visible(favorites: library.favorites).first?.id
@@ -288,6 +296,15 @@ struct LiveGuideView: View {
         cursor = ch.id
         gridFocused = true
         if ch.id == store.current?.id { goFullScreen() } else { selected = nil; store.play(ch) }
+    }
+
+    /// Brings the channel in the preview (or the last one watched) back to full screen.
+    private func resumeFullScreen() {
+        if store.current == nil, let id = UserDefaults.standard.string(forKey: "lastChannel"),
+           let ch = store.channels.first(where: { $0.id == id }) {
+            store.play(ch)
+        }
+        goFullScreen()
     }
 
     private func goFullScreen() {
