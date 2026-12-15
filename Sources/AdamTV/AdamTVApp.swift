@@ -45,9 +45,10 @@ struct RootView: View {
             }
         }
         .background(GlowBackground())
-        .overlay(alignment: .top) { UpdateBanner().animation(.snappy, value: Updater.shared.available) }
+        .overlay(alignment: .top) { UpdateBanner().animation(.snappy, value: Updater.shared.available).animation(.snappy, value: Updater.shared.showStatus) }
         .task {
-            // Check on launch, then every 6 hours.
+            // Report a failed install from last time, then check on launch and every 6 hours.
+            Updater.shared.verifyLastInstall()
             while !Task.isCancelled {
                 if AppSettings.shared.autoUpdateCheck { await Updater.shared.check() }
                 try? await Task.sleep(for: .seconds(6 * 3600))
