@@ -16,6 +16,8 @@ class LiveStore(val api: XtreamApi, private val scope: CoroutineScope) {
     val loading = mutableStateOf(false)
     val error = mutableStateOf<String?>(null)
     val current = mutableStateOf<Channel?>(null)
+    /** Set by Sports > Find channel; the Live TV Guide shows the matching channels. */
+    val pendingSearch = mutableStateOf<String?>(null)
     val nowNext = mutableStateMapOf<String, List<Programme>>()
 
     val serverPing = mutableStateOf<Long?>(null)
@@ -65,6 +67,8 @@ class LiveStore(val api: XtreamApi, private val scope: CoroutineScope) {
     private fun blockedIds(): Set<String> =
         categories.value.filter { Prefs.isHidden("live:${it.id}") || isLocked(it) }.map { it.id }.toSet()
 
+    private fun compact(s: String) = s.lowercase().filter { it.isLetterOrDigit() }
+
     fun list(category: String, search: String): List<Channel> {
         val blocked = blockedIds()
         var l = when (category) {
@@ -73,7 +77,11 @@ class LiveStore(val api: XtreamApi, private val scope: CoroutineScope) {
             else -> channels.value.filter { it.categoryId == category }
         }
         val q = search.trim()
-        if (q.isNotEmpty()) l = l.filter { it.name.contains(q, ignoreCase = true) }
+        if (q.isNotEmpty()) {
+            // Also match with spaces and punctuation ignored, so "ESPN2" finds "ESPN 2".
+            val cq = compact(q)
+            l = l.filter { it.name.contains(q, ignoreCase = true) || (cq.isNotEmpty() && compact(it.name).contains(cq)) }
+        }
         // Some panels list the same stream twice; lists need unique ids.
         l = l.distinctBy { it.id }
         return when (Prefs.channelSort) {

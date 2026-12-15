@@ -17,6 +17,7 @@ struct SettingsView: View {
         .init(id: "live", name: "Live TV", icon: "dot.radiowaves.left.and.right"),
         .init(id: "groups", name: "Groups", icon: "square.stack.3d.up"),
         .init(id: "guide", name: "TV Guide", icon: "calendar.day.timeline.left"),
+        .init(id: "sports", name: "Sports", icon: "sportscourt"),
         .init(id: "player", name: "Player", icon: "play.rectangle"),
         .init(id: "parental", name: "Parental Control", icon: "lock.shield"),
         .init(id: "storage", name: "Storage", icon: "internaldrive"),
@@ -37,6 +38,7 @@ struct SettingsView: View {
                         case "live": LivePane()
                         case "groups": GroupsPane(api: api, live: live)
                         case "guide": GuidePane(live: live)
+                        case "sports": SportsPane()
                         case "player": PlayerPane()
                         case "parental": ParentalPane()
                         case "storage": StoragePane(live: live)
@@ -186,7 +188,7 @@ private struct GeneralPane: View {
     var body: some View {
         SettingsCard(title: "Startup") {
             SettingRow(title: "Open on") {
-                menu($settings.startupScreen, [("live", "Live TV Guide"), ("movies", "Movies"), ("series", "Series"), ("history", "History")])
+                menu($settings.startupScreen, [("live", "Live TV Guide"), ("movies", "Movies"), ("series", "Series"), ("sports", "Sports"), ("history", "History")])
             }
             SettingRow(title: "Play last channel on startup") {
                 Toggle("", isOn: $settings.autoplayLast).labelsHidden().toggleStyle(.switch)
@@ -200,6 +202,32 @@ private struct GeneralPane: View {
         SettingsCard(title: "Clock") {
             SettingRow(title: "Time format", last: true) {
                 menu($settings.timeFormat, [("system", "System"), ("h12", "12-hour (9:30 PM)"), ("h24", "24-hour (21:30)")])
+            }
+        }
+    }
+}
+
+// MARK: - Sports
+
+private struct SportsPane: View {
+    @EnvironmentObject var settings: AppSettings
+
+    var body: some View {
+        SettingsCard(title: "Leagues", footer: "Scores come from ESPN's free public feed. Leagues you switch off are hidden from Sports and never downloaded. Scores only update while the Sports screen is open.") {
+            HStack {
+                Button("Show all") { settings.sportsOff = [] }
+                Button("Hide all") { settings.sportsOff = Set(League.all.map(\.id)) }
+                Spacer()
+            }
+            .padding(.horizontal, 16).padding(.vertical, 10)
+            Divider().overlay(Theme.stroke)
+            ForEach(League.all) { league in
+                SettingRow(title: league.name, detail: league.sport, last: league.id == League.all.last?.id) {
+                    Toggle("", isOn: Binding(
+                        get: { !settings.sportsOff.contains(league.id) },
+                        set: { on in if on { settings.sportsOff.remove(league.id) } else { settings.sportsOff.insert(league.id) } }
+                    )).labelsHidden().toggleStyle(.switch)
+                }
             }
         }
     }

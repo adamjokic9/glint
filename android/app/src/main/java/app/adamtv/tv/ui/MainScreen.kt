@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Movie
@@ -73,6 +74,7 @@ enum class Section(val label: String, val icon: ImageVector, val pref: String) {
     Live("Live TV Guide", Icons.Filled.LiveTv, "live"),
     Movies("Movies", Icons.Filled.Movie, "movies"),
     Series("Series", Icons.Filled.VideoLibrary, "series"),
+    Sports("Sports", Icons.Filled.EmojiEvents, "sports"),
     History("History", Icons.Filled.History, "history"),
     Settings("Settings", Icons.Filled.Settings, "settings"),
 }
@@ -196,7 +198,7 @@ private fun MainScreen(account: Account) {
                     Focusable({ section = s }, Modifier.onPreviewKeyEvent { e ->
                         // ▶ from the menu goes straight to the chosen group in the sidebar.
                         if (e.type == KeyEventType.KeyDown && e.key == Key.DirectionRight && s == section &&
-                            (s == Section.Live || s == Section.Movies || s == Section.Series)
+                            (s == Section.Live || s == Section.Movies || s == Section.Series || s == Section.Sports)
                         ) runCatching { groupEntry.requestFocus() }.isSuccess else false
                     }.size(if (railFocused) 68.dp else 46.dp, if (!railFocused) 46.dp else if (s == Section.Live) 66.dp else 58.dp).focusRequester(railFocus[s]!!), radius = 16.dp) { f ->
                         Column(
@@ -222,6 +224,11 @@ private fun MainScreen(account: Account) {
                         )
                         Section.Movies -> MoviesScreen(api, movies, play)
                         Section.Series -> SeriesScreen(api, series, play, openSeries) { openSeries = null }
+                        Section.Sports -> SportsScreen { network ->
+                            // Find channel: the Live TV Guide shows channels matching the game's network.
+                            live.pendingSearch.value = network
+                            section = Section.Live
+                        }
                         Section.History -> HistoryScreen { h ->
                             when (h.kind) {
                                 "live" -> live.channels.value.firstOrNull { it.id == h.streamId }?.let { live.play(it); section = Section.Live }

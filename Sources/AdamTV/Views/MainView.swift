@@ -8,6 +8,7 @@ enum AppSection: String, CaseIterable, Identifiable {
         case .live: return "dot.radiowaves.left.and.right"
         case .movies: return "film"
         case .series: return "play.square.stack"
+        case .sports: return "sportscourt"
         case .history: return "clock.arrow.circlepath"
         case .settings: return "gearshape"
         }
@@ -21,10 +22,12 @@ struct MainView: View {
     @EnvironmentObject var session: Session
     @EnvironmentObject var settings: AppSettings
     @StateObject private var live: LiveStore
+    @StateObject private var sports = SportsStore()
     @State private var section: AppSection = {
         switch AppSettings.shared.startupScreen {
         case "movies": return .movies
         case "series": return .series
+        case "sports": return .sports
         case "history": return .history
         default: return .live
         }
@@ -117,6 +120,13 @@ struct MainView: View {
         case .live: LiveGuideView(store: live)
         case .movies: MoviesView(api: api)
         case .series: SeriesView(api: api)
+        case .sports:
+            SportsView(store: sports) { network in
+                // "Find channel": show the channels whose names match the game's TV network.
+                live.selectedCategory = LiveStore.allId
+                live.search = network
+                section = .live
+            }
         case .history:
             HistoryView(api: api) { item in
                 if let ch = live.channels.first(where: { $0.id == item.streamId }) {
