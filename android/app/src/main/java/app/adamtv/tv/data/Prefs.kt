@@ -76,6 +76,14 @@ object Prefs {
 
     // Sports: leagues switched off are hidden and never downloaded.
     var sportsOff by Pref("sportsOff", emptySet<String>())
+    /** Favourite teams, "league:teamId". */
+    var sportsFavorites by Pref("sportsFavorites", emptySet<String>())
+    /** Games with a reminder (JSON list of SportsGame). */
+    var sportsReminders by Pref("sportsReminders", "")
+    /** Alerts in any tab: favorites (your teams start or are close) | all (close games anywhere too) | off. */
+    var sportsAlerts by Pref("sportsAlerts", "favorites")
+    /** Personal TheSportsDB key for OHL/QMJHL (empty = free key). */
+    var sportsDbKey by Pref("sportsDbKey", "")
 
     // Guide
     var epgShiftHours by Pref("epgShiftHours", 0f)

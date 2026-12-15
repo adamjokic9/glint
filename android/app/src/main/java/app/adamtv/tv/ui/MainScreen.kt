@@ -77,11 +77,12 @@ import kotlinx.coroutines.launch
 private val RAIL_SLIM = 48.dp
 
 enum class Section(val label: String, val icon: ImageVector, val pref: String) {
+    // Sports first (Adam's choice): the quickest thing to reach when the app opens.
+    Sports("Sports", Icons.Filled.EmojiEvents, "sports"),
     Home("Home", Icons.Filled.Home, "home"),
     Live("Live TV Guide", Icons.Filled.LiveTv, "live"),
     Movies("Movies", Icons.Filled.Movie, "movies"),
     Series("Series", Icons.Filled.VideoLibrary, "series"),
-    Sports("Sports", Icons.Filled.EmojiEvents, "sports"),
     History("History", Icons.Filled.History, "history"),
     Settings("Settings", Icons.Filled.Settings, "settings"),
 }
@@ -109,6 +110,8 @@ private fun MainScreen(account: Account) {
     var section by remember { mutableStateOf(Section.entries.firstOrNull { it.pref == Prefs.startupScreen } ?: Section.Live) }
     var fullscreen by remember { mutableStateOf<List<Channel>?>(null) }
     var multiview by remember { mutableStateOf<Channel?>(null) }
+    // Extra Multiview screens chosen in Sports.
+    var multiExtra by remember { mutableStateOf<List<Channel>>(emptyList()) }
     var guideFocusKey by remember { mutableIntStateOf(0) }
     var vod by remember { mutableStateOf<VodRequest?>(null) }
     var adding by remember { mutableStateOf(false) }
@@ -149,6 +152,8 @@ private fun MainScreen(account: Account) {
         val h = Prefs.epgRefreshHours
         if (h > 0) while (true) { delay(h * 3_600_000L); live.refreshEpg() }
     }
+    // Sports scores and alerts, for as long as the app is open (only what alerts need outside Sports).
+    LaunchedEffect(Unit) { app.adamtv.tv.data.Sports.run() }
     // Update check: at start, then every 6 hours.
     LaunchedEffect(Unit) {
         while (true) { Updater.check()?.let { Updater.prefetch(ctx, it) }; Updater.message.value = null; delay(6 * 3_600_000L) }
@@ -204,10 +209,22 @@ private fun MainScreen(account: Account) {
                     )
                     Section.Movies -> MoviesScreen(api, movies, play)
                     Section.Series -> SeriesScreen(api, series, play, openSeries) { openSeries = null }
-                    Section.Sports -> SportsScreen { network ->
+                    Section.Sports -> SportsScreen(live, onPlay = { ch ->
+                        // Watch: straight to the game, full screen.
+                        live.play(ch)
+                        section = Section.Live
+                        fullscreen = live.list(LiveStore.ALL, "")
+                    }, onFind = { network ->
                         // Find channel: the Live TV Guide shows channels matching the game's network.
                         live.pendingSearch.value = network
                         section = Section.Live
+                    }) { chans ->
+                        // Multiview from Sports: one screen per picked game.
+                        live.play(chans[0])
+                        section = Section.Live
+                        fullscreen = live.list(LiveStore.ALL, "")
+                        multiExtra = chans.drop(1)
+                        multiview = chans[0]
                     }
                     Section.History -> HistoryScreen(openHistory)
                     Section.Settings -> SettingsScreen(live, movies, series, info) { adding = true }
@@ -270,7 +287,7 @@ private fun MainScreen(account: Account) {
     }
 
     fullscreen?.let { list ->
-        if (multiview == null) LiveFullscreen(live, list, onMultiview = { multiview = live.current.value }) {
+        if (multiview == null) LiveFullscreen(live, list, onMultiview = { multiExtra = emptyList(); multiview = live.current.value }) {
             fullscreen = null; guideFocusKey++
         }
     }
@@ -278,13 +295,34 @@ private fun MainScreen(account: Account) {
         MultiView(
             live, first, info?.maxConnections ?: 0,
             // "Full screen" on a screen: back to single full screen on that channel.
-            onExit = { ch -> multiview = null; live.play(ch) },
+            onExit = { ch -> multiview = null; multiExtra = emptyList(); live.play(ch) },
             // Back: straight to the guide, previewing the channel you were listening to.
-            onHome = { ch -> multiview = null; fullscreen = null; live.play(ch); guideFocusKey++ },
+            onHome = { ch -> multiview = null; multiExtra = emptyList(); fullscreen = null; live.play(ch); guideFocusKey++ },
+            more = multiExtra,
         )
     }
     vod?.let { r -> androidx.compose.runtime.key(r) { VodPlayer(r) { vod = null } } }
     Updater.needsPermission.value?.let { u -> InstallPermissionDialog(u) { Updater.needsPermission.value = null } }
+
+    // Sports alert (your team starting, a close game, a reminder) over whatever is on screen.
+    // Outside the players it takes focus, so one press of OK jumps to the game.
+    app.adamtv.tv.data.Sports.alert.value?.let { a ->
+        val overPlayer = fullscreen != null || multiview != null || vod != null
+        val watchFocus = remember(a) { FocusRequester() }
+        val dismiss = { app.adamtv.tv.data.Sports.alert.value = null }
+        Box(Modifier.fillMaxSize().padding(top = 14.dp, end = 16.dp), contentAlignment = Alignment.TopEnd) {
+            SportsAlertBanner(a, Modifier.focusRequester(watchFocus), onWatch = {
+                dismiss()
+                vod = null; multiview = null; multiExtra = emptyList(); fullscreen = null
+                app.adamtv.tv.data.Sports.pendingWatch.value = a.game
+                section = Section.Sports
+            }, onDismiss = dismiss)
+        }
+        if (!overPlayer) {
+            BackHandler { dismiss() }
+            LaunchedEffect(a) { delay(150); runCatching { watchFocus.requestFocus() } }
+        }
+    }
 }
 
 /** Fire OS won't open ATV's own permission page, so spell out where the switch is. */

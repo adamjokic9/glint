@@ -53,6 +53,10 @@ final class AppSettings: ObservableObject {
     // MARK: Sports
     /// Leagues switched off in Settings > Sports: hidden and never downloaded.
     @Published var sportsOff: Set<String> { didSet { d.set(Array(sportsOff), forKey: "sportsOff") } }
+    /// Sports alerts in any tab: "favorites" (your teams' kick-offs and close games), "all" (close games in every league), "off".
+    @Published var sportsAlerts: String { didSet { d.set(sportsAlerts, forKey: "sportsAlerts") } }
+    /// Optional personal TheSportsDB key (OHL, QMJHL); empty = the free key.
+    @Published var sportsDBKey: String { didSet { d.set(sportsDBKey, forKey: "sportsDBKey") } }
 
     // MARK: Guide
     @Published var epgShiftHours: Double { didSet { d.set(epgShiftHours, forKey: "epgShiftHours") } }
@@ -130,6 +134,8 @@ final class AppSettings: ObservableObject {
         lockedCategories = Set(d.stringArray(forKey: "lockedCategories") ?? [])
         lockAdult = d.bool(forKey: "lockAdult")
         sportsOff = Set(d.stringArray(forKey: "sportsOff") ?? [])
+        sportsAlerts = d.string(forKey: "sportsAlerts") ?? "favorites"
+        sportsDBKey = d.string(forKey: "sportsDBKey") ?? ""
     }
 
     // MARK: Parental helpers

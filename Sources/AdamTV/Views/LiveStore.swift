@@ -8,6 +8,8 @@ final class LiveStore: ObservableObject {
     @Published var channels: [Channel] = []
     @Published var selectedCategory: String = LiveStore.allId
     @Published var search = ""
+    /// Channels to open together in Multiview (from Sports).
+    @Published var pendingMulti: [Channel]?
     @Published var current: Channel?
     @Published var nowNext: [String: [Programme]] = [:]
     /// Full schedules shown in the TV guide, kept here so a guide update refreshes them in place.
@@ -105,7 +107,7 @@ final class LiveStore: ObservableObject {
     func isLocked(_ c: Category) -> Bool { AppSettings.shared.isLocked("live:" + c.id, name: c.name) }
 
     /// Category ids whose channels shouldn't appear anywhere right now (hidden or PIN-locked).
-    private var blockedCategoryIds: Set<String> {
+    var blockedCategoryIds: Set<String> {
         let st = AppSettings.shared
         return Set(categories.filter { st.isHidden("live:" + $0.id) || isLocked($0) }.map(\.id))
     }

@@ -397,8 +397,19 @@ private fun GuidePane(live: LiveStore) = Pane {
 
 @Composable
 private fun SportsPane() = Pane {
+    item { Caption("Alerts") }
+    item {
+        ChoiceRow("Sports alerts", listOf(
+            "favorites" to "My teams only",
+            "all" to "My teams + close games anywhere",
+            "off" to "Off",
+        ), Prefs.sportsAlerts, "A banner in any tab when your team starts, a game is close, or a reminder is due") { Prefs.sportsAlerts = it }
+    }
+    item { Caption("OHL and QMJHL") }
+    item { T("These come from TheSportsDB. Its free key lists only a few games per league each day, with no box scores or standings. A personal key from thesportsdb.com lifts the limit. (No feed covers the WHL.)", size = 12.sp, color = C.dim, maxLines = 4) }
+    item { TextRow("TheSportsDB key (optional)", Prefs.sportsDbKey, "Leave empty for the free key") { Prefs.sportsDbKey = it } }
     item { Caption("Sports leagues") }
-    item { T("Scores come from ESPN's free public feed. Leagues you switch off are hidden and never downloaded. Scores only update while Sports is open.", size = 12.sp, color = C.dim, maxLines = 3) }
+    item { T("Scores come from ESPN's free public feed. Leagues you switch off are hidden and never downloaded. Outside Sports, only the leagues alerts need are checked.", size = 12.sp, color = C.dim, maxLines = 3) }
     for (l in app.adamtv.tv.data.Leagues) item(key = "sport-" + l.id) {
         ToggleRow(l.name, l.id !in Prefs.sportsOff, l.sport) { on ->
             Prefs.sportsOff = if (on) Prefs.sportsOff - l.id else Prefs.sportsOff + l.id

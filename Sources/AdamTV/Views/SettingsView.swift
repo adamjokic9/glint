@@ -208,7 +208,17 @@ private struct SportsPane: View {
     @EnvironmentObject var settings: AppSettings
 
     var body: some View {
-        SettingsCard(title: "Leagues", footer: "Scores come from ESPN's free public feed. Leagues you switch off are hidden from Sports and never downloaded. Scores only update while the Sports screen is open.") {
+        SettingsCard(title: "Alerts", footer: "Alerts show at the top of any screen with a Watch button. Star a team in a game's details to add it to My teams.") {
+            SettingRow(title: "Sports alerts", detail: "Kick-offs and close finishes", last: true) {
+                menu($settings.sportsAlerts, [("favorites", "My teams only"), ("all", "My teams + close games everywhere"), ("off", "Off")])
+            }
+        }
+        SettingsCard(title: "OHL and QMJHL", footer: "These come from TheSportsDB. Its free key shows only a few games per league each day, with no box scores or standings. A personal key from thesportsdb.com removes the limit.") {
+            SettingRow(title: "TheSportsDB key", detail: "Optional", last: true) {
+                TextField("Free key", text: $settings.sportsDBKey).textFieldStyle(.roundedBorder).frame(width: 180)
+            }
+        }
+        SettingsCard(title: "Leagues", footer: "Scores come from ESPN's free public feed. Leagues you switch off are hidden from Sports and never downloaded. Scores update while Sports is open, and in the background only for alerts.") {
             HStack {
                 Button("Show all") { settings.sportsOff = [] }
                 Button("Hide all") { settings.sportsOff = Set(League.all.map(\.id)) }

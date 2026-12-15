@@ -26,6 +26,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.EmojiEvents
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SportsBaseball
@@ -60,15 +62,18 @@ import app.adamtv.tv.data.Prefs
 import app.adamtv.tv.data.Sports
 import app.adamtv.tv.data.SportsGame
 import app.adamtv.tv.data.SportsTeam
+import app.adamtv.tv.data.findChannels
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 private const val ALL = "all"
-private val LiveRed = Color(0xFFFF4D61)
+private const val FAV = "fav"
+internal val LiveRed = Color(0xFFFF4D61)
+internal val Gold = Color(0xFFFFC542)
 
-private fun sportIcon(sport: String): ImageVector = when (sport) {
+internal fun sportIcon(sport: String): ImageVector = when (sport) {
     "Basketball" -> Icons.Filled.SportsBasketball
     "Hockey" -> Icons.Filled.SportsHockey
     "Football" -> Icons.Filled.SportsFootball
@@ -79,47 +84,99 @@ private fun sportIcon(sport: String): ImageVector = when (sport) {
 
 /**
  * Sports: live-scores ticker on top, leagues on the left (resting on one shows its games),
- * the day's games as cards. OK on a game = Find channel (Live TV channels for its TV network).
+ * the day's games as cards. OK on a game = Watch: plays the channel showing it (guide, league
+ * package and event channels, TV network), or a short list when it can't be sure. Hold OK =
+ * the game: box score, your teams, reminders, Multiview, choose a channel.
  */
 @Composable
-fun SportsScreen(onFind: (String) -> Unit) {
+fun SportsScreen(
+    live: app.adamtv.tv.data.LiveStore,
+    onPlay: (app.adamtv.tv.data.Channel) -> Unit,
+    onFind: (String) -> Unit,
+    onMultiview: (List<app.adamtv.tv.data.Channel>) -> Unit,
+) {
     var selected by rememberSaveable { mutableStateOf(ALL) }
     val leagues = Leagues.filter { it.id !in Prefs.sportsOff }
-    if (selected != ALL && leagues.none { it.id == selected }) selected = ALL
+    if (selected != ALL && selected != FAV && leagues.none { it.id == selected }) selected = ALL
     val scope = rememberCoroutineScope()
     val day = Sports.dayOffset.intValue
-    var chooseNetwork by remember { mutableStateOf<SportsGame?>(null) }
+    var finding by remember { mutableStateOf<String?>(null) }
+    var choice by remember { mutableStateOf<Pair<SportsGame, List<app.adamtv.tv.data.GameMatch>>?>(null) }
+    var detail by remember { mutableStateOf<SportsGame?>(null) }
+    var standings by remember { mutableStateOf<League?>(null) }
+    var openingMulti by remember { mutableStateOf(false) }
+    fun watch(g: SportsGame, choose: Boolean) {
+        if (finding != null) return
+        finding = g.id
+        scope.launch {
+            val matches = runCatching { live.findChannels(g) }.getOrDefault(emptyList())
+            finding = null
+            val best = matches.firstOrNull()
+            if (!choose && best != null && best.score >= app.adamtv.tv.data.GameMatch.SURE) onPlay(best.channel)
+            else choice = g to matches
+        }
+    }
+    fun openMulti() {
+        if (openingMulti) return
+        openingMulti = true
+        scope.launch {
+            val chans = ArrayList<app.adamtv.tv.data.Channel>()
+            for (g in Sports.multi.toList()) {
+                val m = runCatching { live.findChannels(g) }.getOrDefault(emptyList()).firstOrNull()
+                if (m != null && chans.none { it.id == m.channel.id }) chans.add(m.channel)
+            }
+            openingMulti = false
+            if (chans.isNotEmpty()) { Sports.multi.clear(); onMultiview(chans) }
+        }
+    }
 
-    LaunchedEffect(Unit) { Sports.run() }
+    // While Sports is on screen every enabled league refreshes (elsewhere only what alerts need).
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        Sports.visible.value = true
+        scope.launch { Sports.refreshDue() }
+        onDispose { Sports.visible.value = false }
+    }
+    // Watch from an alert in another tab.
+    val pending = Sports.pendingWatch.value
+    LaunchedEffect(pending) { if (pending != null) { Sports.pendingWatch.value = null; watch(pending, false) } }
 
     Row(Modifier.fillMaxSize().padding(start = 4.dp, end = 16.dp, top = 14.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         LeagueSidebar(leagues, selected) { selected = it }
         Column(Modifier.weight(1f).fillMaxHeight()) {
             Ticker(Sports.ticker())
-            Header(LeagueById[selected], leagues, day, onDay = { Sports.dayOffset.intValue = it; scope.launch { Sports.refreshDue() } }) { scope.launch { Sports.refreshNow() } }
             val current = LeagueById[selected]
-            val pick: (SportsGame) -> Unit = { g ->
-                when (g.networks.size) {
-                    0 -> {}
-                    1 -> onFind(g.networks[0])
-                    else -> chooseNetwork = g
-                }
-            }
+            Header(current, selected == FAV, leagues, day,
+                onDay = { Sports.dayOffset.intValue = it; scope.launch { Sports.refreshDue() } },
+                onStandings = current?.takeIf { it.tsdb.isEmpty() }?.let { l -> { standings = l } },
+                multi = if (Sports.multi.isEmpty()) null else (if (openingMulti) "Finding channels…" else "Multiview (${Sports.multi.size})"),
+                onMulti = { openMulti() },
+            ) { scope.launch { Sports.refreshNow() } }
+            val pick: (SportsGame, Boolean) -> Unit = { g, hold -> if (hold || g.state == GameState.Final) detail = g else watch(g, false) }
             when {
                 leagues.isEmpty() -> Centered("All leagues are switched off. Turn some on in Settings > Sports.")
-                current != null -> {
-                    val g = Sports.games(current.id)
+                selected == FAV -> {
+                    val groups = leagues.map { l -> l to Sports.games(l.id).filter { Sports.isFavorite(it) } }.filter { it.second.isNotEmpty() }
                     when {
-                        g.isNotEmpty() -> GameGrid(listOf(current to g), showHeaders = false, pick)
+                        Prefs.sportsFavorites.isEmpty() -> Centered("No teams yet. Hold OK on a game and star your teams.")
+                        groups.isNotEmpty() -> GameGrid(groups, showHeaders = true, finding, pick)
+                        else -> Centered("Your teams don't play ${if (day == 0) "today" else "tomorrow"}")
+                    }
+                }
+                current != null -> {
+                    val g = Sports.sortedForYou(Sports.games(current.id))
+                    when {
+                        g.isNotEmpty() -> GameGrid(listOf(current to g), showHeaders = false, finding, pick)
                         Sports.hasFailed(current.id) -> Centered("Couldn't load ${current.name} scores. Trying again shortly.")
                         !Sports.isLoaded(current.id) -> Centered("Loading scores…")
+                        current.tsdb.isNotEmpty() && Prefs.sportsDbKey.isBlank() ->
+                            Centered("No ${current.name} games found ${if (day == 0) "today" else "tomorrow"}. The free feed lists only a few games a day.")
                         else -> Centered("No ${current.name} games ${if (day == 0) "today" else "tomorrow"}")
                     }
                 }
                 else -> {
-                    val groups = leagues.map { it to Sports.games(it.id) }.filter { it.second.isNotEmpty() }
+                    val groups = leagues.map { it to Sports.sortedForYou(Sports.games(it.id)) }.filter { it.second.isNotEmpty() }
                     when {
-                        groups.isNotEmpty() -> GameGrid(groups, showHeaders = true, pick)
+                        groups.isNotEmpty() -> GameGrid(groups, showHeaders = true, finding, pick)
                         leagues.all { Sports.isLoaded(it.id) || Sports.hasFailed(it.id) } ->
                             Centered("No games ${if (day == 0) "today" else "tomorrow"} in your leagues")
                         else -> Centered("Loading scores…")
@@ -128,9 +185,18 @@ fun SportsScreen(onFind: (String) -> Unit) {
             }
         }
     }
-    chooseNetwork?.let { g ->
-        ChoiceDialog("Find channel", g.networks.map { it to it }, null, { onFind(it) }) { chooseNetwork = null }
+    choice?.let { (g, matches) ->
+        GameChannelDialog(g, matches, onPlay = { choice = null; onPlay(it) }, onFind = { choice = null; onFind(it) }) { choice = null }
     }
+    detail?.let { g0 ->
+        // Follow live updates of the open game.
+        val g = Sports.games(g0.league, 0).firstOrNull { it.id == g0.id } ?: Sports.games(g0.league).firstOrNull { it.id == g0.id } ?: g0
+        GameDetailDialog(g,
+            onWatch = { detail = null; watch(g, false) },
+            onChoose = { detail = null; watch(g, true) },
+        ) { detail = null }
+    }
+    standings?.let { l -> StandingsDialog(l) { standings = null } }
 }
 
 @Composable
@@ -138,11 +204,15 @@ private fun LeagueSidebar(leagues: List<League>, selected: String, onSelect: (St
     val entry = LocalGroupEntry.current
     Column(Modifier.width(200.dp).fillMaxHeight().card(radius = 20.dp).padding(vertical = 12.dp)) {
         Caption("Leagues", Modifier.padding(start = 18.dp, bottom = 8.dp))
-        val rows = listOf(Triple(ALL, "All sports", Icons.Filled.EmojiEvents)) +
+        val rows = listOf(Triple(ALL, "All sports", Icons.Filled.EmojiEvents), Triple(FAV, "My teams", Icons.Filled.Star)) +
             leagues.map { Triple(it.id, it.name, sportIcon(it.sport)) }
         LazyColumn(contentPadding = PaddingValues(horizontal = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             items(rows, key = { it.first }) { (id, name, icon) ->
-                val games = if (id == ALL) leagues.flatMap { Sports.games(it.id) } else Sports.games(id)
+                val games = when (id) {
+                    ALL -> leagues.flatMap { Sports.games(it.id) }
+                    FAV -> leagues.flatMap { Sports.games(it.id) }.filter { Sports.isFavorite(it) }
+                    else -> Sports.games(id)
+                }
                 val live = games.count { it.state == GameState.Live }
                 val on = id == selected
                 // Resting on a league shows its games, like the groups elsewhere.
@@ -217,12 +287,19 @@ private fun Ticker(games: List<SportsGame>) {
     }
 }
 
-private fun preText(g: SportsGame, h24: Boolean) =
+internal fun preText(g: SportsGame, h24: Boolean) =
     if (g.detail.contains("postpon", ignoreCase = true)) "Postponed" else Fmt.time(g.start, h24)
 
 @Composable
-private fun Header(league: League?, leagues: List<League>, day: Int, onDay: (Int) -> Unit, onRefresh: () -> Unit) {
-    val games = if (league != null) Sports.games(league.id) else leagues.flatMap { Sports.games(it.id) }
+private fun Header(
+    league: League?, favs: Boolean, leagues: List<League>, day: Int, onDay: (Int) -> Unit,
+    onStandings: (() -> Unit)?, multi: String?, onMulti: () -> Unit, onRefresh: () -> Unit,
+) {
+    val games = when {
+        league != null -> Sports.games(league.id)
+        favs -> leagues.flatMap { Sports.games(it.id) }.filter { Sports.isFavorite(it) }
+        else -> leagues.flatMap { Sports.games(it.id) }
+    }
     val h24 = Fmt.is24()
     val parts = buildList {
         games.count { it.state == GameState.Live }.takeIf { it > 0 }?.let { add("$it live") }
@@ -234,12 +311,14 @@ private fun Header(league: League?, leagues: List<League>, day: Int, onDay: (Int
     Row(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.Bottom) {
-                T(league?.name ?: "All sports", size = 20.sp, weight = FontWeight.Bold)
+                T(league?.name ?: if (favs) "My teams" else "All sports", size = 20.sp, weight = FontWeight.Bold)
                 SpacerW(8.dp)
                 T((if (day == 0) "Today · " else "Tomorrow · ") + date, Modifier.padding(bottom = 2.dp), size = 12.sp, color = C.dim)
             }
             T(parts.joinToString(" · "), size = 10.5.sp, color = C.dim)
         }
+        if (multi != null) { DayPill(multi, true, onMulti); SpacerW(6.dp) }
+        if (onStandings != null) { DayPill("Standings", false, onStandings); SpacerW(6.dp) }
         DayPill("Today", day == 0) { onDay(0) }
         SpacerW(6.dp)
         DayPill("Tomorrow", day == 1) { onDay(1) }
@@ -251,7 +330,7 @@ private fun Header(league: League?, leagues: List<League>, day: Int, onDay: (Int
 }
 
 @Composable
-private fun DayPill(text: String, on: Boolean, onClick: () -> Unit) {
+internal fun DayPill(text: String, on: Boolean, onClick: () -> Unit) {
     Focusable(onClick, Modifier.height(30.dp), radius = 15.dp, focusScale = 1.04f) { f ->
         Box(
             Modifier.fillMaxHeight().background(if (on) C.text else C.surfaceHigh).padding(horizontal = 14.dp),
@@ -261,7 +340,7 @@ private fun DayPill(text: String, on: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun GameGrid(groups: List<Pair<League, List<SportsGame>>>, showHeaders: Boolean, onPick: (SportsGame) -> Unit) {
+private fun GameGrid(groups: List<Pair<League, List<SportsGame>>>, showHeaders: Boolean, finding: String?, onPick: (SportsGame, Boolean) -> Unit) {
     LazyVerticalGrid(
         GridCells.Fixed(3), Modifier.fillMaxSize(),
         contentPadding = PaddingValues(top = 4.dp, bottom = 16.dp, start = 2.dp, end = 2.dp),
@@ -273,18 +352,23 @@ private fun GameGrid(groups: List<Pair<League, List<SportsGame>>>, showHeaders: 
                     Icon(sportIcon(league.sport), tint = C.label, size = 13.dp); SpacerW(6.dp); Caption(league.name)
                 }
             }
-            items(games, key = { league.id + "-" + it.id }) { g -> GameCard(g) { onPick(g) } }
+            items(games, key = { league.id + "-" + it.id }) { g ->
+                GameCard(g, finding == g.id, Sports.isFavorite(g), Sports.multi.any { it.id == g.id },
+                    onLongClick = { onPick(g, true) }) { onPick(g, false) }
+            }
         }
     }
 }
 
 @Composable
-private fun GameCard(g: SportsGame, onClick: () -> Unit) {
+private fun GameCard(g: SportsGame, finding: Boolean, favorite: Boolean, inMulti: Boolean, onLongClick: () -> Unit, onClick: () -> Unit) {
     val h24 = Fmt.is24()
-    Focusable(onClick, Modifier.fillMaxWidth(), radius = 14.dp, focusScale = 1.03f) { f ->
+    Focusable(onClick, Modifier.fillMaxWidth(), radius = 14.dp, focusScale = 1.03f, onLongClick = onLongClick) { f ->
         Column(Modifier.fillMaxWidth().card(radius = 14.dp, highlighted = g.state == GameState.Live).padding(horizontal = 11.dp, vertical = 9.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                if (favorite) { Icon(Icons.Filled.Star, tint = Gold, size = 11.dp); SpacerW(3.dp) }
                 T(LeagueById[g.league]?.short.orEmpty(), Modifier.weight(1f), size = 9.sp, weight = FontWeight.Bold, color = C.label)
+                if (inMulti) { Icon(Icons.Filled.GridView, tint = C.cyan, size = 11.dp); SpacerW(5.dp) }
                 Status(g, h24)
             }
             SpacerH(5.dp)
@@ -295,12 +379,12 @@ private fun GameCard(g: SportsGame, onClick: () -> Unit) {
             Row(Modifier.height(22.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Filled.Tv, tint = C.dim, size = 11.dp); SpacerW(4.dp)
                 T(g.networks.joinToString(", ").ifEmpty { "No TV listed" }, Modifier.weight(1f), size = 9.5.sp, color = C.dim)
-                if (g.state != GameState.Final && g.networks.isNotEmpty()) {
+                if (g.state != GameState.Final) {
                     Row(Modifier.clip(RoundedCornerShape(7.dp)).background(if (f) Brush1(C.text) else C.gradient).padding(horizontal = 7.dp, vertical = 3.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Filled.PlayArrow, tint = if (f) C.bg else Color.White, size = 11.dp)
                         SpacerW(2.dp)
-                        T("Find channel", size = 9.sp, weight = FontWeight.Bold, color = if (f) C.bg else Color.White)
+                        T(if (finding) "Finding…" else "Watch", size = 9.sp, weight = FontWeight.Bold, color = if (f) C.bg else Color.White)
                     }
                 }
             }
@@ -324,7 +408,7 @@ private fun Status(g: SportsGame, h24: Boolean) {
 }
 
 @Composable
-private fun TeamLine(team: SportsTeam, other: SportsTeam, g: SportsGame) {
+internal fun TeamLine(team: SportsTeam, other: SportsTeam, g: SportsGame) {
     val losing = g.state != GameState.Pre && (team.score?.toIntOrNull() ?: 0) < (other.score?.toIntOrNull() ?: 0)
     val alpha = if (losing) 0.55f else 1f
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -340,5 +424,50 @@ private fun TeamLine(team: SportsTeam, other: SportsTeam, g: SportsGame) {
         team.record?.let { SpacerW(5.dp); T(it, size = 8.5.sp, color = C.dim) }
         Box(Modifier.weight(1f))
         if (g.state != GameState.Pre) team.score?.let { T(it, size = 16.sp, weight = FontWeight.ExtraBold, color = C.text.copy(alpha = alpha)) }
+    }
+}
+
+/** Shown when no channel is certain to have the game: the likely ones, best first. */
+@Composable
+private fun GameChannelDialog(
+    g: SportsGame, matches: List<app.adamtv.tv.data.GameMatch>,
+    onPlay: (app.adamtv.tv.data.Channel) -> Unit, onFind: (String) -> Unit, onDismiss: () -> Unit,
+) {
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
+        val first = remember { androidx.compose.ui.focus.FocusRequester() }
+        Column(Modifier.width(560.dp).clip(RoundedCornerShape(20.dp)).background(C.panel).padding(20.dp)) {
+            T("${g.away.name} at ${g.home.name}", size = 19.sp, weight = FontWeight.Bold)
+            SpacerH(4.dp)
+            T(if (matches.isEmpty()) "No channel in your playlist seems to show this game."
+              else "Pick a channel. The ones whose guide lists this game are at the top.", size = 12.sp, color = C.dim, maxLines = 2)
+            SpacerH(12.dp)
+            LazyColumn(Modifier.height(if (matches.isEmpty()) 0.dp else 300.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                items(matches.size) { i ->
+                    val m = matches[i]
+                    Focusable({ onPlay(m.channel) }, Modifier.fillMaxWidth().height(48.dp)
+                        .then(if (i == 0) Modifier.focusRequester(first) else Modifier), radius = 10.dp) {
+                        Row(Modifier.fillMaxSize().card(radius = 10.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            RemoteImage(m.channel.logo, Modifier.size(34.dp, 24.dp), sizePx = 80)
+                            SpacerW(10.dp)
+                            Column(Modifier.weight(1f)) {
+                                T(m.channel.name, size = 13.sp, weight = FontWeight.SemiBold)
+                                m.programme?.let { T(it, size = 10.5.sp, color = C.dim) }
+                            }
+                            if (m.score >= app.adamtv.tv.data.GameMatch.SURE) {
+                                Box(Modifier.clip(RoundedCornerShape(50)).background(C.gradient).padding(horizontal = 8.dp, vertical = 2.dp)) {
+                                    T("Showing it", size = 9.5.sp, weight = FontWeight.Bold, color = Color.White)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            SpacerH(12.dp)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (n in g.networks.take(2)) Pill("Search $n", { onFind(n) })
+                Pill("Cancel", onDismiss, if (matches.isEmpty()) Modifier.focusRequester(first) else Modifier)
+            }
+        }
+        LaunchedEffect(Unit) { kotlinx.coroutines.delay(100); runCatching { first.requestFocus() } }
     }
 }
