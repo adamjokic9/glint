@@ -157,6 +157,9 @@ fun TvTextField(
     }
 }
 
+/** The selected group in the sidebar, so ▶ from the main menu lands on it. */
+val LocalGroupEntry = androidx.compose.runtime.staticCompositionLocalOf<FocusRequester?> { null }
+
 /** Left sidebar of groups, used in Live, Guide, Movies and Series. */
 @Composable
 fun CategorySidebar(
@@ -178,26 +181,30 @@ fun CategorySidebar(
     var moving by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     if (moving != null) androidx.activity.compose.BackHandler { moving = null }
-    // Accordion: the sidebar shrinks to a thin strip while you browse the content, and opens
-    // again when you move back into it.
-    var open by remember { mutableStateOf(false) }
-    val w by androidx.compose.animation.core.animateDpAsState(if (open) width else 46.dp, label = "sidebar")
+    // Groups always stay visible (Adam's choice); only the main menu shrinks.
+    val open = true
+    val entry = LocalGroupEntry.current
     Column(
-        modifier.width(w).fillMaxHeight().card(radius = 20.dp)
-            .onFocusChanged { open = it.hasFocus }
+        modifier.width(width).fillMaxHeight().card(radius = 20.dp)
             .padding(vertical = 12.dp)
     ) {
         if (open) Caption(if (moving != null) "Moving: ▲▼ then OK" else title, Modifier.padding(start = 18.dp, bottom = 8.dp))
         else Box(Modifier.fillMaxWidth().padding(bottom = 8.dp), contentAlignment = Alignment.Center) { Icon(Icons.Filled.Menu, tint = C.label, size = 16.dp) }
         LazyColumn(state = state, contentPadding = PaddingValues(horizontal = if (open) 8.dp else 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            item(key = allId) { GroupRow("All", selected == allId, null, false, compact = !open) { onSelect(allId) } }
-            if (favId != null) item(key = favId) { GroupRow("Favorites", selected == favId, null, false, star = true, compact = !open) { onSelect(favId) } }
+            item(key = allId) {
+                GroupRow("All", selected == allId, null, false, compact = !open,
+                    modifier = if (selected == allId && entry != null) Modifier.focusRequester(entry) else Modifier) { onSelect(allId) }
+            }
+            if (favId != null) item(key = favId) {
+                GroupRow("Favorites", selected == favId, null, false, star = true, compact = !open,
+                    modifier = if (selected == favId && entry != null) Modifier.focusRequester(entry) else Modifier) { onSelect(favId) }
+            }
             items(categories, key = { it.id }) { c ->
                 val locked = isLocked(c)
                 val isMoving = moving == c.id
                 GroupRow(
                     c.name, selected == c.id, counts?.get(c.id), locked, moving = isMoving, compact = !open,
-                    modifier = Modifier.onPreviewKeyEvent { e ->
+                    modifier = (if (selected == c.id && entry != null) Modifier.focusRequester(entry) else Modifier).onPreviewKeyEvent { e ->
                         if (!isMoving || e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                         val d = when (e.key) { Key.DirectionUp -> -1; Key.DirectionDown -> 1; else -> 0 }
                         if (d == 0) return@onPreviewKeyEvent false

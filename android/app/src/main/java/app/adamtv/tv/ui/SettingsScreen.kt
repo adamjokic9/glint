@@ -187,7 +187,7 @@ private fun GeneralPane() = Pane {
     }
     item {
         ChoiceRow("Update TV guide automatically", refreshChoices, Prefs.epgRefreshHours.toString(),
-            "Fetches fresh programme info while AdamTV is open") { Prefs.epgRefreshHours = it.toInt() }
+            "Also updates every time AdamTV starts") { Prefs.epgRefreshHours = it.toInt() }
     }
     item { ChoiceRow("Time format", listOf("system" to "System", "h12" to "12-hour", "h24" to "24-hour"), Prefs.timeFormat) { Prefs.timeFormat = it } }
 }

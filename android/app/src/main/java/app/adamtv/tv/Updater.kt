@@ -25,6 +25,22 @@ object Updater {
     val available = mutableStateOf<UpdateInfo?>(null)
     val progress = mutableStateOf<Float?>(null)   // download progress while installing
     val message = mutableStateOf<String?>(null)
+    /** Waiting for "Install unknown apps" to be turned on for AdamTV. */
+    val needsPermission = mutableStateOf<UpdateInfo?>(null)
+
+    fun canInstall(ctx: Context) = Build.VERSION.SDK_INT < 26 || ctx.packageManager.canRequestPackageInstalls()
+
+    /** Fire OS often ignores the per-app link, so fall back to the main Settings screen. */
+    fun openPermissionSettings(ctx: Context) {
+        val tries = listOf(
+            Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${ctx.packageName}")),
+            Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES),
+            Intent(Settings.ACTION_SETTINGS),
+        )
+        for (i in tries) {
+            try { ctx.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); return } catch (_: Exception) {}
+        }
+    }
 
     val downloadLink get() = "https://github.com/${BuildConfig.UPDATE_REPO}/releases/latest/download/$ASSET"
 
@@ -58,14 +74,12 @@ object Updater {
 
     /** Downloads the APK and opens the system installer. */
     suspend fun install(ctx: Context, info: UpdateInfo) {
-        if (Build.VERSION.SDK_INT >= 26 && !ctx.packageManager.canRequestPackageInstalls()) {
-            message.value = "Allow AdamTV to install apps, then choose Update again."
-            ctx.startActivity(
-                Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${ctx.packageName}"))
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            )
+        if (!canInstall(ctx)) {
+            // Show the on-screen steps; the install continues by itself once it's allowed.
+            needsPermission.value = info
             return
         }
+        needsPermission.value = null
         val file = withContext(Dispatchers.IO) {
             try {
                 val dir = File(ctx.cacheDir, "updates").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
