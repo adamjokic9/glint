@@ -10,6 +10,9 @@ final class LiveStore: ObservableObject {
     @Published var search = ""
     /// Channels to open together in Multiview (from Sports).
     @Published var pendingMulti: [Channel]?
+    /// A short message shown over the player ("… isn't streaming. Trying …").
+    @Published var notice: String?
+    private var gameWatch: Task<Void, Never>?
     @Published var current: Channel?
     @Published var nowNext: [String: [Programme]] = [:]
     /// Full schedules shown in the TV guide, kept here so a guide update refreshes them in place.
@@ -146,6 +149,22 @@ final class LiveStore: ObservableObject {
         current = ch
         player.load(api.liveURL(ch))
         loadEPG(ch)
+    }
+
+    /// Watch from Sports: plays the channel, and if it hasn't started after 15 seconds tries the
+    /// next matching channel, and so on.
+    func playGame(_ ch: Channel, backups: [Channel]) {
+        gameWatch?.cancel()
+        play(ch)
+        guard !backups.isEmpty else { return }
+        gameWatch = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(15))
+            guard let self, !Task.isCancelled, self.current?.id == ch.id else { return }
+            if self.player.playing && self.player.error == nil { return }
+            let next = backups[0]
+            self.notice = "\(ch.name) isn't streaming. Trying \(next.name)…"
+            self.playGame(next, backups: Array(backups.dropFirst()))
+        }
     }
 
     func step(_ delta: Int, in list: [Channel]) {

@@ -84,6 +84,8 @@ object Prefs {
     var sportsAlerts by Pref("sportsAlerts", "favorites")
     /** Personal TheSportsDB key for OHL/QMJHL (empty = free key). */
     var sportsDbKey by Pref("sportsDbKey", "")
+    /** League logo URLs from the score feeds, "league|url". */
+    var sportsLeagueLogos by Pref("sportsLeagueLogos", emptySet<String>())
 
     // Guide
     var epgShiftHours by Pref("epgShiftHours", 0f)

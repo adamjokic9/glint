@@ -156,11 +156,16 @@ enum ESPN {
 
     private static func base(_ league: League) -> String { "https://site.api.espn.com/apis/site/v2/sports/\(league.path)" }
 
-    /// Games of one league on one day (yyyyMMdd).
-    static func scoreboard(_ league: League, day: String) async throws -> [SportsGame] {
-        if !league.tsdb.isEmpty { return try await SportsDB.day(league, day: day) }
+    /// Games of one league on one day (yyyyMMdd), plus the league's logo when the feed has it.
+    static func scoreboard(_ league: League, day: String) async throws -> (games: [SportsGame], logo: String?) {
+        if !league.tsdb.isEmpty {
+            return (try await SportsDB.day(league, day: day), await SportsDB.badge(league))
+        }
         let root = try await json(base(league) + "/scoreboard", ["dates": day, "limit": "200"])
-        return parse(root, league: league.id)
+        // The logo made for dark backgrounds when there is one.
+        let logos = ((root["leagues"] as? [[String: Any]])?.first?["logos"] as? [[String: Any]]) ?? []
+        let dark = logos.first { (($0["rel"] as? [String]) ?? []).contains("dark") }
+        return (parse(root, league: league.id), (dark ?? logos.first)?["href"] as? String)
     }
 
     /// A team's coming games (next five).
@@ -351,6 +356,21 @@ enum SportsDB {
         return out.filter { cal.isDate($0.start, inSameDayAs: local) && seen.insert($0.id).inserted }
     }
 
+    /// The league's badge (fetched once per run).
+    static func badge(_ league: League) async -> String? {
+        badgeLock.lock(); let cached = badges[league.id]; badgeLock.unlock()
+        if let b = cached { return b }
+        guard let url = URL(string: "https://www.thesportsdb.com/api/v1/json/\(key)/lookupleague.php?id=\(league.tsdb)"),
+              let (data, _) = try? await session.data(from: url),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let l = (root["leagues"] as? [[String: Any]])?.first else { return nil }
+        let b = [l["strBadge"] as? String, l["strLogo"] as? String].compactMap { $0 }.first { $0.hasPrefix("http") }
+        badgeLock.lock(); badges[league.id] = .some(b); badgeLock.unlock()
+        return b
+    }
+    nonisolated(unsafe) private static var badges: [String: String?] = [:]
+    private static let badgeLock = NSLock()
+
     static func next(_ league: League, team: String) async throws -> [SportsGame] {
         Array(try await events("eventsnext.php?id=\(team)").compactMap { parse($0, league: league.id) }.prefix(5))
     }
@@ -426,6 +446,10 @@ final class SportsStore: ObservableObject {
     @Published var pendingWatch: SportsGame?
     /// Games picked for Multiview (up to 4).
     @Published var multi: [SportsGame] = []
+
+    /// League logos from the score feeds (league id -> URL), kept between runs.
+    @Published private(set) var leagueLogos: [String: String] =
+        (UserDefaults.standard.dictionary(forKey: "sportsLeagueLogos") as? [String: String]) ?? [:]
 
     /// "league:teamId" of favourite teams.
     @Published private(set) var favorites: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "sportsFavorites") ?? [])
@@ -529,13 +553,20 @@ final class SportsStore: ObservableObject {
         }
         guard !jobs.isEmpty else { return }
         let background = !visible
-        await withTaskGroup(of: (Int, String, [SportsGame]?).self) { group in
+        await withTaskGroup(of: (Int, String, [SportsGame]?, String?).self) { group in
             for (d, l) in jobs {
                 let key = Self.dayKey(d)
-                group.addTask { (d, l.id, try? await ESPN.scoreboard(l, day: key)) }
+                group.addTask {
+                    let r = try? await ESPN.scoreboard(l, day: key)
+                    return (d, l.id, r?.games, r?.logo)
+                }
             }
-            for await (d, id, result) in group {
+            for await (d, id, result, logo) in group {
                 let k = "\(d):\(id)"
+                if let logo, leagueLogos[id] != logo {
+                    leagueLogos[id] = logo
+                    UserDefaults.standard.set(leagueLogos, forKey: "sportsLeagueLogos")
+                }
                 if let result {
                     games[d, default: [:]][id] = result.sorted(by: SportsGame.order)
                     failed.remove(k)

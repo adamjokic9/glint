@@ -9,8 +9,8 @@ enum LiveDot {
 struct SportsView: View {
     @ObservedObject var store: SportsStore
     @ObservedObject var live: LiveStore
-    /// Play a channel full screen.
-    var onPlay: (Channel) -> Void
+    /// Play a channel full screen; the backups are tried in turn if it doesn't start.
+    var onPlay: (Channel, [Channel]) -> Void
     /// Show the Live TV channels for a TV network (when nothing better is found).
     var onFind: (String) -> Void
     /// Open these channels in Multiview.
@@ -59,7 +59,7 @@ struct SportsView: View {
             if let g { store.pendingWatch = nil; watch(g, choose: false) }
         }
         .sheet(item: $choice) { c in
-            GameChannelPicker(choice: c, onPlay: { ch in choice = nil; onPlay(ch) },
+            GameChannelPicker(choice: c, onPlay: { ch in choice = nil; onPlay(ch, []) },
                               onFind: { n in choice = nil; onFind(n) }, onCancel: { choice = nil })
         }
         .sheet(item: $detail) { g in
@@ -78,15 +78,19 @@ struct SportsView: View {
         guard finding == nil else { return }
         finding = game.id
         Task {
-            let matches = await live.findChannels(for: game)
+            var matches = await live.findChannels(for: game)
+            // Only play a channel that is on the air right now; dead event channels go last.
+            if game.state != .final { matches = await live.verifyStreams(matches) }
             finding = nil
-            if !choose, let best = matches.first, best.score >= GameMatch.sure {
-                onPlay(best.channel)
+            if !choose, let best = matches.first, best.score >= GameMatch.sure, best.streaming != false {
+                let backups = matches.dropFirst().filter { $0.score >= 40 && $0.streaming != false }.prefix(3).map(\.channel)
+                onPlay(best.channel, Array(backups))
             } else {
                 choice = GameChoice(game: game, matches: matches)
             }
         }
     }
+
 
     private func toggleMulti(_ g: SportsGame) {
         if let i = store.multi.firstIndex(where: { $0.id == g.id }) { store.multi.remove(at: i) }
@@ -146,7 +150,7 @@ struct SportsView: View {
         for l in leagues {
             let g = store.games(l.id)
             items.append(.init(id: l.id, name: l.name, count: g.isEmpty ? nil : g.count, icon: l.icon,
-                               live: g.filter { $0.state == .live }.count))
+                               imageURL: store.leagueLogos[l.id], live: g.filter { $0.state == .live }.count))
         }
         return items
     }
@@ -242,9 +246,16 @@ struct SportsView: View {
                         ForEach(withGames) { l in
                             VStack(alignment: .leading, spacing: 10) {
                                 Button { selected = l.id } label: {
-                                    Label(l.name, systemImage: l.icon)
-                                        .font(.system(size: 12, weight: .heavy)).tracking(0.6).textCase(.uppercase)
-                                        .foregroundStyle(Theme.label)
+                                    HStack(spacing: 8) {
+                                        if let logo = store.leagueLogos[l.id] {
+                                            RemoteImage(url: logo, maxPixel: 64).frame(width: 22, height: 22)
+                                        } else {
+                                            Image(systemName: l.icon)
+                                        }
+                                        Text(l.name)
+                                    }
+                                    .font(.system(size: 12, weight: .heavy)).tracking(0.6).textCase(.uppercase)
+                                    .foregroundStyle(Theme.label)
                                 }
                                 .buttonStyle(.plain)
                                 grid(store.games(l.id), showLeague: false)
@@ -261,7 +272,7 @@ struct SportsView: View {
     private func grid(_ games: [SportsGame], showLeague: Bool) -> some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 270), spacing: 14)], spacing: 14) {
             ForEach(games) { g in
-                GameCard(game: g, showLeague: showLeague, finding: finding == g.id,
+                GameCard(game: g, showLeague: showLeague, leagueLogo: store.leagueLogos[g.league], finding: finding == g.id,
                          favorite: store.isFavorite(g), inMulti: store.multi.contains { $0.id == g.id },
                          onOpen: { detail = g }, onMulti: { toggleMulti(g) }) { choose in watch(g, choose: choose) }
             }
@@ -283,6 +294,7 @@ struct SportsView: View {
 struct GameCard: View {
     let game: SportsGame
     var showLeague = false
+    var leagueLogo: String? = nil
     var finding = false
     var favorite = false
     var inMulti = false
@@ -294,6 +306,7 @@ struct GameCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
+                if let leagueLogo { RemoteImage(url: leagueLogo, maxPixel: 40).frame(width: 14, height: 14) }
                 Text(League.byId[game.league]?.short ?? "").font(.system(size: 10.5, weight: .heavy)).tracking(0.8)
                     .foregroundStyle(Theme.label)
                 if favorite { Image(systemName: "star.fill").font(.system(size: 9)).foregroundStyle(.yellow) }
@@ -541,7 +554,11 @@ struct GameChannelPicker: View {
                                         }
                                     }
                                     Spacer()
-                                    if m.score >= GameMatch.sure {
+                                    if m.streaming == false {
+                                        Text("Not streaming now").font(.system(size: 10.5, weight: .bold))
+                                            .padding(.horizontal, 8).padding(.vertical, 3)
+                                            .background(Theme.surfaceHigh, in: Capsule()).foregroundStyle(Theme.textDim)
+                                    } else if m.score >= GameMatch.sure {
                                         Text("Showing it").font(.system(size: 10.5, weight: .bold))
                                             .padding(.horizontal, 8).padding(.vertical, 3)
                                             .background(Theme.gradient, in: Capsule()).foregroundStyle(.white)

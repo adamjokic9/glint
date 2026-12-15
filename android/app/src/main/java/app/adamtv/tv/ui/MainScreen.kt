@@ -110,6 +110,9 @@ private fun MainScreen(account: Account) {
     var section by remember { mutableStateOf(Section.entries.firstOrNull { it.pref == Prefs.startupScreen } ?: Section.Live) }
     var fullscreen by remember { mutableStateOf<List<Channel>?>(null) }
     var multiview by remember { mutableStateOf<Channel?>(null) }
+    // Watch from Sports: the channel being tried and the next ones if its stream doesn't start.
+    var gameWatch by remember { mutableStateOf<Pair<String, List<Channel>>?>(null) }
+    var notice by remember { mutableStateOf<String?>(null) }
     // Extra Multiview screens chosen in Sports.
     var multiExtra by remember { mutableStateOf<List<Channel>>(emptyList()) }
     var guideFocusKey by remember { mutableIntStateOf(0) }
@@ -167,6 +170,19 @@ private fun MainScreen(account: Account) {
             if (!openExternal(ctx, api.liveUrl(ch), ch.name)) PlayerHost.play(api.liveUrl(ch), live = true)
         } else if (vod == null) PlayerHost.stop()
     }
+    // A game's channel that doesn't start within 15 s: switch to the next matching channel.
+    LaunchedEffect(ch?.id, gameWatch) {
+        val w = gameWatch ?: return@LaunchedEffect
+        if (ch == null || ch.id != w.first || fullscreen == null) { gameWatch = null; return@LaunchedEffect }
+        delay(15_000)
+        if (PlayerHost.playing.value || live.current.value?.id != w.first) { gameWatch = null; return@LaunchedEffect }
+        val next = w.second.firstOrNull()
+        if (next == null) { gameWatch = null; return@LaunchedEffect }
+        notice = "${ch.name} isn't streaming. Trying ${next.name}…"
+        gameWatch = next.id to w.second.drop(1)
+        live.play(next)
+    }
+    LaunchedEffect(notice) { if (notice != null) { delay(5_000); notice = null } }
     // Remember what each channel actually delivers once playback settles.
     val q = PlayerHost.quality.value
     LaunchedEffect(q, ch?.id) {
@@ -209,8 +225,9 @@ private fun MainScreen(account: Account) {
                     )
                     Section.Movies -> MoviesScreen(api, movies, play)
                     Section.Series -> SeriesScreen(api, series, play, openSeries) { openSeries = null }
-                    Section.Sports -> SportsScreen(live, onPlay = { ch ->
+                    Section.Sports -> SportsScreen(live, onPlay = { ch, backups ->
                         // Watch: straight to the game, full screen.
+                        gameWatch = ch.id to backups
                         live.play(ch)
                         section = Section.Live
                         fullscreen = live.list(LiveStore.ALL, "")
@@ -303,6 +320,13 @@ private fun MainScreen(account: Account) {
     }
     vod?.let { r -> androidx.compose.runtime.key(r) { VodPlayer(r) { vod = null } } }
     Updater.needsPermission.value?.let { u -> InstallPermissionDialog(u) { Updater.needsPermission.value = null } }
+
+    notice?.let { n ->
+        Box(Modifier.fillMaxSize().padding(bottom = 40.dp), contentAlignment = Alignment.BottomCenter) {
+            T(n, Modifier.clip(RoundedCornerShape(12.dp)).background(Color.Black.copy(alpha = 0.8f)).padding(horizontal = 16.dp, vertical = 10.dp),
+                size = 14.sp, weight = FontWeight.SemiBold, color = Color.White)
+        }
+    }
 
     // Sports alert (your team starting, a close game, a reminder) over whatever is on screen.
     // Outside the players it takes focus, so one press of OK jumps to the game.

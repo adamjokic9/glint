@@ -9,12 +9,50 @@ struct GameMatch: Identifiable, Hashable {
     let score: Int
     /// What the guide says is on at game time, if we looked.
     let programme: String?
+    /// Checked just now: true = the stream answers with video, false = it doesn't, nil = not checked.
+    var streaming: Bool? = nil
     var id: String { channel.id }
 
     static let sure = 70
 }
 
 extension LiveStore {
+    /// True when the channel's stream answers right now and sends data (event and package
+    /// channels are often off the air outside game time). Opens one connection briefly.
+    nonisolated static func streamAnswers(_ url: URL) async -> Bool {
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = 4
+        cfg.timeoutIntervalForResource = 6
+        cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
+        let session = URLSession(configuration: cfg)
+        defer { session.invalidateAndCancel() }
+        var n = 0
+        do {
+            let (bytes, resp) = try await session.bytes(from: url)
+            guard (resp as? HTTPURLResponse)?.statusCode == 200 else { return false }
+            // A few TS packets (or the start of an HLS playlist) means it's on the air.
+            for try await _ in bytes { n += 1; if n >= 1880 { break } }
+            return n > 0
+        } catch {
+            return n >= 188
+        }
+    }
+
+    /// Puts a channel that is actually streaming first: checks the likely channels in order (at
+    /// most four) and stops at the first one on the air. Channels found off the air go last.
+    func verifyStreams(_ matches: [GameMatch]) async -> [GameMatch] {
+        var out = matches
+        var checked = 0
+        for i in out.indices {
+            if checked >= 4 || (i > 0 && out[i].score < 40) { break }
+            checked += 1
+            let ok = await Self.streamAnswers(api.liveURL(out[i].channel))
+            out[i].streaming = ok
+            if ok { break }
+        }
+        return out.filter { $0.streaming != false } + out.filter { $0.streaming == false }
+    }
+
     /// Big sports channels that often carry games the US listing doesn't mention (Canada, UK, etc.).
     private static let sportsNetworks = [
         "tsn", "sportsnet", "tvasports", "rds", "nbatv", "nhlnetwork", "mlbnetwork", "nflnetwork",
