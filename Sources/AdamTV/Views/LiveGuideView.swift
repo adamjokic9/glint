@@ -595,75 +595,89 @@ struct LiveFullscreen: View {
 
     private var bottomChrome: some View {
         let ch = store.current
-        let p = ch.flatMap { store.nowNext[$0.id]?.first }
-        let next = ch.flatMap { store.nowNext[$0.id]?.dropFirst().first }
+        let p: Programme? = ch.flatMap { store.nowNext[$0.id]?.first }
+        let next: Programme? = ch.flatMap { store.nowNext[$0.id]?.dropFirst().first }
         return VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                Spacer()
-                StatsPill(player: store.player)
-                if let ch, let ms = store.probes[ch.id] { PingPill(ms: ms) }
-                TimelineView(.everyMinute) { ctx in
-                    Text(Fmt.time(ctx.date)).font(.system(size: 16, weight: .bold).monospacedDigit())
-                }
-            }
-            .padding(.horizontal, 28).padding(.top, 20)
-            .frame(maxWidth: .infinity)
-            .background(LinearGradient(colors: [.black.opacity(0.55), .clear], startPoint: .top, endPoint: .bottom))
+            topStatus(ch)
             Spacer()
             VStack(spacing: 14) {
                 HStack(alignment: .bottom) {
-                    if let ch {
-                        HStack(spacing: 12) {
-                            RemoteImage(url: ch.logo, maxPixel: 100)
-                                .padding(5).frame(width: 52, height: 42)
-                                .background(.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
-                            VStack(alignment: .leading, spacing: 3) {
-                                HStack(spacing: 6) {
-                                    Text([ch.num, ch.name].filter { !$0.isEmpty && $0 != "0" }.joined(separator: "  "))
-                                        .font(.system(size: 15, weight: .bold))
-                                    if library.isFavorite(ch.id) { Image(systemName: "star.fill").font(.system(size: 10)).foregroundStyle(.yellow) }
-                                }
-                                Text(p?.title ?? "Live").font(.system(size: 13)).foregroundStyle(.white.opacity(0.75)).lineLimit(1)
-                                HStack(spacing: 6) {
-                                    LiveBadge()
-                                    if let p { Text("\(Fmt.time(p.start)) – \(Fmt.time(p.end))") }
-                                    if let next { Text("·  Next: \(next.title)").lineLimit(1) }
-                                }
-                                .font(.system(size: 11).monospacedDigit()).foregroundStyle(.white.opacity(0.5))
-                            }
-                        }
-                        .padding(.leading, 12).padding(.trailing, 20).padding(.vertical, 12)
-                        .frame(minWidth: 380, alignment: .leading)
-                        .background(Color(red: 0.04, green: 0.06, blue: 0.15).opacity(0.72), in: RoundedRectangle(cornerRadius: 16))
-                        .overlay(RoundedRectangle(cornerRadius: 16).stroke(.white.opacity(0.1)))
-                    }
+                    if let ch { nowCard(ch, p, next) }
                     Spacer()
-                    HStack(spacing: 10) {
-                        roundButton("Channels", "list.bullet") { openList(store.visible(favorites: library.favorites)) }
-                        roundButton("Audio", "headphones") { toast = store.player.cycleAudio() }
-                        roundButton("Subtitles", "captions.bubble") { toast = store.player.cycleSubtitles() }
-                        roundButton("Multiview", "rectangle.split.2x2") { onMultiview() }
-                        if let ch {
-                            roundButton(library.isFavorite(ch.id) ? "Unfavourite" : "Favourite",
-                                  library.isFavorite(ch.id) ? "star.fill" : "star") { toast = library.toggleFavoriteWithMessage(ch) }
-                        }
-                        roundButton("Last channel", "arrow.uturn.backward") { store.lastChannel() }
-                        roundButton("Exit full screen", "arrow.down.right.and.arrow.up.left") { exit() }
-                    }
+                    controlButtons(ch)
                 }
-                HStack(spacing: 12) {
-                    Text(p.map { Fmt.time($0.start) } ?? "").font(.system(size: 11.5).monospacedDigit()).foregroundStyle(.white.opacity(0.6))
-                    GradientBar(value: p?.progress ?? 1, height: 4)
-                    HStack(spacing: 6) {
-                        if let p { Text(Fmt.time(p.end)).foregroundStyle(.white.opacity(0.6)) }
-                        LiveBadge()
-                    }
-                    .font(.system(size: 11.5).monospacedDigit())
-                }
+                progressRow(p)
             }
             .padding(.horizontal, 30).padding(.bottom, 26).padding(.top, 60)
             .background(LinearGradient(colors: [.clear, Color(red: 0.02, green: 0.03, blue: 0.08).opacity(0.88)],
                                        startPoint: .top, endPoint: .bottom))
+        }
+    }
+
+    private func topStatus(_ ch: Channel?) -> some View {
+        HStack(spacing: 10) {
+            Spacer()
+            StatsPill(player: store.player)
+            if let ch, let ms = store.probes[ch.id] { PingPill(ms: ms) }
+            TimelineView(.everyMinute) { ctx in
+                Text(Fmt.time(ctx.date)).font(.system(size: 16, weight: .bold).monospacedDigit())
+            }
+        }
+        .padding(.horizontal, 28).padding(.top, 20)
+        .frame(maxWidth: .infinity)
+        .background(LinearGradient(colors: [.black.opacity(0.55), .clear], startPoint: .top, endPoint: .bottom))
+    }
+
+    private func nowCard(_ ch: Channel, _ p: Programme?, _ next: Programme?) -> some View {
+        let name = [ch.num, ch.name].filter { !$0.isEmpty && $0 != "0" }.joined(separator: "  ")
+        return HStack(spacing: 12) {
+            RemoteImage(url: ch.logo, maxPixel: 100)
+                .padding(5).frame(width: 52, height: 42)
+                .background(.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(name).font(.system(size: 15, weight: .bold))
+                    if library.isFavorite(ch.id) { Image(systemName: "star.fill").font(.system(size: 10)).foregroundStyle(.yellow) }
+                }
+                Text(p?.title ?? "Live").font(.system(size: 13)).foregroundStyle(.white.opacity(0.75)).lineLimit(1)
+                HStack(spacing: 6) {
+                    LiveBadge()
+                    if let p { Text("\(Fmt.time(p.start)) – \(Fmt.time(p.end))") }
+                    if let next { Text("·  Next: \(next.title)").lineLimit(1) }
+                }
+                .font(.system(size: 11).monospacedDigit()).foregroundStyle(.white.opacity(0.5))
+            }
+        }
+        .padding(.leading, 12).padding(.trailing, 20).padding(.vertical, 12)
+        .frame(minWidth: 380, alignment: .leading)
+        .background(Color(red: 0.04, green: 0.06, blue: 0.15).opacity(0.72), in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(.white.opacity(0.1)))
+    }
+
+    private func controlButtons(_ ch: Channel?) -> some View {
+        HStack(spacing: 10) {
+            roundButton("Channels", "list.bullet") { openList(store.visible(favorites: library.favorites)) }
+            roundButton("Audio", "headphones") { toast = store.player.cycleAudio() }
+            roundButton("Subtitles", "captions.bubble") { toast = store.player.cycleSubtitles() }
+            roundButton("Multiview", "rectangle.split.2x2") { onMultiview() }
+            if let ch {
+                let fav = library.isFavorite(ch.id)
+                roundButton(fav ? "Unfavourite" : "Favourite", fav ? "star.fill" : "star") { toast = library.toggleFavoriteWithMessage(ch) }
+            }
+            roundButton("Last channel", "arrow.uturn.backward") { store.lastChannel() }
+            roundButton("Exit full screen", "arrow.down.right.and.arrow.up.left") { exit() }
+        }
+    }
+
+    private func progressRow(_ p: Programme?) -> some View {
+        HStack(spacing: 12) {
+            Text(p.map { Fmt.time($0.start) } ?? "").font(.system(size: 11.5).monospacedDigit()).foregroundStyle(.white.opacity(0.6))
+            GradientBar(value: p?.progress ?? 1, height: 4)
+            HStack(spacing: 6) {
+                if let p { Text(Fmt.time(p.end)).foregroundStyle(.white.opacity(0.6)) }
+                LiveBadge()
+            }
+            .font(.system(size: 11.5).monospacedDigit())
         }
     }
 
