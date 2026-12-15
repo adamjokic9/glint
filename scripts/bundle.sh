@@ -14,6 +14,7 @@ APP="dist/AdamTV.app"
 rm -rf dist && mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/AdamTV"
 strip -x "$APP/Contents/MacOS/AdamTV" || true
+cp assets/egg.jpg "$APP/Contents/Resources/egg.jpg"
 
 # mpv and FFmpeg are linked statically; make sure nothing expects an embedded framework.
 if otool -L "$APP/Contents/MacOS/AdamTV" | grep -q "@rpath"; then

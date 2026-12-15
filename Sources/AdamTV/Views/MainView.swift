@@ -25,6 +25,7 @@ struct MainView: View {
     @EnvironmentObject var settings: AppSettings
     @StateObject private var live: LiveStore
     @StateObject private var sports = SportsStore()
+    @StateObject private var egg = EasterEgg()
     @State private var section: AppSection = {
         switch AppSettings.shared.startupScreen {
         case "movies": return .movies
@@ -81,6 +82,9 @@ struct MainView: View {
             }
         }
         .animation(.snappy(duration: 0.3), value: sports.alert)
+        .overlay { EasterEggPopup(egg: egg) }
+        .animation(.easeOut(duration: 0.2), value: egg.showing)
+        .onAppear { egg.start() }
         .task {
             // Automatic playlist and TV Guide updates while the app is open. Checked every minute
             // against the last update time, so they also catch up after the Mac wakes from sleep.
