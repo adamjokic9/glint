@@ -121,12 +121,9 @@ fun LiveFullscreen(store: LiveStore, list: List<Channel>, onMultiview: () -> Uni
     var controls by remember { mutableStateOf(false) }
     var poke by remember { mutableLongStateOf(0L) }
     val ch = store.current.value
+    // Back closes the controls if they're open, otherwise leaves full screen right away.
     BackHandler {
-        when {
-            controls -> { controls = false; runCatching { fr.requestFocus() } }
-            showInfo -> showInfo = false
-            else -> onExit()
-        }
+        if (controls) { controls = false; runCatching { fr.requestFocus() } } else onExit()
     }
     LaunchedEffect(poke, ch?.id, controls) { showInfo = true; delay(if (controls) 8000 else 4500); showInfo = false; if (controls) { controls = false; runCatching { fr.requestFocus() } } }
     LaunchedEffect(controls) { if (controls) { delay(50); runCatching { multiFr.requestFocus() } } }
@@ -134,7 +131,8 @@ fun LiveFullscreen(store: LiveStore, list: List<Channel>, onMultiview: () -> Uni
         Modifier.fillMaxSize().background(Color.Black)
             .onKeyEvent { e ->
                 if (e.type != KeyEventType.KeyDown) return@onKeyEvent false
-                poke = System.nanoTime()
+                // Back must not count as activity, or it would keep re-showing the info bar.
+                if (e.key != Key.Back && e.key != Key.Escape) poke = System.nanoTime()
                 when (e.key) {
                     Key.DirectionUp, Key.ChannelUp -> { store.step(-1, list); true }
                     Key.DirectionDown, Key.ChannelDown -> { store.step(1, list); true }
