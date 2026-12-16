@@ -12,7 +12,7 @@ final class EasterEgg: ObservableObject {
             if showing { player?.currentTime = 0; player?.play() } else { player?.stop() }
         }
     }
-    // Short wild-west jingle (William Tell galop, public domain, synthesized for the app).
+    // Easter egg sound (cowboy standoff clip Adam picked).
     private lazy var player: AVAudioPlayer? = Bundle.main.url(forResource: "egg", withExtension: "m4a").flatMap { try? AVAudioPlayer(contentsOf: $0) }
     private var monitor: Any?
     private var recent: [UInt16] = []
