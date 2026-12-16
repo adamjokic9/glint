@@ -60,7 +60,6 @@ kotlin {
 }
 
 sourceSets.main {
-    resources.srcDir("src/main/resources")
     // The easter egg's picture and sound, shared with the Fire Stick app.
     resources.srcDir(layout.buildDirectory.dir("egg"))
 }
