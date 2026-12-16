@@ -111,9 +111,16 @@ fun SportsScreen(
         if (finding != null) return
         finding = g.id
         scope.launch {
-            var matches = runCatching { live.findChannels(g) }.getOrDefault(emptyList())
-            // Only play a channel that is on the air right now; dead event channels go last.
-            if (g.state != GameState.Final) matches = runCatching { live.verifyStreams(matches) }.getOrDefault(matches)
+            var matches = emptyList<app.adamtv.tv.data.GameMatch>()
+            try {
+                matches = live.findChannels(g)
+                // Only play a channel that is on the air right now; dead event channels go last.
+                if (!choose && g.state != GameState.Final) matches = live.verifyStreams(matches)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                finding = null; throw e
+            } catch (e: Throwable) {
+                // Anything unexpected: fall back to the list instead of failing.
+            }
             finding = null
             val best = matches.firstOrNull()
             if (!choose && best != null && best.score >= app.adamtv.tv.data.GameMatch.SURE && best.streaming != false) {

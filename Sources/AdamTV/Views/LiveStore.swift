@@ -137,7 +137,7 @@ final class LiveStore: ObservableObject {
         return list
     }
 
-    static func compact(_ s: String) -> String {
+    nonisolated static func compact(_ s: String) -> String {
         String(s.lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }.map(Character.init))
     }
 
