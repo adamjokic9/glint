@@ -12,6 +12,7 @@ struct GameDetailView: View {
     @State private var box: BoxScore?
     @State private var boxFailed = false
     @State private var teamTab = 0
+    @State private var playerTab = 0
     @State private var schedules: [String: [SportsGame]] = [:]
 
     /// The latest version of the game from the scoreboard (scores move while the sheet is open).
@@ -66,13 +67,18 @@ struct GameDetailView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     boxScore
+                    winChance
+                    teamStats
+                    leadersCard
+                    playerStats
+                    infoCard
                     teamSchedules
                 }
             }
             .scrollIndicators(.never)
         }
         .padding(24)
-        .frame(width: 620, height: 640)
+        .frame(width: 720, height: 720)
         .background(GlowBackground())
         .task(id: g.state) {
             // Box score now, and again every 30 s while the game is on.
@@ -122,19 +128,6 @@ struct GameDetailView: View {
                             Text(p).font(.system(size: 12)).foregroundStyle(Theme.text.opacity(0.85))
                         }
                     }
-                    if let box, !box.stats.isEmpty {
-                        Divider().overlay(Theme.stroke)
-                        Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 4) {
-                            GridRow {
-                                Text("").gridColumnAlignment(.leading)
-                                Text(g.away.abbr).bold(); Text(g.home.abbr).bold()
-                            }
-                            ForEach(Array(box.stats.enumerated()), id: \.offset) { _, s in
-                                GridRow { Text(s.0).foregroundStyle(Theme.textDim); Text(s.1); Text(s.2) }
-                            }
-                        }
-                        .font(.system(size: 12).monospacedDigit())
-                    }
                     if box == nil && !boxFailed { ProgressView().controlSize(.small) }
                     if boxFailed || (league?.tsdb.isEmpty == false) {
                         Text("No box score for this game.").font(.caption).foregroundStyle(Theme.textDim)
@@ -144,6 +137,142 @@ struct GameDetailView: View {
             }
         }
     }
+
+    /// Win chance bar (live for NFL/NBA/college, the pre-game projection otherwise).
+    @ViewBuilder private var winChance: some View {
+        if let w = box?.homeWin, g.state != .final {
+            SettingsCard(title: g.state == .pre ? "Projected win chance" : "Win probability") {
+                VStack(spacing: 6) {
+                    HStack {
+                        Text("\(g.away.abbr) \(Int(((1 - w) * 100).rounded()))%").bold()
+                        Spacer()
+                        Text("\(Int((w * 100).rounded()))% \(g.home.abbr)").bold()
+                    }
+                    .font(.system(size: 12.5).monospacedDigit())
+                    CompareBar(away: 1 - w, home: w, awayColor: teamColor(g.away), homeColor: teamColor(g.home)).frame(height: 8)
+                }
+                .padding(14)
+            }
+        }
+    }
+
+    /// Every team stat the feed has, side by side with a bar showing who's ahead.
+    @ViewBuilder private var teamStats: some View {
+        if let box, !box.stats.isEmpty {
+            SettingsCard(title: "Team stats") {
+                VStack(spacing: 9) {
+                    HStack {
+                        Text(g.away.abbr).bold(); Spacer(); Text(g.home.abbr).bold()
+                    }
+                    .font(.system(size: 12))
+                    ForEach(Array(box.stats.enumerated()), id: \.offset) { _, s in
+                        VStack(spacing: 3) {
+                            HStack {
+                                Text(s.1).frame(width: 90, alignment: .leading)
+                                Text(s.0).foregroundStyle(Theme.textDim).frame(maxWidth: .infinity)
+                                Text(s.2).frame(width: 90, alignment: .trailing)
+                            }
+                            .font(.system(size: 12).monospacedDigit())
+                            if let a = StatNumber.parse(s.1), let h = StatNumber.parse(s.2), a + h > 0 {
+                                CompareBar(away: a / (a + h), home: h / (a + h),
+                                           awayColor: teamColor(g.away), homeColor: teamColor(g.home)).frame(height: 4)
+                            }
+                        }
+                    }
+                }
+                .padding(14)
+            }
+        }
+    }
+
+    @ViewBuilder private var leadersCard: some View {
+        if let box, !box.leaders.isEmpty {
+            SettingsCard(title: g.state == .pre ? "Season leaders" : "Game leaders") {
+                Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 7) {
+                    GridRow {
+                        Text("").gridColumnAlignment(.leading)
+                        Text(g.away.abbr).bold(); Text(g.home.abbr).bold()
+                    }
+                    ForEach(Array(box.leaders.enumerated()), id: \.offset) { _, l in
+                        GridRow {
+                            Text(l.0).foregroundStyle(Theme.textDim)
+                            Text(l.1).lineLimit(1)
+                            Text(l.2).lineLimit(1)
+                        }
+                    }
+                }
+                .font(.system(size: 12))
+                .padding(14)
+            }
+        }
+    }
+
+    /// Each player's line, one team at a time.
+    @ViewBuilder private var playerStats: some View {
+        if let box, !box.players.isEmpty {
+            let teams = [g.away, g.home].filter { t in box.players.contains { $0.team == t.abbr } }
+            let pick = teams[min(playerTab, teams.count - 1)]
+            SettingsCard(title: "Player stats") {
+                VStack(alignment: .leading, spacing: 12) {
+                    if teams.count > 1 {
+                        Picker("", selection: $playerTab) {
+                            ForEach(Array(teams.enumerated()), id: \.offset) { i, t in Text(t.name).tag(i) }
+                        }
+                        .pickerStyle(.segmented).labelsHidden()
+                    }
+                    ForEach(Array(box.players.filter { $0.team == pick.abbr }.enumerated()), id: \.offset) { _, table in
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(table.title).font(.system(size: 11, weight: .heavy)).tracking(0.6).foregroundStyle(Theme.label)
+                            ScrollView(.horizontal) {
+                                Grid(alignment: .trailing, horizontalSpacing: 12, verticalSpacing: 5) {
+                                    GridRow {
+                                        Text("Player").gridColumnAlignment(.leading)
+                                        ForEach(Array(table.labels.enumerated()), id: \.offset) { _, l in Text(l) }
+                                    }
+                                    .foregroundStyle(Theme.textDim)
+                                    ForEach(Array(table.rows.enumerated()), id: \.offset) { _, r in
+                                        GridRow {
+                                            HStack(spacing: 5) {
+                                                Text(r.name).lineLimit(1)
+                                                if !r.pos.isEmpty { Text(r.pos).font(.system(size: 10)).foregroundStyle(Theme.textDim) }
+                                            }
+                                            ForEach(table.labels.indices, id: \.self) { i in Text(i < r.values.count ? r.values[i] : "") }
+                                        }
+                                    }
+                                    if table.totals.contains(where: { !$0.isEmpty }) {
+                                        GridRow {
+                                            Text("Team").bold()
+                                            ForEach(table.labels.indices, id: \.self) { i in Text(i < table.totals.count ? table.totals[i] : "").bold() }
+                                        }
+                                    }
+                                }
+                                .font(.system(size: 11.5).monospacedDigit())
+                                .padding(.bottom, 4)
+                            }
+                            .scrollIndicators(.automatic)
+                        }
+                    }
+                }
+                .padding(14)
+            }
+        }
+    }
+
+    @ViewBuilder private var infoCard: some View {
+        if let box, !box.info.isEmpty {
+            SettingsCard(title: "Game info") {
+                Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 6) {
+                    ForEach(Array(box.info.enumerated()), id: \.offset) { _, i in
+                        GridRow { Text(i.0).foregroundStyle(Theme.textDim); Text(i.1) }
+                    }
+                }
+                .font(.system(size: 12))
+                .padding(14)
+            }
+        }
+    }
+
+    private func teamColor(_ t: SportsTeam) -> Color { t.color.map { Color(hex: $0) } ?? Theme.accent }
 
     private func lineRow(_ t: SportsTeam, _ n: Int) -> some View {
         GridRow {
@@ -190,6 +319,37 @@ struct GameDetailView: View {
             guard schedules[t.id] == nil, let league else { return }
             schedules[t.id] = (try? await ESPN.teamSchedule(league, team: t.id)) ?? []
         }
+    }
+}
+
+/// Two-colour bar: the away share from the left, the home share from the right.
+private struct CompareBar: View {
+    let away: Double
+    let home: Double
+    let awayColor: Color
+    let homeColor: Color
+    var body: some View {
+        GeometryReader { geo in
+            HStack(spacing: 2) {
+                Capsule().fill(awayColor).frame(width: max(0, (geo.size.width - 2) * away))
+                Capsule().fill(homeColor.opacity(awayColor == homeColor ? 0.45 : 1))
+            }
+        }
+        .background(Capsule().fill(Theme.surfaceHigh))
+    }
+}
+
+/// A stat value as a number for the comparison bar: "34", "52.3%", "32:10" (minutes:seconds).
+/// Values like "3-10" or "1/4" aren't compared.
+enum StatNumber {
+    static func parse(_ s: String) -> Double? {
+        let v = s.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "%", with: "")
+        if v.contains(":") {
+            let p = v.split(separator: ":").compactMap { Double($0) }
+            return p.count == 2 ? p[0] * 60 + p[1] : nil
+        }
+        guard let d = Double(v), d >= 0 else { return nil }
+        return d
     }
 }
 

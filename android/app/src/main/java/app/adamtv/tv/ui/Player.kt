@@ -52,6 +52,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -141,7 +142,10 @@ private data class Group(val id: String, val name: String)
 @Composable
 private fun LiveFullscreenBody(store: LiveStore, list: List<Channel>, onMultiview: () -> Unit, onExit: () -> Unit) {
     val fr = remember { FocusRequester() }
-    val multiFr = remember { FocusRequester() }
+    // First round button (Channels). Focus lands here, not on Multiview, so OK never jumps straight into it.
+    val firstFr = remember { FocusRequester() }
+    // The OK press that opened the buttons is still held: its repeats and release must not click the focused button.
+    var swallowOk by remember { mutableStateOf(false) }
     var showInfo by remember { mutableStateOf(true) }
     var controls by remember { mutableStateOf(false) }
     var listOpen by remember { mutableStateOf(false) }
@@ -183,10 +187,16 @@ private fun LiveFullscreenBody(store: LiveStore, list: List<Channel>, onMultivie
         delay(if (controls) 8000 else 4500); showInfo = false
         if (controls) { controls = false; runCatching { fr.requestFocus() } }
     }
-    LaunchedEffect(controls) { if (controls) { delay(50); runCatching { multiFr.requestFocus() } } }
+    LaunchedEffect(controls) { if (controls) { delay(50); runCatching { firstFr.requestFocus() } } else swallowOk = false }
     LaunchedEffect(toast) { if (toast != null) { delay(2200); toast = null } }
     Box(
         Modifier.fillMaxSize().background(Color.Black)
+            .onPreviewKeyEvent { e ->
+                val ok = e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter
+                if (!ok || !swallowOk) return@onPreviewKeyEvent false
+                if (e.type == KeyEventType.KeyUp) swallowOk = false
+                true
+            }
             .onKeyEvent { e ->
                 if (e.type != KeyEventType.KeyDown) return@onKeyEvent false
                 // Back must not count as activity, or it would keep re-showing the info bar.
@@ -208,7 +218,7 @@ private fun LiveFullscreenBody(store: LiveStore, list: List<Channel>, onMultivie
                     Key.Menu -> { ch?.let { Library.toggleFavorite(it.id) }; true }
                     Key.DirectionLeft -> if (!controls) { store.lastChannel(); true } else false
                     Key.DirectionRight -> if (!controls) { openList(); true } else false
-                    Key.DirectionCenter, Key.Enter -> if (!controls) { controls = true; true } else false
+                    Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> if (!controls) { controls = true; swallowOk = true; true } else false
                     else -> false
                 }
             }
@@ -217,7 +227,7 @@ private fun LiveFullscreenBody(store: LiveStore, list: List<Channel>, onMultivie
         PlayerSurface(Modifier.fillMaxSize(), handoff = true)
         StatusOverlay()
         if (listOpen) ChannelPanel(store, panelList, panelName, cursor)
-        else if ((showInfo || controls) && ch != null) LiveInfoBar(store, ch, controls, multiFr, onMultiview,
+        else if ((showInfo || controls) && ch != null) LiveInfoBar(store, ch, controls, firstFr, onMultiview,
             onChannels = { openList() }, onToast = { toast = it })
         toast?.let {
             Box(Modifier.fillMaxSize().padding(top = 24.dp), contentAlignment = Alignment.TopCenter) {
@@ -284,7 +294,7 @@ private fun ChannelPanel(store: LiveStore, list: List<Channel>, name: String, cu
 
 @Composable
 private fun LiveInfoBar(
-    store: LiveStore, ch: Channel, controls: Boolean, multiFr: FocusRequester, onMultiview: () -> Unit,
+    store: LiveStore, ch: Channel, controls: Boolean, firstFr: FocusRequester, onMultiview: () -> Unit,
     onChannels: () -> Unit, onToast: (String) -> Unit,
 ) {
     val h24 = Fmt.is24()
@@ -337,10 +347,10 @@ private fun LiveInfoBar(
                 Spacer(Modifier.weight(1f))
                 if (controls) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
-                        RoundButton("Channels", Icons.AutoMirrored.Filled.List) { onChannels() }
+                        RoundButton("Channels", Icons.AutoMirrored.Filled.List, Modifier.focusRequester(firstFr)) { onChannels() }
                         RoundButton("Audio", Icons.Filled.Headphones) { onToast(PlayerHost.cycleAudio()) }
                         RoundButton("Subtitles", Icons.Filled.ClosedCaption) { onToast(PlayerHost.cycleSubtitles()) }
-                        RoundButton("Multiview", Icons.Filled.GridView, Modifier.focusRequester(multiFr), onMultiview)
+                        RoundButton("Multiview", Icons.Filled.GridView, onClick = onMultiview)
                         RoundButton(if (Library.isFavorite(ch.id)) "Unfavourite" else "Favourite", Icons.Filled.Star) { Library.toggleFavorite(ch.id) }
                         RoundButton("Last channel", Icons.Filled.History) { store.lastChannel() }
                     }

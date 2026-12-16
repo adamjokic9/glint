@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -55,6 +57,7 @@ import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 
 /**
  * One game: score, star your teams, Watch / Choose channel / Multiview / Remind me, the box
@@ -69,7 +72,7 @@ fun GameDetailDialog(g: SportsGame, onWatch: () -> Unit, onChoose: () -> Unit, o
     var next by remember(g.id) { mutableStateOf<Pair<List<SportsGame>, List<SportsGame>>?>(null) }
     LaunchedEffect(g.id) {
         while (true) {
-            if (g.state != GameState.Pre) Sports.boxScore(g)?.let { box = it }
+            Sports.boxScore(g)?.let { box = it }
             if (g.state != GameState.Live) break
             delay(30_000)
         }
@@ -124,17 +127,15 @@ fun GameDetailDialog(g: SportsGame, onWatch: () -> Unit, onChoose: () -> Unit, o
                 }
             }
 
-            // Box score
+            // Stats: a row of tabs (box score, team stats, leaders, each team's players, game info).
             val b = box
-            if (g.state != GameState.Pre) {
-                SpacerH(16.dp)
-                Caption("Box score")
-                SpacerH(6.dp)
-                when {
-                    league?.tsdb?.isNotEmpty() == true -> T("Box scores aren't available for ${league.name}.", size = 12.sp, color = C.dim)
-                    b == null -> T("Loading…", size = 12.sp, color = C.dim)
-                    else -> BoxScoreView(g, b)
+            SpacerH(16.dp)
+            when {
+                league?.tsdb?.isNotEmpty() == true -> {
+                    if (g.state != GameState.Pre) T("Box scores aren't available for ${league.name}.", size = 12.sp, color = C.dim)
                 }
+                b == null -> if (g.state != GameState.Pre) T("Loading…", size = 12.sp, color = C.dim)
+                else -> StatsTabs(g, b)
             }
 
             // Next games
@@ -171,6 +172,151 @@ private fun TeamRow(g: SportsGame, team: SportsTeam, other: SportsTeam, modifier
     }
 }
 
+private enum class StatTab { Box, Team, Leaders, Away, Home, Info }
+
+@Composable
+private fun StatsTabs(g: SportsGame, b: BoxScore) {
+    val tabs = buildList {
+        if (g.state != GameState.Pre) add(StatTab.Box)
+        if (b.stats.isNotEmpty() || b.homeWin != null) add(StatTab.Team)
+        if (b.leaders.isNotEmpty()) add(StatTab.Leaders)
+        if (b.players.any { it.team == g.away.abbr }) add(StatTab.Away)
+        if (b.players.any { it.team == g.home.abbr }) add(StatTab.Home)
+        if (b.info.isNotEmpty()) add(StatTab.Info)
+    }
+    if (tabs.isEmpty()) return
+    var tab by remember(g.id) { mutableStateOf(tabs.first()) }
+    if (tab !in tabs) tab = tabs.first()
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        for (t in tabs) {
+            val label = when (t) {
+                StatTab.Box -> "Box score"
+                StatTab.Team -> "Team stats"
+                StatTab.Leaders -> if (g.state == GameState.Pre) "Season leaders" else "Leaders"
+                StatTab.Away -> "${g.away.abbr} players"
+                StatTab.Home -> "${g.home.abbr} players"
+                StatTab.Info -> "Game info"
+            }
+            Pill(label, { tab = t }, primary = t == tab)
+        }
+    }
+    SpacerH(10.dp)
+    when (tab) {
+        StatTab.Box -> BoxScoreView(g, b)
+        StatTab.Team -> TeamStatsView(g, b)
+        StatTab.Leaders -> {
+            StatHeader("", g.away.abbr, g.home.abbr)
+            for ((label, a, h) in b.leaders) StatLine {
+                T(label, Modifier.width(150.dp), size = 11.5.sp, color = C.dim)
+                T(a, Modifier.weight(1f), size = 11.5.sp)
+                T(h, Modifier.weight(1f), size = 11.5.sp)
+            }
+        }
+        StatTab.Away -> for (t in b.players.filter { it.team == g.away.abbr }) PlayerTableView(t)
+        StatTab.Home -> for (t in b.players.filter { it.team == g.home.abbr }) PlayerTableView(t)
+        StatTab.Info -> for ((k, v) in b.info) StatLine {
+            T(k, Modifier.width(150.dp), size = 11.5.sp, color = C.dim)
+            T(v, Modifier.weight(1f), size = 11.5.sp)
+        }
+    }
+}
+
+/** A row you can move onto with the remote, so long tables scroll a line at a time. */
+@Composable
+private fun StatLine(height: androidx.compose.ui.unit.Dp = 26.dp, content: @Composable RowScope.() -> Unit) {
+    Focusable({}, Modifier.fillMaxWidth().height(height), radius = 6.dp) {
+        Row(Modifier.fillMaxSize().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) { content() }
+    }
+}
+
+@Composable
+private fun StatHeader(first: String, away: String, home: String) {
+    Row(Modifier.padding(horizontal = 8.dp)) {
+        T(first, Modifier.width(150.dp), size = 11.sp, weight = FontWeight.Bold, color = C.label)
+        T(away, Modifier.weight(1f), size = 11.sp, weight = FontWeight.Bold, color = C.label)
+        T(home, Modifier.weight(1f), size = 11.sp, weight = FontWeight.Bold, color = C.label)
+    }
+}
+
+/** Every team stat, side by side, with a bar showing who's ahead. */
+@Composable
+private fun TeamStatsView(g: SportsGame, b: BoxScore) {
+    val ac = g.away.color?.let { parseHex(it) } ?: C.violet
+    val hc = g.home.color?.let { parseHex(it) } ?: C.text.copy(alpha = 0.5f)
+    b.homeWin?.let { w ->
+        if (g.state != GameState.Final) {
+            T(if (g.state == GameState.Pre) "Projected win chance" else "Win probability", size = 11.sp, weight = FontWeight.Bold, color = C.label)
+            SpacerH(4.dp)
+            Row {
+                T("${g.away.abbr} ${((1 - w) * 100).roundToInt()}%", Modifier.weight(1f), size = 12.sp, weight = FontWeight.Bold)
+                T("${(w * 100).roundToInt()}% ${g.home.abbr}", size = 12.sp, weight = FontWeight.Bold)
+            }
+            SpacerH(4.dp)
+            CompareBar((1 - w).toFloat(), ac, hc, 8.dp)
+            SpacerH(10.dp)
+        }
+    }
+    if (b.stats.isEmpty()) return
+    Row(Modifier.padding(horizontal = 8.dp)) {
+        T(g.away.abbr, Modifier.width(110.dp), size = 11.sp, weight = FontWeight.Bold, color = C.label)
+        Box(Modifier.weight(1f))
+        T(g.home.abbr, Modifier.width(110.dp), size = 11.sp, weight = FontWeight.Bold, color = C.label, align = TextAlign.End)
+    }
+    for ((label, a, h) in b.stats) {
+        Focusable({}, Modifier.fillMaxWidth().height(34.dp), radius = 6.dp) {
+            Column(Modifier.fillMaxSize().padding(horizontal = 8.dp), verticalArrangement = Arrangement.Center) {
+                Row {
+                    T(a, Modifier.width(110.dp), size = 11.5.sp)
+                    T(label, Modifier.weight(1f), size = 11.5.sp, color = C.dim, align = TextAlign.Center)
+                    T(h, Modifier.width(110.dp), size = 11.5.sp, align = TextAlign.End)
+                }
+                val x = statNumber(a); val y = statNumber(h)
+                if (x != null && y != null && x + y > 0) { SpacerH(3.dp); CompareBar((x / (x + y)).toFloat(), ac, hc, 3.dp) }
+            }
+        }
+    }
+}
+
+/** Two-colour bar: the away share from the left, the rest is home. */
+@Composable
+private fun CompareBar(away: Float, ac: Color, hc: Color, height: androidx.compose.ui.unit.Dp) {
+    Row(Modifier.fillMaxWidth().height(height).clip(RoundedCornerShape(50)).background(hc)) {
+        if (away > 0f) Box(Modifier.fillMaxWidth(away.coerceIn(0f, 1f)).fillMaxHeight().background(ac))
+    }
+}
+
+/** "34", "52.3%", "32:10" as a number; values like "3-10" aren't compared. */
+private fun statNumber(s: String): Double? {
+    val v = s.trim().removeSuffix("%")
+    if (':' in v) {
+        val p = v.split(':').mapNotNull { it.toDoubleOrNull() }
+        return if (p.size == 2) p[0] * 60 + p[1] else null
+    }
+    return v.toDoubleOrNull()?.takeIf { it >= 0 }
+}
+
+/** One player table (skaters, goalies, passing …): up to 14 columns to fit the TV screen. */
+@Composable
+private fun PlayerTableView(t: app.adamtv.tv.data.PlayerTable) {
+    val n = minOf(t.labels.size, 14)
+    SpacerH(6.dp)
+    Row(Modifier.padding(horizontal = 8.dp)) {
+        T(t.title.uppercase(), Modifier.width(160.dp), size = 11.sp, weight = FontWeight.Bold, color = C.label)
+        for (i in 0 until n) T(t.labels[i], Modifier.width(40.dp), size = 10.5.sp, weight = FontWeight.Bold, color = C.label, align = TextAlign.End)
+    }
+    for (r in t.rows) StatLine {
+        Row(Modifier.width(160.dp), verticalAlignment = Alignment.CenterVertically) {
+            T(r.name, Modifier.weight(1f, fill = false), size = 11.5.sp, weight = FontWeight.SemiBold)
+            if (r.pos.isNotEmpty()) { SpacerW(4.dp); T(r.pos, size = 9.5.sp, color = C.dim) }
+        }
+        for (i in 0 until n) T(r.values.getOrElse(i) { "" }, Modifier.width(40.dp), size = 11.sp, align = TextAlign.End)
+    }
+    if (t.totals.any { it.isNotBlank() }) StatLine {
+        T("Team", Modifier.width(160.dp), size = 11.5.sp, weight = FontWeight.Bold)
+        for (i in 0 until n) T(t.totals.getOrElse(i) { "" }, Modifier.width(40.dp), size = 11.sp, weight = FontWeight.Bold, align = TextAlign.End)
+    }
+}
+
 @Composable
 private fun BoxScoreView(g: SportsGame, b: BoxScore) {
     if (b.periods.isNotEmpty()) {
@@ -192,20 +338,9 @@ private fun BoxScoreView(g: SportsGame, b: BoxScore) {
         SpacerH(10.dp)
         Caption("Scoring")
         SpacerH(4.dp)
-        for (p in b.plays.takeLast(12)) T(p, size = 11.5.sp, maxLines = 2)
+        for (p in b.plays) StatLine(40.dp) { T(p, size = 11.5.sp, maxLines = 2) }
     }
-    if (b.stats.isNotEmpty()) {
-        SpacerH(10.dp)
-        Row { T("Team stats", Modifier.weight(1f), size = 11.sp, weight = FontWeight.Bold, color = C.label)
-            T(g.away.abbr, Modifier.width(80.dp), size = 11.sp, weight = FontWeight.Bold, color = C.label, align = TextAlign.End)
-            T(g.home.abbr, Modifier.width(80.dp), size = 11.sp, weight = FontWeight.Bold, color = C.label, align = TextAlign.End) }
-        for ((label, a, h) in b.stats) Row {
-            T(label, Modifier.weight(1f), size = 11.5.sp, color = C.dim)
-            T(a, Modifier.width(80.dp), size = 11.5.sp, align = TextAlign.End)
-            T(h, Modifier.width(80.dp), size = 11.5.sp, align = TextAlign.End)
-        }
-    }
-    if (b.periods.isEmpty() && b.plays.isEmpty() && b.stats.isEmpty()) T("No details yet.", size = 12.sp, color = C.dim)
+    if (b.periods.isEmpty() && b.plays.isEmpty()) T("No details yet.", size = 12.sp, color = C.dim)
 }
 
 @Composable

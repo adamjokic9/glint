@@ -125,6 +125,27 @@ struct BoxScore {
     var stats: [(String, String, String)] = []
     /// Goals, touchdowns, runs: "2nd 11:03 · TOR · Matthews (12) …".
     var plays: [String] = []
+    /// Game (or season, before kick-off) leaders: category, away, home ("A. Matthews · 2 G").
+    var leaders: [(String, String, String)] = []
+    /// Player stat tables, away team's first.
+    var players: [PlayerTable] = []
+    /// Venue, attendance, officials, season series, win chance.
+    var info: [(String, String)] = []
+    /// Home team's win chance, 0...1, when the feed has one.
+    var homeWin: Double?
+
+    var isEmpty: Bool { stats.isEmpty && plays.isEmpty && leaders.isEmpty && players.isEmpty && info.isEmpty }
+}
+
+/// One player stat table ("Skaters", "Goalies", "Passing" …) for one team.
+struct PlayerTable: Identifiable {
+    struct Row { let name: String; let pos: String; let values: [String] }
+    var id: String { team + ":" + title }
+    let team: String
+    let title: String
+    let labels: [String]
+    let rows: [Row]
+    let totals: [String]
 }
 
 struct StandingsGroup: Identifiable {
@@ -195,7 +216,7 @@ enum ESPN {
             }
         }
         let a = stats(game.away.abbr), h = Dictionary(stats(game.home.abbr), uniquingKeysWith: { x, _ in x })
-        box.stats = a.prefix(10).compactMap { (label, v) in h[label].map { (label, v, $0) } }
+        box.stats = a.compactMap { (label, v) in h[label].map { (label, v, $0) } }
         // Scoring plays (soccer lists key events instead).
         var plays = (root["scoringPlays"] as? [[String: Any]]) ?? []
         if plays.isEmpty { plays = ((root["keyEvents"] as? [[String: Any]]) ?? []).filter { ($0["scoringPlay"] as? Bool) == true } }
@@ -206,7 +227,106 @@ enum ESPN {
             let text = p["text"] as? String ?? ""
             return [period, clock, team, text].filter { !$0.isEmpty }.joined(separator: " · ")
         }
+        box.leaders = leaders(root, away: game.away.abbr, home: game.home.abbr)
+        box.players = playerTables(root, order: [game.away.abbr, game.home.abbr], hockey: league.sport == "Hockey")
+        (box.info, box.homeWin) = gameInfo(root, home: game.home.abbr)
         return box
+    }
+
+    private static func abbr(_ o: Any?) -> String { ((o as? [String: Any])?["abbreviation"] as? String) ?? "" }
+    private static func text(_ v: Any?) -> String? {
+        if let s = v as? String { return s }
+        if let n = v as? NSNumber { return n.stringValue }
+        return nil
+    }
+
+    /// Top player per category for each team ("Goals", "Passing yards" …).
+    private static func leaders(_ root: [String: Any], away: String, home: String) -> [(String, String, String)] {
+        let groups = (root["leaders"] as? [[String: Any]]) ?? []
+        func cats(_ team: String) -> [(String, String)] {
+            guard let g = groups.first(where: { abbr($0["team"]) == team }) else { return [] }
+            return ((g["leaders"] as? [[String: Any]]) ?? []).compactMap { c in
+                guard let label = c["displayName"] as? String ?? c["name"] as? String,
+                      let top = (c["leaders"] as? [[String: Any]])?.first else { return nil }
+                let a = top["athlete"] as? [String: Any]
+                let who = a?["shortName"] as? String ?? a?["displayName"] as? String ?? ""
+                let v = text(top["displayValue"]) ?? ""
+                return who.isEmpty && v.isEmpty ? nil : (label, [who, v].filter { !$0.isEmpty }.joined(separator: " · "))
+            }
+        }
+        let a = cats(away), h = Dictionary(cats(home), uniquingKeysWith: { x, _ in x })
+        var out = a.map { ($0.0, $0.1, h[$0.0] ?? "–") }
+        for (label, v) in cats(home) where !a.contains(where: { $0.0 == label }) { out.append((label, "–", v)) }
+        return out
+    }
+
+    /// Per-player box score tables, grouped as the feed groups them (skaters / goalies, passing / rushing …).
+    /// Hockey tables have 20+ columns in an odd order (blocks first, goals tenth): keep the useful
+    /// ones, most important first.
+    private static let skaterCols = ["G", "A", "+/-", "S", "TOI", "SHFT", "HT", "BS", "TK", "GV", "FO%", "PIM", "PPTOI", "SHTOI"]
+    private static let goalieCols = ["SA", "GA", "SV", "SV%", "TOI", "PIM", "ESSV", "PPSV", "SHSV"]
+    private static let groupNames = ["forwards": "Forwards", "defenses": "Defence", "goalies": "Goalies", "skaters": "Skaters"]
+
+    private static func reorder(_ t: PlayerTable, cols: [String]) -> PlayerTable {
+        let idx = cols.compactMap { t.labels.firstIndex(of: $0) }
+        guard !idx.isEmpty else { return t }
+        func pick(_ v: [String]) -> [String] { idx.map { $0 < v.count ? v[$0] : "" } }
+        return PlayerTable(team: t.team, title: t.title, labels: idx.map { t.labels[$0] },
+                           rows: t.rows.map { .init(name: $0.name, pos: $0.pos, values: pick($0.values)) },
+                           totals: t.totals.isEmpty ? [] : pick(t.totals))
+    }
+
+    private static func playerTables(_ root: [String: Any], order: [String], hockey: Bool) -> [PlayerTable] {
+        let teams = ((root["boxscore"] as? [String: Any])?["players"] as? [[String: Any]]) ?? []
+        var out: [PlayerTable] = []
+        for team in order {
+            guard let t = teams.first(where: { abbr($0["team"]) == team }) else { continue }
+            for s in (t["statistics"] as? [[String: Any]]) ?? [] {
+                let labels = ((s["labels"] as? [Any]) ?? []).compactMap { text($0) }
+                guard !labels.isEmpty else { continue }
+                let rows: [PlayerTable.Row] = ((s["athletes"] as? [[String: Any]]) ?? []).compactMap { e in
+                    if (e["didNotPlay"] as? Bool) == true { return nil }
+                    let vals = ((e["stats"] as? [Any]) ?? []).compactMap { text($0) }
+                    guard !vals.isEmpty else { return nil }
+                    let a = e["athlete"] as? [String: Any] ?? [:]
+                    let name = a["shortName"] as? String ?? a["displayName"] as? String ?? ""
+                    let pos = ((a["position"] as? [String: Any])?["abbreviation"] as? String) ?? ""
+                    return .init(name: name, pos: pos, values: vals)
+                }
+                guard !rows.isEmpty else { continue }
+                let raw = s["text"] as? String ?? s["name"] as? String ?? s["type"] as? String ?? ""
+                let title = groupNames[raw] ?? (raw.isEmpty ? "Players" : raw.prefix(1).uppercased() + raw.dropFirst())
+                var table = PlayerTable(team: team, title: title, labels: labels, rows: rows,
+                                        totals: ((s["totals"] as? [Any]) ?? []).compactMap { text($0) })
+                if hockey { table = reorder(table, cols: raw == "goalies" ? goalieCols : skaterCols) }
+                out.append(table)
+            }
+        }
+        return out
+    }
+
+    /// Venue, attendance, officials, season series and the home team's win chance.
+    private static func gameInfo(_ root: [String: Any], home: String) -> ([(String, String)], Double?) {
+        var info: [(String, String)] = []
+        let gi = root["gameInfo"] as? [String: Any] ?? [:]
+        if let v = gi["venue"] as? [String: Any], let name = v["fullName"] as? String {
+            let addr = v["address"] as? [String: Any]
+            let place = [addr?["city"] as? String, addr?["state"] as? String ?? addr?["country"] as? String].compactMap { $0 }.joined(separator: ", ")
+            info.append(("Venue", place.isEmpty ? name : "\(name), \(place)"))
+        }
+        if let n = gi["attendance"] as? Int, n > 0 { info.append(("Attendance", n.formatted())) }
+        let refs = ((gi["officials"] as? [[String: Any]]) ?? []).compactMap { $0["displayName"] as? String ?? $0["fullName"] as? String }
+        if !refs.isEmpty { info.append(("Officials", refs.prefix(4).joined(separator: ", "))) }
+        if let series = (root["seasonseries"] as? [[String: Any]])?.first, let s = series["summary"] as? String, !s.isEmpty {
+            info.append(("Season series", s))
+        }
+        // Live win probability (NFL, NBA, college) or the pre-game projection.
+        var win: Double?
+        if let last = (root["winprobability"] as? [[String: Any]])?.last, let p = last["homeWinPercentage"] as? Double { win = p }
+        else if let pr = root["predictor"] as? [String: Any],
+                let ht = pr["homeTeam"] as? [String: Any], let s = text(ht["gameProjection"]), let p = Double(s) { win = p / 100 }
+        if let w = win, !(0...1).contains(w) { win = nil }
+        return (info, win)
     }
 
     /// League table, by conference / division / group.
