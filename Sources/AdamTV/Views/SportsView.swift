@@ -44,9 +44,6 @@ struct SportsView: View {
 
     static let allId = "all"
     static let favId = "fav"
-    /// Horse racing (channels from the playlist, not a scores feed). Switch off in Settings > Sports.
-    static let racingId = "racing"
-    private var racing: Bool { selected == Self.racingId && !settings.sportsOff.contains(Self.racingId) }
     /// Days offered: two back, today, four ahead.
     static let days = Array(-2...4)
     private static let dayFormat: DateFormatter = { let f = DateFormatter(); f.dateFormat = "EEE MMM d"; return f }()
@@ -64,13 +61,10 @@ struct SportsView: View {
                 ScoreStrip(games: store.tickerGames, selected: focusId, favorite: store.isFavorite) { g in
                     // A game from the strip: show today's games and put it in the score bug.
                     if store.dayOffset != 0 { store.dayOffset = 0 }
-                    if racing || (current.map { $0.id != g.league } ?? false) { selected = Self.allId }
+                    if let current, current.id != g.league { selected = Self.allId }
                     focusId = g.id
                 }
                 header(width: w).padding(.top, 14).padding(.bottom, 12)
-                if racing {
-                    RacingView(live: live, bugWidth: bugW, onPlay: onPlay)
-                } else {
                 HStack(alignment: .top, spacing: 16) {
                     VStack(spacing: 8) {
                         content(showInfo: w - bugW >= 820, showRecords: w - bugW >= 640)
@@ -90,7 +84,6 @@ struct SportsView: View {
                     }
                 }
                 .frame(maxHeight: .infinity)
-                }
             }
             .padding(.horizontal, 20).padding(.top, 32).padding(.bottom, 16)
             .frame(width: w, height: geo.size.height)
@@ -100,7 +93,7 @@ struct SportsView: View {
         .frame(minWidth: 0)
         .onAppear {
             store.visible = true
-            if current == nil && selected != Self.favId && !racing { selected = Self.allId }
+            if current == nil && selected != Self.favId { selected = Self.allId }
             if let g = store.pendingWatch { store.pendingWatch = nil; watch(g, choose: false) }
         }
         .onDisappear { store.visible = false }
@@ -311,14 +304,13 @@ struct SportsView: View {
         let fullDays = w >= 1180
         return HStack(alignment: .center, spacing: 14) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(racing ? "Horse Racing" : current?.name ?? (selected == Self.favId ? "My teams" : "Scores"))
+                Text(current?.name ?? (selected == Self.favId ? "My teams" : "Scores"))
                     .font(.system(size: 26, weight: .heavy)).tracking(-0.6).lineLimit(1)
-                Text(racing ? "Racing channels in your playlist" : parts.joined(separator: " · ")).font(.system(size: 11.5)).foregroundStyle(Theme.textDim).lineLimit(1)
+                Text(parts.joined(separator: " · ")).font(.system(size: 11.5)).foregroundStyle(Theme.textDim).lineLimit(1)
             }
             .fixedSize()
             leagueTabs.frame(minWidth: 120)
             Spacer(minLength: 0)
-            if !racing {
             if fullDays { dayStrip } else { dayStepper }
             Button { picking.toggle(); multiNote = nil; if !picking { store.multi = [] } } label: {
                 Label(w >= 1000 ? "Multiview" : "", systemImage: "rectangle.split.2x2").labelStyle(.titleAndIcon)
@@ -335,7 +327,6 @@ struct SportsView: View {
                         .glass(radius: 11)
                 }
                 .buttonStyle(.plain).help("Standings")
-            }
             }
             Button { Task { await store.refreshNow() } } label: {
                 Image(systemName: "arrow.clockwise").font(.system(size: 12, weight: .bold)).frame(width: 32, height: 32).glass(radius: 11)
@@ -354,18 +345,14 @@ struct SportsView: View {
         for l in leagues {
             items.append(TabItem(id: l.id, name: l.short, logo: store.leagueLogos[l.id], live: store.games(l.id).filter { $0.state == .live }.count))
         }
-        if !settings.sportsOff.contains(Self.racingId) {
-            items.append(TabItem(id: Self.racingId, name: "Racing", logo: nil, live: 0))
-        }
         return ScrollViewReader { proxy in
             ScrollView(.horizontal) {
                 HStack(spacing: 3) {
                     ForEach(items) { it in
-                        let on = it.id == selected || (it.id == Self.allId && current == nil && selected != Self.favId && !racing)
+                        let on = it.id == selected || (it.id == Self.allId && current == nil && selected != Self.favId)
                         Button { selected = it.id } label: {
                             HStack(spacing: 5) {
                                 if it.id == Self.favId { Image(systemName: "star.fill").font(.system(size: 9)).foregroundStyle(.yellow) }
-                                if it.id == Self.racingId { Image(systemName: "figure.equestrian.sports").font(.system(size: 10)) }
                                 if let logo = it.logo { RemoteImage(url: logo, maxPixel: 40).frame(width: 14, height: 14) }
                                 Text(it.name).lineLimit(1)
                                 if it.live > 0 { Text("●\(it.live)").font(.system(size: 9.5, weight: .bold)).foregroundStyle(LiveDot.red) }
@@ -1107,141 +1094,5 @@ struct GameChannelPicker: View {
         .padding(24)
         .frame(width: 520)
         .background(GlowBackground())
-    }
-}
-
-// MARK: - Racing
-
-/// Horse racing: the racing channels in the playlist with what's on now and next from the guide,
-/// and the highlighted channel's coming races on the right. (No free feed has North American
-/// racecards or results, so this is built from the channels.)
-struct RacingView: View {
-    @ObservedObject var live: LiveStore
-    var bugWidth: CGFloat
-    var onPlay: (Channel, [Channel]) -> Void
-    @State private var channels: [Channel]?
-    @State private var focusId: String?
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 16) {
-            Group {
-                if let channels, !channels.isEmpty {
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 6) {
-                            Text("HORSE RACING · \(channels.count) CHANNELS")
-                                .font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.textDim).padding(.leading, 4)
-                            ForEach(channels) { ch in row(ch) }
-                        }
-                        .padding(.bottom, 12)
-                    }
-                    .scrollIndicators(.never)
-                } else if channels == nil {
-                    ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    VStack(spacing: 6) {
-                        Image(systemName: "figure.equestrian.sports").font(.system(size: 30)).foregroundStyle(Theme.textDim).padding(.bottom, 6)
-                        Text("No horse racing channels found").font(.headline)
-                        Text("Looks for TVG, FanDuel TV, Racing TV, Sky Sports Racing and Horse Racing groups.")
-                            .font(.callout).foregroundStyle(Theme.textDim)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-            }
-            .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
-            if let ch = focused {
-                ScrollView { panel(ch).padding(.bottom, 12) }
-                    .scrollIndicators(.never)
-                    .frame(width: bugWidth)
-            }
-        }
-        .frame(maxHeight: .infinity)
-        .task(id: live.channels.count) {
-            let list = await live.racingChannels()
-            channels = list
-            for ch in list { live.loadEPG(ch) }
-        }
-    }
-
-    private var focused: Channel? { channels?.first { $0.id == focusId } ?? channels?.first }
-
-    private func now(_ ch: Channel) -> Programme? { live.nowNext[ch.id]?.first { $0.start <= Date() && $0.end > Date() } ?? live.nowNext[ch.id]?.first }
-    private func upcoming(_ ch: Channel) -> [Programme] { (live.nowNext[ch.id] ?? []).filter { $0.start > Date() } }
-
-    private func play(_ ch: Channel) { focusId = ch.id; onPlay(ch, []) }
-
-    private func row(_ ch: Channel) -> some View {
-        let on = ch.id == focused?.id
-        let p = now(ch)
-        return HStack(spacing: 12) {
-            RemoteImage(url: ch.logo, maxPixel: 80).frame(width: 44, height: 30)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(ch.name).font(.system(size: 14, weight: .bold)).lineLimit(1)
-                if let p {
-                    Text(p.title).font(.system(size: 12)).foregroundStyle(Theme.textDim).lineLimit(1)
-                    GeometryReader { g in
-                        let f = max(0, min(1, Date().timeIntervalSince(p.start) / max(1, p.end.timeIntervalSince(p.start))))
-                        ZStack(alignment: .leading) {
-                            Capsule().fill(Theme.text.opacity(0.1))
-                            Capsule().fill(Theme.text.opacity(0.6)).frame(width: g.size.width * f)
-                        }
-                    }
-                    .frame(height: 3).frame(maxWidth: 220)
-                } else {
-                    Text("No guide information").font(.system(size: 12)).foregroundStyle(Theme.textDim)
-                }
-            }
-            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-            if let p { Text("\(Fmt.time(p.start)) – \(Fmt.time(p.end))").font(.system(size: 11.5)).foregroundStyle(Theme.textDim).lineLimit(1) }
-            Button { play(ch) } label: {
-                HStack(spacing: 5) { Image(systemName: "play.fill").font(.system(size: 9)); Text("Watch") }
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(on ? Theme.background : Theme.text)
-                    .frame(width: 92, height: 30)
-                    .background(on ? AnyShapeStyle(Theme.text) : AnyShapeStyle(Theme.text.opacity(0.12)), in: RoundedRectangle(cornerRadius: 10))
-            }
-            .buttonStyle(.plain)
-        }
-        .padding(.horizontal, 14).padding(.vertical, 9)
-        .glass(radius: 18, on: on)
-        .contentShape(RoundedRectangle(cornerRadius: 18))
-        .onTapGesture { focusId = ch.id }
-    }
-
-    private func panel(_ ch: Channel) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
-                RemoteImage(url: ch.logo, maxPixel: 120).frame(width: 64, height: 42)
-                Text(ch.name).font(.system(size: 17, weight: .heavy)).lineLimit(2)
-            }
-            if let p = now(ch) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("ON NOW").font(.system(size: 10.5, weight: .heavy)).foregroundStyle(LiveDot.red)
-                    Text(p.title).font(.system(size: 15, weight: .bold))
-                    Text("\(Fmt.time(p.start)) – \(Fmt.time(p.end))").font(.system(size: 11.5)).foregroundStyle(Theme.textDim)
-                    if !p.description.isEmpty { Text(p.description).font(.system(size: 12)).foregroundStyle(Theme.textDim).lineLimit(5) }
-                }
-            }
-            let next = upcoming(ch)
-            if !next.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("COMING UP").font(.system(size: 10.5, weight: .heavy)).foregroundStyle(Theme.textDim)
-                    ForEach(next) { p in
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            Text(Fmt.time(p.start)).font(.system(size: 12, weight: .bold).monospacedDigit()).frame(width: 64, alignment: .leading)
-                            Text(p.title).font(.system(size: 12.5)).lineLimit(2)
-                        }
-                    }
-                }
-            }
-            Button { play(ch) } label: {
-                HStack(spacing: 7) { Image(systemName: "play.fill"); Text("Watch") }
-                    .font(.system(size: 13.5, weight: .bold)).foregroundStyle(Theme.background)
-                    .frame(maxWidth: .infinity).frame(height: 38)
-                    .background(Theme.text, in: RoundedRectangle(cornerRadius: 13))
-            }
-            .buttonStyle(.plain)
-        }
-        .padding(16)
-        .glass(radius: 22)
     }
 }

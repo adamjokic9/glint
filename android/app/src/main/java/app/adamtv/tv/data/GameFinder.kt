@@ -203,38 +203,3 @@ suspend fun LiveStore.findChannels(game: SportsGame): List<GameMatch> {
             .thenBy { m.order[it.channel.id] ?: 0 }
     )
 }
-
-// ---- Horse racing ----
-
-private val racingKeys = listOf("fanduelracing", "fandueltv", "racingtv", "skysportsracing", "attheraces",
-    "horseracing", "hrtv", "racinguk", "woodbine", "equidia", "skyracing", "racingcom", "tvgnetwork", "tvg2")
-
-/** Is this a horse racing channel name (TVG, FanDuel TV, Racing TV, Sky Sports Racing…)? */
-fun isRacingName(name: String): Boolean {
-    val c = compact(name)
-    if (racingKeys.any { c.contains(it) }) return true
-    // "TVG" on its own word, so "TVGuide" isn't racing.
-    return words(name).any { it == "tvg" }
-}
-
-/**
- * Horse racing channels in the playlist and every channel in a "Horse Racing" group. No free feed
- * has North American racecards, so Racing in Sports is built from the channels and their guide.
- */
-suspend fun LiveStore.racingChannels(): List<Channel> {
-    val cats = categories.value
-    val locked = cats.filter { isLocked(it) }.map { it.id }.toSet()
-    val all = channels.value
-    return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-        val groups = cats.filter { val n = it.name.lowercase(); "horse" in n || "racing tv" in n || "turf" in n }.map { it.id }.toSet()
-        val seen = HashSet<String>()
-        val out = ArrayList<Channel>()
-        for (ch in all) {
-            if (ch.categoryId in locked) continue
-            if (ch.categoryId !in groups && !isRacingName(ch.name)) continue
-            if (seen.add(compact(ch.name))) out.add(ch)
-            if (out.size >= 60) break
-        }
-        out
-    }
-}
