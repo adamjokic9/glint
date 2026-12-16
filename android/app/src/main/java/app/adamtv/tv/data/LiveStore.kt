@@ -8,6 +8,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 
 /** Live channels, categories, now/next, ping and quality for one playlist. */
 class LiveStore(val api: XtreamApi, private val scope: CoroutineScope) {
@@ -128,12 +130,14 @@ class LiveStore(val api: XtreamApi, private val scope: CoroutineScope) {
     /** Full schedules for the guide grid, loaded as rows come into view. */
     val schedules = mutableStateMapOf<String, List<Programme>>()
     private val schedInFlight = HashSet<String>()
+    /** At most 4 guide downloads at once, so scrolling a long guide doesn't flood the Fire TV. */
+    private val schedSlots = Semaphore(4)
 
     fun loadSchedule(ch: Channel) {
         if (ch.id in schedules || !schedInFlight.add(ch.id)) return
         scope.launch {
-            schedules[ch.id] = guide(ch)
-            schedInFlight.remove(ch.id)
+            try { schedules[ch.id] = schedSlots.withPermit { guide(ch) } }
+            finally { schedInFlight.remove(ch.id) }
         }
     }
 

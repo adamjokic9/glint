@@ -89,7 +89,7 @@ struct LiveGuideView: View {
     }
 
     private var sidebarItems: [CategorySidebar.Item] {
-        let counts = Dictionary(grouping: store.channels, by: \.categoryId).mapValues(\.count)
+        let counts = store.categoryCounts
         return [.init(id: LiveStore.allId, name: "All channels", count: store.channels.count, icon: "square.grid.2x2"),
                 .init(id: LiveStore.favId, name: "Favorites", count: library.favorites.count, icon: "star.fill")]
             + store.visibleCategories.map { .init(id: $0.id, name: $0.name, count: counts[$0.id], locked: store.isLocked($0)) }

@@ -147,6 +147,15 @@ struct VODPlayer: View {
             player.load(url, start: library.resumePosition(resumeKey))
         }
         .onDisappear { saveProgress(); player.stop() }
+        // Save the spot every 30 s and when the app quits, not only when the player is closed,
+        // so quitting (or a crash) mid-movie still resumes in the right place.
+        .task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(30))
+                if !Task.isCancelled { saveProgress() }
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in saveProgress() }
     }
 
     private func close() {
@@ -158,6 +167,8 @@ struct VODPlayer: View {
     }
 
     private func saveProgress() {
+        // Closed before the stream started: keep the progress saved earlier instead of wiping it.
+        guard player.duration > 0 else { return }
         library.saveResume(resumeKey, seconds: player.position, duration: player.duration)
     }
 }

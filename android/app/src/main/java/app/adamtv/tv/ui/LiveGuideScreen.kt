@@ -221,7 +221,8 @@ fun LiveGuide(
                         list.isEmpty() -> Centered(if (category == LiveStore.FAV) "No favorites yet. Long-press OK on a channel to add it." else "No channels")
                         else -> LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             items(list, key = { it.id }) { ch ->
-                                LaunchedEffect(ch.id) { store.loadSchedule(ch) }
+                                // Short wait first: rows the cursor races past are dropped before they download anything.
+                                LaunchedEffect(ch.id) { delay(250); store.loadSchedule(ch) }
                                 val playing = current?.id == ch.id
                                 val isFirst = ch.id == list.first().id
                                 val fr: Modifier = Modifier
