@@ -22,6 +22,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isBackPressed
@@ -109,7 +111,23 @@ fun main() {
         ) {
             System.getenv("ADAMTV_SCREENSHOTS")?.let { dir -> LaunchedEffect(Unit) { Tour.run(window, java.io.File(dir)) } }
             Scaled {
-                Box(Modifier.fillMaxSize().onPointerEvent(PointerEventType.Press) { if (it.buttons.isBackPressed) BackDispatcher.dispatch() }) {
+                val focus = androidx.compose.ui.platform.LocalFocusManager.current
+                Box(
+                    Modifier.fillMaxSize()
+                        .onPointerEvent(PointerEventType.Press) { if (it.buttons.isBackPressed) BackDispatcher.dispatch() }
+                        // Arrow keys move between items like the remote's D-pad (Android does this by itself).
+                        .onKeyEvent { e ->
+                            if (e.type != KeyEventType.KeyDown) return@onKeyEvent false
+                            val dir = when (e.key) {
+                                Key.DirectionUp -> FocusDirection.Up
+                                Key.DirectionDown -> FocusDirection.Down
+                                Key.DirectionLeft -> FocusDirection.Left
+                                Key.DirectionRight -> FocusDirection.Right
+                                else -> return@onKeyEvent false
+                            }
+                            focus.moveFocus(dir)
+                        }
+                ) {
                     AppRoot()
                     ToastHost()
                     EasterEgg.Popup()
