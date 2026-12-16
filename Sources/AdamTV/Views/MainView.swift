@@ -51,7 +51,7 @@ struct MainView: View {
             // New colours redraw everything (Settings keeps its own state while you pick them).
             .id(section == .settings ? Palette.standard : settings.palette)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .padding(.leading, showRail ? Self.railSlim : 0)
+            .padding(.leading, showRail ? (railOpen ? Self.railWide : Self.railSlim) : 0)
             .ignoresSafeArea(.all, edges: live.fullScreen ? .all : [])
             if showRail {
                 rail.id(settings.palette)
@@ -172,10 +172,12 @@ struct MainView: View {
     }
 
     static let railSlim: CGFloat = 58
+    static let railWide: CGFloat = 200
     @State private var railOpen = false
 
-    /// Low-profile menu down the left: icons only, opening over the content (with labels, ping and
-    /// clock) while the pointer is on it, and retracting as soon as you pick a section or move away.
+    /// Low-profile menu down the left: icons only, opening (with labels, ping and clock) while the
+    /// pointer is on it, and retracting as soon as you pick a section or move away. The content moves
+    /// over to make room instead of being covered (Adam's ask).
     private var rail: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 10) {
@@ -233,7 +235,7 @@ struct MainView: View {
             .padding(.bottom, 14)
         }
         .padding(.horizontal, 8)
-        .frame(width: railOpen ? 200 : Self.railSlim, alignment: .leading)
+        .frame(width: railOpen ? Self.railWide : Self.railSlim, alignment: .leading)
         .frame(maxHeight: .infinity)
         .background {
             if railOpen {
