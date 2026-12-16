@@ -77,6 +77,7 @@ import app.adamtv.tv.data.Sports
 import app.adamtv.tv.data.SportsGame
 import app.adamtv.tv.data.SportsTeam
 import app.adamtv.tv.data.findChannels
+import app.adamtv.tv.data.racingChannels
 import app.adamtv.tv.data.verifyStreams
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -87,6 +88,8 @@ import kotlin.math.roundToInt
 
 private const val ALL = "all"
 private const val FAV = "fav"
+/** Horse racing: channels from the playlist, not a scores feed. Switch off in Settings > Sports. */
+internal const val RACING_ID = "racing"
 internal val LiveRed = Color(0xFFFF4D61)
 internal val Gold = Color(0xFFFFC542)
 private val StatsGold = Color(0xFFFFD76A)
@@ -123,7 +126,9 @@ fun SportsScreen(
 ) {
     var selected by Sports.lastLeague
     val leagues = Leagues.filter { it.id !in Prefs.sportsOff }
-    if (selected != ALL && selected != FAV && leagues.none { it.id == selected }) selected = ALL
+    val racingOn = RACING_ID !in Prefs.sportsOff
+    if (selected != ALL && selected != FAV && !(selected == RACING_ID && racingOn) && leagues.none { it.id == selected }) selected = ALL
+    val racing = selected == RACING_ID
     val scope = rememberCoroutineScope()
     val day = Sports.dayOffset.intValue
     var finding by remember { mutableStateOf<String?>(null) }
@@ -238,12 +243,14 @@ fun SportsScreen(
                 onLeague = { selected = it; focusId = null },
                 onDay = { Sports.dayOffset.intValue = it; focusId = null; scope.launch { Sports.refreshDue() } },
                 onStandings = current?.takeIf { it.tsdb.isEmpty() }?.let { l -> { standings = l } },
+                racing = racing, racingOn = racingOn,
                 picking = picking, picked = Sports.multi.size, openingMulti = openingMulti, note = multiNote,
                 onPickMode = { on -> picking = on; multiNote = null; if (!on) Sports.multi.clear() },
                 onMulti = { openMulti() },
                 onDown = { scope.launch { runCatching { listState.scrollToItem(0) }; focusWhenReady(firstRow) }; true },
             ) { scope.launch { Sports.refreshNow() } }
-            Row(Modifier.weight(1f).fillMaxWidth()) {
+            if (racing) RacingPane(live, bugW, firstRow, Modifier.weight(1f).fillMaxWidth()) { onPlay(it, emptyList()) }
+            else Row(Modifier.weight(1f).fillMaxWidth()) {
                 Box(Modifier.weight(1f).fillMaxHeight()) {
                     when {
                         leagues.isEmpty() -> Centered("All leagues are switched off. Turn some on in Settings > Sports.")
@@ -358,6 +365,7 @@ private fun StripLine(t: SportsTeam, o: SportsTeam, g: SportsGame, star: Boolean
 private fun Header(
     league: League?, favs: Boolean, leagues: List<League>, selected: String, day: Int, games: List<SportsGame>,
     onLeague: (String) -> Unit, onDay: (Int) -> Unit, onStandings: (() -> Unit)?,
+    racing: Boolean, racingOn: Boolean,
     picking: Boolean, picked: Int, openingMulti: Boolean, note: String?, onPickMode: (Boolean) -> Unit, onMulti: () -> Unit,
     onDown: () -> Boolean, onRefresh: () -> Unit,
 ) {
@@ -371,8 +379,9 @@ private fun Header(
     val entry = LocalGroupEntry.current
     Row(Modifier.fillMaxWidth().padding(top = 9.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.widthIn(max = 150.dp)) {
-            T(league?.name ?: if (favs) "My teams" else "Scores", size = 19.sp, weight = FontWeight.Bold)
+            T(if (racing) "Horse Racing" else league?.name ?: if (favs) "My teams" else "Scores", size = 19.sp, weight = FontWeight.Bold)
             when {
+                racing -> T("Racing channels in your playlist", size = 9.sp, color = C.dim)
                 note != null -> T(note, size = 9.sp, color = Gold)
                 picking -> T("OK adds a game · $picked of 4 picked", size = 9.sp, weight = FontWeight.SemiBold, color = C.cyan)
                 else -> T(parts.joinToString(" · "), size = 9.sp, color = C.dim)
@@ -385,13 +394,14 @@ private fun Header(
             add(Triple(ALL, "All", all.count { it.state == GameState.Live }))
             if (Prefs.sportsFavorites.isNotEmpty()) add(Triple(FAV, "My teams", all.count { it.state == GameState.Live && Sports.isFavorite(it) }))
             for (l in leagues) add(Triple(l.id, l.short, Sports.games(l.id).count { it.state == GameState.Live }))
+            if (racingOn) add(Triple(RACING_ID, "Racing", 0))
         }
         val tabState = rememberLazyListState()
         LaunchedEffect(Unit) { tabs.indexOfFirst { it.first == selected }.takeIf { it > 0 }?.let { runCatching { tabState.scrollToItem(it) } } }
         LazyRow(Modifier.weight(1f).height(34.dp).glass(12.dp), state = tabState,
             contentPadding = PaddingValues(3.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             items(tabs, key = { it.first }) { (id, name, liveCount) ->
-                val on = id == selected || (id == ALL && league == null && !favs)
+                val on = id == selected || (id == ALL && league == null && !favs && !racing)
                 Focusable({ onLeague(id); onDown() }, Modifier.fillMaxHeight()
                     .onDownKey(onDown)
                     .then(if (on && entry != null) Modifier.focusRequester(entry) else Modifier),
@@ -408,7 +418,9 @@ private fun Header(
             }
         }
         SpacerW(8.dp)
-        if (picking) {
+        if (racing) {
+            // No days, Multiview or standings for racing.
+        } else if (picking) {
             // While picking, the days make way for Open / Cancel.
             DayPill(if (openingMulti) "Finding channels…" else "Open Multiview ($picked)", picked >= 2) { if (picked >= 2) onMulti() }
             SpacerW(5.dp)
@@ -419,7 +431,7 @@ private fun Header(
             SpacerW(5.dp)
             if (onStandings != null) { DayPill("Standings", false, onStandings); SpacerW(5.dp) }
         }
-        if (!picking) for (d in DAYS) {
+        if (!picking && !racing) for (d in DAYS) {
             val label = when (d) {
                 0 -> "Today"; 1 -> "Tmrw"; -1 -> "Yest"
                 else -> SimpleDateFormat("EEE", Locale.getDefault()).format(Date(Sports.dayMillis(d)))
@@ -838,4 +850,96 @@ internal fun LeagueMark(league: League, size: androidx.compose.ui.unit.Dp) {
     val logo = Sports.leagueLogos[league.id]
     if (logo != null) RemoteImage(logo, Modifier.size(size), sizePx = 64)
     else Icon(sportIcon(league.sport), tint = C.label, size = size * 0.8f)
+}
+
+
+/**
+ * Horse racing: the racing channels in the playlist with what's on now from the guide, and the
+ * focused channel's coming races on the right. OK = watch. (No free feed has North American
+ * racecards or results, so this is built from the channels.)
+ */
+@Composable
+private fun RacingPane(
+    live: app.adamtv.tv.data.LiveStore, panelW: androidx.compose.ui.unit.Dp, firstRow: FocusRequester, modifier: Modifier,
+    onPlay: (app.adamtv.tv.data.Channel) -> Unit,
+) {
+    var list by remember { mutableStateOf<List<app.adamtv.tv.data.Channel>?>(null) }
+    var focusId by remember { mutableStateOf<String?>(null) }
+    val count = live.channels.value.size
+    LaunchedEffect(count) {
+        val l = runCatching { live.racingChannels() }.getOrDefault(emptyList())
+        list = l
+        l.forEach { live.loadEpg(it) }
+    }
+    val h24 = Fmt.is24()
+    val now = System.currentTimeMillis()
+    fun onNow(ch: app.adamtv.tv.data.Channel) = live.nowNext[ch.id]?.let { p -> p.firstOrNull { it.start <= now && it.end > now } ?: p.firstOrNull() }
+    Row(modifier) {
+        val l = list
+        Box(Modifier.weight(1f).fillMaxHeight()) {
+            when {
+                l == null -> Centered("Finding racing channels…")
+                l.isEmpty() -> Centered("No horse racing channels found. Looks for TVG, FanDuel TV, Racing TV, Sky Sports Racing and Horse Racing groups.")
+                else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 2.dp, bottom = 16.dp, start = 2.dp, end = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    item(key = "h") { T("HORSE RACING · ${l.size} CHANNELS", Modifier.padding(start = 4.dp, top = 4.dp), size = 9.5.sp, weight = FontWeight.Bold, color = C.dim) }
+                    items(l, key = { it.id }) { ch ->
+                        val p = onNow(ch)
+                        val sel = ch.id == (focusId ?: l.first().id)
+                        Focusable({ onPlay(ch) }, Modifier.fillMaxWidth().height(52.dp)
+                            .then(if (ch.id == l.first().id) Modifier.focusRequester(firstRow) else Modifier),
+                            radius = 14.dp, focusScale = 1.015f, onFocus = { if (it) focusId = ch.id }) { f ->
+                            Row(Modifier.fillMaxSize().glass(14.dp, on = sel).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                RemoteImage(ch.logo, Modifier.width(44.dp).height(30.dp), sizePx = 120)
+                                SpacerW(10.dp)
+                                Column(Modifier.weight(1f)) {
+                                    T(ch.name, size = 12.5.sp, weight = FontWeight.Bold)
+                                    T(p?.let { it.title + "  ·  " + Fmt.time(it.start, h24) + "–" + Fmt.time(it.end, h24) } ?: "No guide information",
+                                        size = 10.sp, color = C.dim)
+                                }
+                                SpacerW(8.dp)
+                                Row(Modifier.width(72.dp).height(26.dp).clip(RoundedCornerShape(9.dp)).background(if (f || sel) C.text else C.text.copy(alpha = 0.1f)),
+                                    horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                                    val fg = if (f || sel) C.bg else C.text
+                                    Icon(Icons.Filled.PlayArrow, tint = fg, size = 11.dp); SpacerW(3.dp)
+                                    T("Watch", size = 10.sp, weight = FontWeight.Bold, color = fg)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        val ch = l?.firstOrNull { it.id == focusId } ?: l?.firstOrNull()
+        if (ch != null) {
+            SpacerW(12.dp)
+            Column(Modifier.width(panelW).fillMaxHeight().glass(20.dp).verticalScroll(rememberScrollState()).padding(12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    RemoteImage(ch.logo, Modifier.width(54.dp).height(36.dp), sizePx = 160)
+                    SpacerW(8.dp)
+                    T(ch.name, size = 14.sp, weight = FontWeight.ExtraBold, maxLines = 2)
+                }
+                SpacerH(10.dp)
+                val p = onNow(ch)
+                if (p != null) {
+                    T("ON NOW", size = 8.5.sp, weight = FontWeight.ExtraBold, color = LiveRed)
+                    T(p.title, size = 12.5.sp, weight = FontWeight.Bold, maxLines = 2)
+                    T(Fmt.time(p.start, h24) + " – " + Fmt.time(p.end, h24), size = 9.5.sp, color = C.dim)
+                    if (p.description.isNotBlank()) { SpacerH(4.dp); T(p.description, size = 9.5.sp, color = C.dim, maxLines = 4) }
+                    SpacerH(10.dp)
+                }
+                val next = live.nowNext[ch.id].orEmpty().filter { it.start > now }
+                if (next.isNotEmpty()) {
+                    T("COMING UP", size = 8.5.sp, weight = FontWeight.ExtraBold, color = C.dim)
+                    SpacerH(4.dp)
+                    for (n in next) Row(Modifier.padding(vertical = 2.dp)) {
+                        T(Fmt.time(n.start, h24), Modifier.width(52.dp), size = 10.sp, weight = FontWeight.Bold)
+                        T(n.title, size = 10.sp, maxLines = 2)
+                    }
+                    SpacerH(10.dp)
+                }
+                T("OK on a channel to watch", size = 8.5.sp, color = C.dim)
+            }
+        }
+    }
 }

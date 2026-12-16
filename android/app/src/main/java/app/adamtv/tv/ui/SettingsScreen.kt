@@ -414,6 +414,10 @@ private fun SportsPane() = Pane {
         ToggleRow(l.name, l.id !in Prefs.sportsOff, l.sport) { on ->
             Prefs.sportsOff = if (on) Prefs.sportsOff - l.id else Prefs.sportsOff + l.id
         }
+    }    item(key = "sport-racing") {
+        ToggleRow("Horse Racing", RACING_ID !in Prefs.sportsOff, "Racing channels in your playlist") { on ->
+            Prefs.sportsOff = if (on) Prefs.sportsOff - RACING_ID else Prefs.sportsOff + RACING_ID
+        }
     }
 }
 

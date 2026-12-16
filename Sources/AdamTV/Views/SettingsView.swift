@@ -221,18 +221,24 @@ private struct SportsPane: View {
         SettingsCard(title: "Leagues", footer: "Scores come from ESPN's free public feed. Leagues you switch off are hidden from Sports and never downloaded. Scores update while Sports is open, and in the background only for alerts.") {
             HStack {
                 Button("Show all") { settings.sportsOff = [] }
-                Button("Hide all") { settings.sportsOff = Set(League.all.map(\.id)) }
+                Button("Hide all") { settings.sportsOff = Set(League.all.map(\.id) + [SportsView.racingId]) }
                 Spacer()
             }
             .padding(.horizontal, 16).padding(.vertical, 10)
             Divider().overlay(Theme.stroke)
             ForEach(League.all) { league in
-                SettingRow(title: league.name, detail: league.sport, last: league.id == League.all.last?.id) {
+                SettingRow(title: league.name, detail: league.sport, last: false) {
                     Toggle("", isOn: Binding(
                         get: { !settings.sportsOff.contains(league.id) },
                         set: { on in if on { settings.sportsOff.remove(league.id) } else { settings.sportsOff.insert(league.id) } }
                     )).labelsHidden().toggleStyle(.switch)
                 }
+            }
+            SettingRow(title: "Horse Racing", detail: "Racing channels in your playlist", last: true) {
+                Toggle("", isOn: Binding(
+                    get: { !settings.sportsOff.contains(SportsView.racingId) },
+                    set: { on in if on { settings.sportsOff.remove(SportsView.racingId) } else { settings.sportsOff.insert(SportsView.racingId) } }
+                )).labelsHidden().toggleStyle(.switch)
             }
         }
     }
