@@ -708,6 +708,8 @@ struct LiveFullscreen: View {
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
+        // Keyboard focus stays on the player, so Return can never press a button (e.g. Multiview) by accident.
+        .focusable(false)
         .help(title)
         .onHover { h in hoverButton = h ? title : (hoverButton == title ? nil : hoverButton) }
         .overlay(alignment: .top) {
