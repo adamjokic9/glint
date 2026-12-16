@@ -94,7 +94,7 @@ class EasterEgg(private val activity: Activity) {
             setOnDismissListener { dialog = null; sound?.release(); sound = null }
             show()
         }
-        // Short wild-west jingle (William Tell galop, public domain, synthesized for the app).
+        // Easter egg sound (cowboy standoff clip Adam picked).
         sound = MediaPlayer.create(activity, R.raw.egg)?.apply {
             setOnCompletionListener { it.release(); if (sound === it) sound = null }
             start()
