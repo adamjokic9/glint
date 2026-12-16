@@ -134,7 +134,7 @@ private fun <T> VodBrowser(
                     val rows = trending.filter { it.second.isNotEmpty() }
                     val showRows = category == ALL && search.isBlank() && Prefs.showTrending
                     val rowFocus = showRows && rows.isNotEmpty()
-                    if (showRows && rows.isEmpty() && Prefs.tmdbKey.isBlank()) item(key = "__trending", span = { GridItemSpan(maxLineSpan) }) {
+                    if (showRows && rows.isEmpty() && !Trending.hasKey()) item(key = "__trending", span = { GridItemSpan(maxLineSpan) }) {
                         TrendingRow(Trending.listTitle("top"), emptyList(), null, key, poster)
                     }
                     if (rowFocus) rows.forEachIndexed { i, (title, row) ->
@@ -142,7 +142,7 @@ private fun <T> VodBrowser(
                             TrendingRow(title, row, if (i == 0) firstFr else null, key, poster)
                         }
                     }
-                    if (showRows && (rowFocus || Prefs.tmdbKey.isBlank())) item(key = "__all", span = { GridItemSpan(maxLineSpan) }) {
+                    if (showRows && (rowFocus || !Trending.hasKey())) item(key = "__all", span = { GridItemSpan(maxLineSpan) }) {
                         T("All $kindLabel", Modifier.padding(top = 4.dp), size = 15.sp, weight = FontWeight.SemiBold, color = C.label)
                     }
                     items(list, key = key) { item ->
@@ -198,7 +198,7 @@ private fun <T> rememberTrending(
     val items by store.items
     val charts by Trending.charts
     val on = Prefs.showTrending
-    val key = Prefs.tmdbKey
+    val key = Trending.apiKey()
     val region = Prefs.trendingRegion
     val services = Prefs.trendingServices
     val blocked = remember(store.categories.value, Prefs.hiddenCategories, Prefs.lockedCategories, Prefs.unlocked.value) { store.blockedIds() }

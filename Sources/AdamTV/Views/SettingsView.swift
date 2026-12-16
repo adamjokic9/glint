@@ -213,7 +213,7 @@ private struct VODPane: View {
 
     var body: some View {
         let region = Trending.regionName(settings.trendingRegion)
-        SettingsCard(title: "Trending", footer: "Rows at the top of Movies and Series show what people in \(region) are watching right now (overall, on Netflix and on Prime Video), only titles your playlist has. The charts come from TMDB once a day and need your own free key: sign up at themoviedb.org, then open Settings > API and copy the API key.") {
+        SettingsCard(title: "Trending", footer: "Rows at the top of Movies and Series show what people in \(region) are watching right now (overall, on Netflix and on Prime Video), only titles your playlist has. The charts come from TMDB once a day. ATV has a key built in; you only need your own (themoviedb.org > Settings > API) if you want to use a different one.") {
             SettingRow(title: "Show Trending row") {
                 Toggle("", isOn: $settings.showTrending).labelsHidden().toggleStyle(.switch)
             }
@@ -225,7 +225,7 @@ private struct VODPane: View {
             }
             SettingRow(title: "Top on Netflix row") { serviceToggle("netflix") }
             SettingRow(title: "Top on Prime Video row") { serviceToggle("prime") }
-            SettingRow(title: "TMDB key", detail: "API key or read access token") {
+            SettingRow(title: "Your own TMDB key", detail: Trending.builtInKey.isEmpty ? "API key or read access token" : "Optional. Leave empty to use the built-in key") {
                 TextField("Paste your key", text: $key)
                     .textFieldStyle(.roundedBorder).frame(width: 260)
                     .onSubmit { save() }
@@ -235,7 +235,7 @@ private struct VODPane: View {
                 Button("Refresh") {
                     Task { await trending.ensure("vod", force: true); await trending.ensure("series", force: true) }
                 }
-                .disabled(settings.tmdbKey.isEmpty)
+                .disabled(!Trending.hasKey)
             }
         }
         .onAppear { key = settings.tmdbKey }

@@ -87,11 +87,11 @@ struct TrendingRows<Item: Identifiable, Card: View>: View {
     var body: some View {
         let filled = rows.filter { !$0.items.isEmpty }
         if filled.isEmpty {
-            if settings.tmdbKey.isEmpty { TrendingRow(title: Trending.listTitle("top", region: settings.trendingRegion), items: [Item](), card: card) }
+            if !Trending.hasKey { TrendingRow(title: Trending.listTitle("top", region: settings.trendingRegion), items: [Item](), card: card) }
         } else {
             ForEach(filled) { row in TrendingRow(title: row.title, items: row.items, card: card) }
         }
-        if !filled.isEmpty || settings.tmdbKey.isEmpty {
+        if !filled.isEmpty || !Trending.hasKey {
             Text("All \(kindLabel)").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.textDim)
                 .padding(.top, 6).padding(.horizontal, 16).frame(maxWidth: .infinity, alignment: .leading)
         }

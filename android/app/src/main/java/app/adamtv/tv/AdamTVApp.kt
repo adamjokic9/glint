@@ -21,6 +21,7 @@ class AdamTVApp : Application(), ImageLoaderFactory {
         Accounts.init(this)
         Library.init(this)
         PlayerHost.init(this)
+        app.adamtv.tv.data.Trending.builtInKey = BuildConfig.TMDB_KEY
         XtreamApi.userAgent = Prefs.userAgent.ifBlank { "AdamTV/1.0" }
     }
 

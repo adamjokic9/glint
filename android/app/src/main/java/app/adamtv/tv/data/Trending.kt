@@ -55,6 +55,11 @@ object Trending {
         "prime" -> "Top on Prime Video in ${regionName(region)}"
         else -> "Trending in ${regionName(region)}"
     }
+    /** Key built into the app by CI (empty in local builds). A key typed in Settings wins. */
+    var builtInKey = ""
+    fun apiKey() = Prefs.tmdbKey.trim().ifEmpty { builtInKey }
+    fun hasKey() = apiKey().isNotEmpty()
+
     /** Rows switched on in Settings. */
     fun enabledLists() = lists.filter { it == "top" || it in Prefs.trendingServices }
 
@@ -68,7 +73,7 @@ object Trending {
 
     /** Loads every enabled chart for "vod" or "series": from disk if under a day old, else from TMDB. */
     suspend fun ensure(kind: String, force: Boolean = false): Unit = lock.withLock {
-        val key = Prefs.tmdbKey.trim()
+        val key = apiKey()
         val region = Prefs.trendingRegion
         if (key.isEmpty() || !Prefs.showTrending) return@withLock
         for (list in enabledLists()) {

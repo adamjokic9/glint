@@ -404,8 +404,8 @@ private fun VodPane() {
         item { Caption("Trending") }
         item {
             T("Rows at the top of Movies and Series show what people in $region are watching right now (overall, on Netflix " +
-                "and on Prime Video), only titles your playlist has. The charts come from TMDB once a day and need your own free key: " +
-                "sign up at themoviedb.org, then open Settings > API and copy the API key.", size = 12.sp, color = C.dim, maxLines = 4)
+                "and on Prime Video), only titles your playlist has. The charts come from TMDB once a day. ATV has a key built in; " +
+                "you only need your own (themoviedb.org > Settings > API) if you want to use a different one.", size = 12.sp, color = C.dim, maxLines = 4)
         }
         item { ToggleRow("Show Trending row", Prefs.showTrending) { Prefs.showTrending = it } }
         item {
@@ -423,10 +423,10 @@ private fun VodPane() {
                 Prefs.trendingServices = if (it) Prefs.trendingServices + "prime" else Prefs.trendingServices - "prime"
             }
         }
-        item { TextRow("TMDB key", Prefs.tmdbKey, "API key (or read access token)") { Prefs.tmdbKey = it; app.adamtv.tv.data.Trending.reset() } }
+        item { TextRow("Your own TMDB key (optional)", Prefs.tmdbKey, if (app.adamtv.tv.data.Trending.builtInKey.isNotEmpty()) "Leave empty to use the built-in key" else "API key (or read access token)") { Prefs.tmdbKey = it; app.adamtv.tv.data.Trending.reset() } }
         item {
             SettingRow("Refresh trending now", app.adamtv.tv.data.Trending.status.value.ifEmpty { null },
-                if (Prefs.tmdbKey.isBlank()) "Add a TMDB key first" else "Otherwise it refreshes once a day") {
+                if (!app.adamtv.tv.data.Trending.hasKey()) "Add a TMDB key first" else "Otherwise it refreshes once a day") {
                 scope.launch { app.adamtv.tv.data.Trending.ensure("vod", true); app.adamtv.tv.data.Trending.ensure("series", true) }
             }
         }

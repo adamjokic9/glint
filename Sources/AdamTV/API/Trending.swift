@@ -52,6 +52,14 @@ final class Trending: ObservableObject {
         }
     }
 
+    /// Key built into the app by CI (empty in local builds). A key typed in Settings wins.
+    static let builtInKey = Bundle.main.object(forInfoDictionaryKey: "ATVTMDBKey") as? String ?? ""
+    static func apiKey() -> String {
+        let own = AppSettings.shared.tmdbKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        return own.isEmpty ? builtInKey : own
+    }
+    static var hasKey: Bool { !apiKey().isEmpty }
+
     /// Rows switched on in Settings.
     static func enabledLists() -> [String] {
         lists.filter { $0 == "top" || AppSettings.shared.trendingServices.contains($0) }
@@ -67,7 +75,7 @@ final class Trending: ObservableObject {
     /// Loads every enabled chart for "vod" or "series": from disk if under a day old, else from TMDB.
     func ensure(_ kind: String, force: Bool = false) async {
         let s = AppSettings.shared
-        let key = s.tmdbKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let key = Self.apiKey()
         let region = s.trendingRegion
         guard s.showTrending, !key.isEmpty, !running.contains(kind) else { return }
         running.insert(kind)
