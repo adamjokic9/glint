@@ -91,12 +91,14 @@ final class Trending: ObservableObject {
         defer { running.remove(kind) }
         for list in Self.enabledLists() {
             let id = kind + ":" + list
-            let cacheKey = "tmdb3-\(kind)-\(list)-\(region)"
+            let cacheKey = "tmdb4-\(kind)-\(list)-\(region)"
             let cached = await DiskCache.shared.read(cacheKey, as: TrendingCache.self)
             if let cached, charts[id]?.isEmpty ?? true { charts[id] = cached.items }
             if !force, let cached, Date().timeIntervalSince(cached.fetched) < 86_400 { continue }
             do {
-                let items = try await Self.fetch(kind: kind, list: list, region: region, key: key)
+                var items = try await Self.fetch(kind: kind, list: list, region: region, key: key)
+                // Netflix publishes its real weekly Top 10 per country: put it first, then fill from TMDB.
+                if list == "netflix" { items = await Self.netflixTop10(kind: kind, region: region) + items }
                 if !items.isEmpty {
                     charts[id] = items
                     await DiskCache.shared.write(cacheKey, TrendingCache(region: region, fetched: Date(), items: items))
@@ -189,6 +191,40 @@ final class Trending: ObservableObject {
             }
         }
         return order.sorted { (score[$0] ?? 0) > (score[$1] ?? 0) }.compactMap { byId[$0] }
+    }
+
+    /// Netflix's official weekly Top 10 for the country (tudum/top10 data file, updated Tuesdays), in rank
+    /// order. The titles have no TMDB id, so they match the playlist by name. Empty if it can't be read.
+    nonisolated static func netflixTop10(kind: String, region: String) async -> [TMDBTitle] {
+        let want = kind == "vod" ? "Films" : "TV"
+        guard let url = URL(string: "https://www.netflix.com/tudum/top10/data/all-weeks-countries.tsv"),
+              let got = try? await URLSession.shared.bytes(from: url),
+              (got.1 as? HTTPURLResponse)?.statusCode == 200 else { return [] }
+        let bytes = got.0
+        var head: [String]? = nil
+        var cols = (iso: -1, week: -1, cat: -1, rank: -1, title: -1)
+        var week = ""
+        var best: [Int: String] = [:]
+        do {
+            for try await line in bytes.lines {
+                let f = line.components(separatedBy: "\t")
+                if head == nil {
+                    head = f
+                    cols = (f.firstIndex(of: "country_iso2") ?? -1, f.firstIndex(of: "week") ?? -1, f.firstIndex(of: "category") ?? -1,
+                            f.firstIndex(of: "weekly_rank") ?? -1, f.firstIndex(of: "show_title") ?? -1)
+                    if [cols.iso, cols.week, cols.cat, cols.rank, cols.title].contains(where: { $0 < 0 }) { return [] }
+                    continue
+                }
+                guard f.count > max(cols.iso, cols.week, cols.cat, cols.rank, cols.title),
+                      f[cols.iso] == region, f[cols.cat].hasPrefix(want) else { continue }
+                let w = f[cols.week]
+                if w > week { week = w; best = [:] }
+                if w == week, let r = Int(f[cols.rank]) { best[r] = f[cols.title] }
+            }
+        } catch { return [] }
+        return best.keys.sorted().enumerated().map { i, r in
+            TMDBTitle(id: -(i + 1), title: best[r]!, original: best[r]!, year: 0, poster: "", rating: 0)
+        }
     }
 
     private nonisolated static func fetchPage(_ path: String, page: Int, key: String) async throws -> [[String: Any]]? {

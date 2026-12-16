@@ -89,12 +89,14 @@ object Trending {
         if (key.isEmpty() || !Prefs.showTrending) return@withLock
         for (list in enabledLists()) {
             val id = "$kind:$list"
-            val cacheKey = "tmdb3-$kind-$list-$region"
+            val cacheKey = "tmdb4-$kind-$list-$region"
             val cached = DiskCache.read<TrendingCache>(cacheKey)
             if (cached != null && charts.value[id].isNullOrEmpty()) charts.value = charts.value + (id to cached.items)
             if (!force && cached != null && System.currentTimeMillis() - cached.fetched < DAY) continue
             try {
-                val items = fetch(kind, list, region, key)
+                var items = fetch(kind, list, region, key)
+                // Netflix publishes its real weekly Top 10 per country: put it first, then fill from TMDB.
+                if (list == "netflix") items = netflixTop10(kind, region) + items
                 if (items.isNotEmpty()) {
                     charts.value = charts.value + (id to items)
                     DiskCache.write(cacheKey, TrendingCache(region, System.currentTimeMillis(), items))
@@ -177,6 +179,38 @@ object Trending {
             }
         }
         byId.values.sortedByDescending { score[it.id] ?: 0.0 }
+    }
+
+    /**
+     * Netflix's official weekly Top 10 for the country (tudum/top10 data file, updated Tuesdays), in rank
+     * order. The titles have no TMDB id, so they match the playlist by name. Empty if it can't be read.
+     */
+    private suspend fun netflixTop10(kind: String, region: String): List<TmdbTitle> = withContext(Dispatchers.IO) {
+        val want = if (kind == "vod") "Films" else "TV"
+        val best = HashMap<Int, String>()   // rank -> title, for the newest week seen
+        var week = ""
+        try {
+            val req = Request.Builder().url("https://www.netflix.com/tudum/top10/data/all-weeks-countries.tsv").build()
+            XtreamApi.http.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext emptyList()
+                val src = resp.body?.source() ?: return@withContext emptyList()
+                val head = src.readUtf8Line()?.split('\t') ?: return@withContext emptyList()
+                val cIso = head.indexOf("country_iso2"); val cWeek = head.indexOf("week"); val cCat = head.indexOf("category")
+                val cRank = head.indexOf("weekly_rank"); val cTitle = head.indexOf("show_title")
+                if (listOf(cIso, cWeek, cCat, cRank, cTitle).any { it < 0 }) return@withContext emptyList()
+                while (true) {
+                    val line = src.readUtf8Line() ?: break
+                    if (!line.contains("\t$region\t") && !line.startsWith("$region\t")) continue   // cheap skip of other countries
+                    val f = line.split('\t')
+                    if (f.size <= maxOf(cIso, cWeek, cCat, cRank, cTitle)) continue
+                    if (f[cIso] != region || !f[cCat].startsWith(want)) continue
+                    val w = f[cWeek]
+                    if (w > week) { week = w; best.clear() }
+                    if (w == week) f[cRank].toIntOrNull()?.let { best[it] = f[cTitle] }
+                }
+            }
+        } catch (_: Exception) { return@withContext emptyList() }
+        best.toSortedMap().values.mapIndexed { i, t -> TmdbTitle(-(i + 1), t, t, 0, "", 0.0) }
     }
 
     private fun fetchPage(path: String, page: Int, key: String): JsonArray? {
