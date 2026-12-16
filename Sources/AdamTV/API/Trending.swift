@@ -60,6 +60,15 @@ final class Trending: ObservableObject {
     }
     static var hasKey: Bool { !apiKey().isEmpty }
 
+    /// What an empty Trending row says: why there's nothing to show.
+    static func emptyMessage(region: String) -> String {
+        let s = shared.status
+        if !hasKey { return "See what's popular in \(regionName(region)) right now: add your free TMDB key in Settings > Movies & Series." }
+        if s.isEmpty { return "Loading what's popular in \(regionName(region))…" }
+        if !s.hasPrefix("Updated") { return s }
+        return "None of today's popular titles are in your playlist."
+    }
+
     /// Rows switched on in Settings.
     static func enabledLists() -> [String] {
         lists.filter { $0 == "top" || AppSettings.shared.trendingServices.contains($0) }
