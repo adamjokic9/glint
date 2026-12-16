@@ -54,11 +54,11 @@ extension LiveStore {
     }
 
     /// Big sports channels that often carry games the US listing doesn't mention (Canada, UK, etc.).
-    private static let sportsNetworks = [
+    nonisolated private static let sportsNetworks = [
         "tsn", "sportsnet", "tvasports", "rds", "nbatv", "nhlnetwork", "mlbnetwork", "nflnetwork",
         "skysports", "tntsports", "dazn", "bein", "espn", "fs1", "foxsports", "cbssports", "nbcsports",
     ]
-    private static let noise = ["us", "usa", "ca", "uk", "hd", "fhd", "uhd", "sd", "4k", "hevc", "backup", "raw", "east", "west"]
+    nonisolated private static let noise = ["us", "usa", "ca", "uk", "hd", "fhd", "uhd", "sd", "4k", "hevc", "backup", "raw", "east", "west"]
 
     /// Channels showing `game`: channels named after both teams (league package and event channels),
     /// then channels whose guide lists the game (the league's package groups first, then its TV
@@ -66,48 +66,14 @@ extension LiveStore {
     /// quick and light on the provider. Hidden groups are searched too; PIN-locked ones aren't.
     func findChannels(for game: SportsGame) async -> [GameMatch] {
         let locked = Set(categories.filter { isLocked($0) }.map(\.id))
-        let pool = channels.filter { !locked.contains($0.categoryId) }
-        let keys = League.byId[game.league]?.packageKeys ?? []
-        let packages = Set(categories.filter { c in
-            let n = Self.compact(c.name)
-            let words = c.name.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)
-            // Short keys ("nhl", "epl") must be whole words, so "Replays" isn't an EPL group.
-            return keys.contains { $0.count <= 4 ? words.contains($0) : n.contains($0) }
-        }.map(\.id))
-        let away = game.away.keywords.map(Self.compact).filter { $0.count >= 4 }
-        let home = game.home.keywords.map(Self.compact).filter { $0.count >= 4 }
-        func hits(_ text: String) -> Int {
-            let c = Self.compact(text)
-            return (away.contains { c.contains($0) } ? 1 : 0) + (home.contains { c.contains($0) } ? 1 : 0)
-        }
-
-        var found: [String: GameMatch] = [:]
-        let abbrs = (game.away.abbr.uppercased(), game.home.abbr.uppercased())
-        for ch in pool {
-            // Event channels ("NBA 03: Boston Celtics vs New York Knicks"), and in the league's
-            // package groups also short names ("NHL 05: TOR @ MTL").
-            let words = Set(ch.name.uppercased().split { !$0.isLetter && !$0.isNumber }.map(String.init))
-            if hits(ch.name) == 2 || (packages.contains(ch.categoryId) && words.contains(abbrs.0) && words.contains(abbrs.1)) {
-                found[ch.id] = GameMatch(channel: ch, score: 90, programme: nil)
-            }
-        }
-
-        // Channels to check in the guide: the league's package channels, the game's networks,
-        // then the big sports channels.
-        let nets = game.networks.map(Self.compact).filter { $0.count >= 2 }
-        var candidates: [(Channel, Int)] = []
-        for ch in pool where found[ch.id] == nil {
-            let c = Self.compact(ch.name)
-            if packages.contains(ch.categoryId) {
-                candidates.append((ch, 40))
-            } else if let n = nets.first(where: { c.contains($0) }) {
-                candidates.append((ch, Self.stripNoise(ch.name) == n ? 30 : 20))
-            } else if Self.sportsNetworks.contains(where: { c.contains($0) }) {
-                candidates.append((ch, 0))
-            }
-        }
-        candidates.sort { $0.1 > $1.1 }
-        candidates = Array(candidates.prefix(60))
+        let all = channels, cats = categories
+        // Scanning a big playlist takes a moment, so it runs off the main thread.
+        let m = await Task.detached(priority: .userInitiated) {
+            Self.matchNames(game: game, categories: cats, locked: locked, channels: all)
+        }.value
+        var found = m.found
+        let candidates = m.candidates, pool = m.pool
+        func hits(_ text: String) -> Int { Self.hits(text, away: m.away, home: m.home) }
 
         // When to look in the guide: now for a game that's on, shortly after kick-off otherwise.
         let at = game.state == .live ? Date() : max(Date(), game.start.addingTimeInterval(10 * 60))
@@ -142,13 +108,70 @@ extension LiveStore {
         }
     }
 
-    private static func stripNoise(_ name: String) -> String {
+    private struct NameMatches {
+        var found: [String: GameMatch]
+        var candidates: [(Channel, Int)]
+        var pool: [Channel]
+        var away: [String]
+        var home: [String]
+    }
+
+    nonisolated private static func hits(_ text: String, away: [String], home: [String]) -> Int {
+        let c = compact(text)
+        return (away.contains { c.contains($0) } ? 1 : 0) + (home.contains { c.contains($0) } ? 1 : 0)
+    }
+
+    nonisolated private static func matchNames(game: SportsGame, categories: [Category], locked: Set<String>, channels: [Channel]) -> NameMatches {
+        let pool = channels.filter { !locked.contains($0.categoryId) }
+        let keys = League.byId[game.league]?.packageKeys ?? []
+        let packages = Set(categories.filter { c in
+            let n = Self.compact(c.name)
+            let words = c.name.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)
+            // Short keys ("nhl", "epl") must be whole words, so "Replays" isn't an EPL group.
+            return keys.contains { $0.count <= 4 ? words.contains($0) : n.contains($0) }
+        }.map(\.id))
+        let away = game.away.keywords.map(Self.compact).filter { $0.count >= 4 }
+        let home = game.home.keywords.map(Self.compact).filter { $0.count >= 4 }
+        func hits(_ text: String) -> Int { Self.hits(text, away: away, home: home) }
+
+        var found: [String: GameMatch] = [:]
+        let abbrs = (game.away.abbr.uppercased(), game.home.abbr.uppercased())
+        for ch in pool {
+            // Event channels ("NBA 03: Boston Celtics vs New York Knicks"), and in the league's
+            // package groups also short names ("NHL 05: TOR @ MTL").
+            let words = Set(ch.name.uppercased().split { !$0.isLetter && !$0.isNumber }.map(String.init))
+            if hits(ch.name) == 2 || (packages.contains(ch.categoryId) && words.contains(abbrs.0) && words.contains(abbrs.1)) {
+                found[ch.id] = GameMatch(channel: ch, score: 90, programme: nil)
+            }
+        }
+
+        // Channels to check in the guide: the league's package channels, the game's networks,
+        // then the big sports channels.
+        let nets = game.networks.map(Self.compact).filter { $0.count >= 2 }
+        var candidates: [(Channel, Int)] = []
+        for ch in pool where found[ch.id] == nil {
+            let c = Self.compact(ch.name)
+            if packages.contains(ch.categoryId) {
+                candidates.append((ch, 40))
+            } else if let n = nets.first(where: { c.contains($0) }) {
+                candidates.append((ch, Self.stripNoise(ch.name) == n ? 30 : 20))
+            } else if Self.sportsNetworks.contains(where: { c.contains($0) }) {
+                candidates.append((ch, 0))
+            }
+        }
+        candidates.sort { $0.1 > $1.1 }
+        candidates = Array(candidates.prefix(60))
+
+        return NameMatches(found: found, candidates: candidates, pool: pool, away: away, home: home)
+    }
+
+    nonisolated private static func stripNoise(_ name: String) -> String {
         let words = name.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)
         return words.filter { !noise.contains($0) }.joined()
     }
 
     /// Prefer HD versions of the same channel.
-    private static func qualityRank(_ name: String) -> Int {
+    nonisolated private static func qualityRank(_ name: String) -> Int {
         let n = name.lowercased()
         if n.contains("fhd") || n.contains("1080") { return 3 }
         if n.contains("hd") { return 2 }

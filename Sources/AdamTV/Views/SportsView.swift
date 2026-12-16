@@ -59,7 +59,11 @@ struct SportsView: View {
             if let g { store.pendingWatch = nil; watch(g, choose: false) }
         }
         .sheet(item: $choice) { c in
-            GameChannelPicker(choice: c, onPlay: { ch in choice = nil; onPlay(ch, []) },
+            GameChannelPicker(choice: c, onPlay: { ch in
+                choice = nil
+                // Let the sheet close before leaving Sports for the full-screen player.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { onPlay(ch, []) }
+            },
                               onFind: { n in choice = nil; onFind(n) }, onCancel: { choice = nil })
         }
         .sheet(item: $detail) { g in

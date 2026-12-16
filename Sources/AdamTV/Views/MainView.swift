@@ -147,9 +147,10 @@ struct MainView: View {
         case .sports:
             SportsView(store: sports, live: live, onPlay: { ch, backups in
                 // Watch: straight to the game, full screen (next channel if it doesn't start).
-                live.playGame(ch, backups: backups)
+                // Switch to Live TV first, then go full screen once its player is on screen.
                 section = .live
-                live.fullScreen = true
+                live.playGame(ch, backups: backups)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { live.fullScreen = true }
             }, onFind: { network in
                 // Nothing certain: show the channels whose names match the game's TV network.
                 live.selectedCategory = LiveStore.allId
