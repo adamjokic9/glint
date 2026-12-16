@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -87,7 +88,7 @@ fun GameDetailDialog(g: SportsGame, onWatch: () -> Unit, onChoose: () -> Unit, o
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         val first = remember { FocusRequester() }
         Column(
-            Modifier.width(760.dp).heightIn(max = 500.dp).clip(RoundedCornerShape(20.dp)).background(C.panel)
+            Modifier.fillMaxWidth(0.86f).widthIn(max = 820.dp).heightIn(max = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * 0.9f).dp).clip(RoundedCornerShape(20.dp)).background(C.panel)
                 .verticalScroll(rememberScrollState()).padding(20.dp),
         ) {
             // Score
@@ -286,7 +287,7 @@ private fun CompareBar(away: Float, ac: Color, hc: Color, height: androidx.compo
 }
 
 /** "34", "52.3%", "32:10" as a number; values like "3-10" aren't compared. */
-private fun statNumber(s: String): Double? {
+internal fun statNumber(s: String): Double? {
     val v = s.trim().removeSuffix("%")
     if (':' in v) {
         val p = v.split(':').mapNotNull { it.toDoubleOrNull() }
