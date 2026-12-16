@@ -225,14 +225,24 @@ class XtreamApi(input: Credentials) {
         }.sortedBy { it.start }
     }
 
+    // Decoding guide text (base64 for every programme) is real work: keep it off the main thread,
+    // where it made fast scrolling in the guide drop frames on Fire TV.
     suspend fun shortEpg(streamId: String, limit: Int, shiftHours: Double): List<Programme> {
-        val now = System.currentTimeMillis()
-        return programmes(element(mapOf("action" to "get_short_epg", "stream_id" to streamId, "limit" to limit.toString())), shiftHours)
-            .filter { it.end > now }
+        val el = element(mapOf("action" to "get_short_epg", "stream_id" to streamId, "limit" to limit.toString()))
+        return withContext(Dispatchers.Default) {
+            val now = System.currentTimeMillis()
+            programmes(el, shiftHours).filter { it.end > now }
+        }
     }
 
-    suspend fun fullEpg(streamId: String, shiftHours: Double): List<Programme> =
-        programmes(element(mapOf("action" to "get_simple_data_table", "stream_id" to streamId)), shiftHours)
+    /** The channel's schedule from 3 hours ago to 2 days ahead (providers often send a week or more). */
+    suspend fun fullEpg(streamId: String, shiftHours: Double): List<Programme> {
+        val el = element(mapOf("action" to "get_simple_data_table", "stream_id" to streamId))
+        return withContext(Dispatchers.Default) {
+            val now = System.currentTimeMillis()
+            programmes(el, shiftHours).filter { it.end > now - 3 * 3_600_000L && it.start < now + 48 * 3_600_000L }
+        }
+    }
 
     // MARK: Stream URLs
 

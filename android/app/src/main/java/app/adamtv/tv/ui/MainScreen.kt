@@ -130,7 +130,9 @@ private fun MainScreen(account: Account) {
     fun backToSports() {
         fromSports = false
         section = Section.Sports
-        scope.launch { delay(180); runCatching { groupEntry.requestFocus() } }
+        // Back on the game card that was opened (Sports does that); the league list otherwise.
+        if (app.adamtv.tv.data.Sports.lastGame != null) app.adamtv.tv.data.Sports.restoreFocus.value = true
+        else scope.launch { delay(180); runCatching { groupEntry.requestFocus() } }
     }
 
     // Pick live playback back up after returning to the app.

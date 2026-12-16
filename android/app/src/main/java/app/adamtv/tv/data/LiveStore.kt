@@ -8,6 +8,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 
@@ -131,14 +133,19 @@ class LiveStore(val api: XtreamApi, private val scope: CoroutineScope) {
     val schedules = mutableStateMapOf<String, List<Programme>>()
     private val schedInFlight = HashSet<String>()
     /** At most 4 guide downloads at once, so scrolling a long guide doesn't flood the Fire TV. */
-    private val schedSlots = Semaphore(4)
+    private val schedSlots = Semaphore(6)
 
-    fun loadSchedule(ch: Channel) {
+    /**
+     * Loads a guide row's schedule. Runs in the row's own coroutine, so a row that scrolls away
+     * stops waiting (and its download is dropped): the slots go to the rows actually on screen.
+     */
+    suspend fun loadSchedule(ch: Channel) {
         if (ch.id in schedules || !schedInFlight.add(ch.id)) return
-        scope.launch {
-            try { schedules[ch.id] = schedSlots.withPermit { guide(ch) } }
-            finally { schedInFlight.remove(ch.id) }
-        }
+        try {
+            val list = schedSlots.withPermit { guide(ch) }
+            currentCoroutineContext().ensureActive()
+            schedules[ch.id] = list
+        } finally { schedInFlight.remove(ch.id) }
     }
 
     /** Throws away guide data so it's fetched fresh (automatic EPG update, time shift change). */

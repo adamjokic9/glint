@@ -80,6 +80,20 @@ private fun qualityRank(name: String): Int {
     return when { "fhd" in n || "1080" in n -> 3; "hd" in n -> 2; "4k" in n || "uhd" in n -> 1; else -> 0 }
 }
 
+/**
+ * A channel named after both teams. Placeholder event channels ("Next | Capitals vs Stars …",
+ * replays) often show a slate, so they rank below the network on the card (95); PPV event
+ * channels rank just below it too.
+ */
+private fun eventScore(name: String): Int {
+    val w = words(name)
+    return when {
+        w.any { it == "next" || it == "replay" || it == "replays" || it == "upcoming" || it == "soon" } -> 35
+        "ppv" in w -> 85
+        else -> 90
+    }
+}
+
 private class NameMatches(
     val found: LinkedHashMap<String, GameMatch>,
     val candidates: List<Pair<Channel, Int>>,
@@ -112,7 +126,7 @@ private fun matchNames(game: SportsGame, cats: List<Category>, locked: Set<Strin
         // "NBA 03: Boston Celtics vs New York Knicks", or in the league's package groups "NHL 05: TOR @ MTL".
         val bothTeams = (away.any { c.contains(it) } && home.any { c.contains(it) }) ||
             (inPackage && words(ch.name).let { w -> a in w && h in w })
-        if (bothTeams) { found[ch.id] = GameMatch(ch, 90, null); continue }
+        if (bothTeams) { found[ch.id] = GameMatch(ch, eventScore(ch.name), null); continue }
         // The network must start a word: "NBC 4 New York" is NBC, "CNBC" and "MSNBC" are not.
         val cw = cleanWords(ch.name); val joined = cw.joinToString("")
         val n = nets.firstOrNull { (k, _) -> cw.any { it.startsWith(k) } || joined.startsWith(k) }

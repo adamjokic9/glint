@@ -163,7 +163,7 @@ extension LiveStore {
             // package groups also short names ("NHL 05: TOR @ MTL").
             let words = Set(ch.name.uppercased().split { !$0.isLetter && !$0.isNumber }.map(String.init))
             if hits(ch.name) == 2 || (packages.contains(ch.categoryId) && words.contains(abbrs.0) && words.contains(abbrs.1)) {
-                found[ch.id] = GameMatch(channel: ch, score: 90, programme: nil)
+                found[ch.id] = GameMatch(channel: ch, score: Self.eventScore(ch.name), programme: nil)
             }
         }
 
@@ -195,6 +195,16 @@ extension LiveStore {
         candidates += bigHits.prefix(max(0, 60 - candidates.count))
 
         return NameMatches(found: found, candidates: candidates, pool: pool, away: away, home: home)
+    }
+
+    /// A channel named after both teams. Placeholder event channels ("Next | Capitals vs Stars …",
+    /// replays) often show a slate, so they rank below the network on the card (95); PPV event
+    /// channels rank just below it too.
+    nonisolated private static func eventScore(_ name: String) -> Int {
+        let w = Set(name.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init))
+        if !w.isDisjoint(with: ["next", "replay", "replays", "upcoming", "soon"]) { return 35 }
+        if w.contains("ppv") { return 85 }
+        return 90
     }
 
     /// Lower-case words of a channel name without country and quality tags ("US: NBC HD" → nbc).

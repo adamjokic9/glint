@@ -83,6 +83,7 @@ fun LiveGuide(
     onCancel: () -> Unit = {},
 ) {
     val pick = mode is GuideMode.Pick
+    val groupEntry = LocalGroupEntry.current
     var category by rememberSaveable(pick) { mutableStateOf(LiveStore.ALL) }
     var search by rememberSaveable(pick) { mutableStateOf("") }
     var unlock by remember { mutableStateOf<Category?>(null) }
@@ -227,6 +228,13 @@ fun LiveGuide(
                                 val playing = current?.id == ch.id
                                 val isFirst = ch.id == list.first().id
                                 val fr: Modifier = Modifier
+                                    // ◀ from a channel goes to its own group in the sidebar. Left to
+                                    // itself, focus jumped to whichever group sat level with the row
+                                    // (and previewed it).
+                                    .onPreviewKeyEvent { e ->
+                                        e.type == KeyEventType.KeyDown && e.key == Key.DirectionLeft &&
+                                            groupEntry != null && runCatching { groupEntry.requestFocus() }.isSuccess
+                                    }
                                     .then(if (playing) Modifier.focusRequester(currentFr) else Modifier)
                                     .then(if (isFirst) Modifier.focusRequester(firstFr) else Modifier)
                                 GuideRow(

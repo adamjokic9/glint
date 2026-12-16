@@ -215,6 +215,11 @@ fun CategorySidebar(
         if (f) hovered = if (canPreview) id else null else if (hovered == id) hovered = null
     }
     if (moving != null) androidx.activity.compose.BackHandler { moving = null }
+    // Keep the chosen group on screen, so ◀ from the content can always land on it.
+    androidx.compose.runtime.LaunchedEffect(selected) {
+        val i = when (selected) { allId -> 0; favId -> 1; else -> categories.indexOfFirst { it.id == selected }.let { if (it < 0) return@LaunchedEffect else it + (if (favId != null) 2 else 1) } }
+        if (state.layoutInfo.visibleItemsInfo.none { it.index == i }) runCatching { state.scrollToItem(maxOf(0, i - 3)) }
+    }
     // Groups always stay visible (Adam's choice); only the main menu shrinks.
     val open = true
     val entry = LocalGroupEntry.current
