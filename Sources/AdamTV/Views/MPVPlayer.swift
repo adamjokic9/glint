@@ -114,6 +114,7 @@ final class MPVPlayer: ObservableObject {
         error = nil
         position = 0; duration = 0
         stats = StreamStats()
+        DisplayRefresh.shared.report(self, fps: 0)
         var args = [url.absoluteString, "replace", "-1"]
         if start > 0 { args.append("start=\(Int(start))") }
         command("loadfile", args)
@@ -128,7 +129,7 @@ final class MPVPlayer: ObservableObject {
         setFlag("pause", false)
     }
 
-    func stop() { command("stop", []) ; playing = false }
+    func stop() { command("stop", []) ; playing = false; DisplayRefresh.shared.report(self, fps: 0) }
 
     /// Next audio track; returns a short label for a toast, e.g. "Audio: English (2/3)".
     func cycleAudio() -> String { cycle("aid", kind: "audio", label: "Audio") }
@@ -222,8 +223,8 @@ final class MPVPlayer: ObservableObject {
         switch name {
         case "video-params/w": stats.width = Int(dbl ?? 0)
         case "video-params/h": stats.height = Int(dbl ?? 0)
-        case "container-fps": stats.containerFPS = dbl ?? 0
-        case "estimated-vf-fps": stats.measuredFPS = dbl ?? 0
+        case "container-fps": stats.containerFPS = dbl ?? 0; DisplayRefresh.shared.report(self, fps: stats.fps)
+        case "estimated-vf-fps": stats.measuredFPS = dbl ?? 0; DisplayRefresh.shared.report(self, fps: stats.fps)
         case "video-codec-name": stats.videoCodec = str ?? ""
         case "audio-codec-name": stats.audioCodec = str ?? ""
         case "video-bitrate": stats.bitrate = dbl ?? 0
