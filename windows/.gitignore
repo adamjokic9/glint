@@ -1,0 +1,5 @@
+build/
+.gradle/
+.kotlin/
+# libmpv is downloaded by CI (scripts/get-libmpv.ps1), never committed.
+resources/windows/*.dll

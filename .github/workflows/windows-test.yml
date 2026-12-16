@@ -1,0 +1,88 @@
+name: Windows app test (branch only)
+
+# Temporary: builds and checks ATV for Windows (and the Fire Stick app, whose player file moved)
+# on this branch. build.yml only runs on main. Remove before merging.
+
+on:
+  push:
+    branches: ['claude/**']
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - name: Get libmpv
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: ./windows/scripts/get-libmpv.ps1
+      - name: Build the app
+        working-directory: windows
+        run: ./gradlew.bat --no-daemon createDistributable -PversionCode=${{ github.run_number }}
+      - name: Test video (MPEG-TS, H.264 + AAC, like an IPTV stream)
+        run: |
+          python -m pip install --quiet imageio-ffmpeg
+          $ff = python -c "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())"
+          & $ff -loglevel error -f lavfi -i testsrc2=size=1280x720:rate=30 -f lavfi -i sine=frequency=440 -t 90 -c:v libx264 -pix_fmt yuv420p -c:a aac -f mpegts test.ts
+          Get-Item test.ts
+      - name: Video self test
+        run: |
+          $exe = Get-ChildItem windows/build/compose/binaries -Recurse -Filter ATV.exe | Select-Object -First 1
+          $env:ADAMTV_SELFTEST = "$PWD\test.ts"
+          $env:ADAMTV_SELFTEST_LOG = "$PWD\selftest.log"
+          $p = Start-Process -FilePath $exe.FullName -PassThru
+          if (-not $p.WaitForExit(90000)) { $p.Kill(); Write-Host "timed out" }
+          Get-Content selftest.log -ErrorAction SilentlyContinue
+          if (-not (Select-String -Path selftest.log -Pattern "SELFTEST PASS" -Quiet)) { exit 1 }
+      - name: Screenshots with a test playlist
+        if: always()
+        run: |
+          $exe = Get-ChildItem windows/build/compose/binaries -Recurse -Filter ATV.exe | Select-Object -First 1
+          $mock = Start-Process python -ArgumentList "windows/test/mock_xtream.py","8765","$PWD\test.ts" -PassThru
+          Start-Sleep 2
+          $env:ADAMTV_DEMO = "http://127.0.0.1:8765|demo|demo"
+          $env:ADAMTV_SCREENSHOTS = "$PWD\shots"
+          $p = Start-Process -FilePath $exe.FullName -PassThru
+          if (-not $p.WaitForExit(150000)) { $p.Kill(); Write-Host "timed out" }
+          $mock.Kill()
+          Get-ChildItem shots
+      - name: Build the installer
+        working-directory: windows
+        run: ./gradlew.bat --no-daemon packageMsi -PversionCode=${{ github.run_number }}
+      - name: Collect
+        if: always()
+        run: |
+          New-Item -ItemType Directory -Force out | Out-Null
+          Get-ChildItem windows/build/compose/binaries -Recurse -Filter *.msi | Copy-Item -Destination out/AdamTV-windows.msi
+          Copy-Item selftest.log out -ErrorAction SilentlyContinue
+          Get-ChildItem -Recurse windows/build/compose/binaries -Filter ATV.exe | ForEach-Object { "$($_.FullName)" } | Out-File out/files.txt
+          $size = (Get-ChildItem windows/build/compose/binaries/main/app -Recurse | Measure-Object Length -Sum).Sum / 1MB
+          "app folder: $([math]::Round($size,1)) MB" | Out-File -Append out/files.txt
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: windows-test
+          path: |
+            out
+            shots
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - name: Build Fire Stick APK (debug key)
+        run: cd android && chmod +x gradlew && ./gradlew --no-daemon assembleRelease
