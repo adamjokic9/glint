@@ -91,7 +91,7 @@ final class Trending: ObservableObject {
         defer { running.remove(kind) }
         for list in Self.enabledLists() {
             let id = kind + ":" + list
-            let cacheKey = "tmdb-\(kind)-\(list)-\(region)"
+            let cacheKey = "tmdb2-\(kind)-\(list)-\(region)"
             let cached = await DiskCache.shared.read(cacheKey, as: TrendingCache.self)
             if let cached, charts[id]?.isEmpty ?? true { charts[id] = cached.items }
             if !force, let cached, Date().timeIntervalSince(cached.fetched) < 86_400 { continue }
@@ -124,7 +124,11 @@ final class Trending: ObservableObject {
         let t = kind == "vod" ? "movie" : "tv"
         // News, talk, reality and soaps crowd the TV charts but aren't what people browse for.
         let skipGenres: Set<Int> = [10763, 10764, 10766, 10767]
-        let tvSkip = t == "tv" ? "&without_genres=10763,10764,10766,10767" : ""
+        // Plain "popularity" favours long-running shows and old favourites. Keep it to what's current:
+        // shows with an episode out in the last ~2 months, movies released in the last ~18 months.
+        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"; f.locale = Locale(identifier: "en_US_POSIX")
+        func ago(_ days: Double) -> String { f.string(from: Date().addingTimeInterval(-days * 86_400)) }
+        let tvSkip = t == "tv" ? "&air_date.gte=\(ago(60))&without_genres=10763,10764,10766,10767" : "&primary_release_date.gte=\(ago(540))"
         let sources: [(String, Int, Double)]
         if let provider = providers[list] {
             // Most popular titles on that service in the country right now.
@@ -139,12 +143,13 @@ final class Trending: ObservableObject {
     private nonisolated static func topSources(_ t: String, region: String, tvSkip: String) -> [(String, Int, Double)] {
         var discover = "discover/\(t)?watch_region=\(region)&with_watch_monetization_types=flatrate%7Cfree%7Cads%7Crent&sort_by=popularity.desc&include_adult=false"
         discover += tvSkip
+        // What people are watching today counts most, then this week, then what's popular on streaming.
         var sources: [(String, Int, Double)] = [
-            (discover, 1, 1.0), (discover, 2, 1.0), (discover, 3, 1.0),
-            ("trending/\(t)/day", 1, 0.9), ("trending/\(t)/day", 2, 0.9),
-            ("trending/\(t)/week", 1, 0.6),
+            ("trending/\(t)/day", 1, 1.0), ("trending/\(t)/day", 2, 1.0),
+            ("trending/\(t)/week", 1, 0.8), ("trending/\(t)/week", 2, 0.8),
+            (discover, 1, 0.7), (discover, 2, 0.7),
         ]
-        if t == "movie" { sources += [("movie/popular?region=\(region)", 1, 0.5), ("movie/now_playing?region=\(region)", 1, 0.3)] }
+        if t == "movie" { sources += [("movie/now_playing?region=\(region)", 1, 0.4)] }
         return sources
     }
 

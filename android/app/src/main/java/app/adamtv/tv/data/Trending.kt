@@ -89,7 +89,7 @@ object Trending {
         if (key.isEmpty() || !Prefs.showTrending) return@withLock
         for (list in enabledLists()) {
             val id = "$kind:$list"
-            val cacheKey = "tmdb-$kind-$list-$region"
+            val cacheKey = "tmdb2-$kind-$list-$region"
             val cached = DiskCache.read<TrendingCache>(cacheKey)
             if (cached != null && charts.value[id].isNullOrEmpty()) charts.value = charts.value + (id to cached.items)
             if (!force && cached != null && System.currentTimeMillis() - cached.fetched < DAY) continue
@@ -124,18 +124,25 @@ object Trending {
         // News, talk, reality and soaps crowd the TV charts but aren't what people browse for.
         val skipGenres = setOf(10763, 10764, 10766, 10767)
         val provider = providers[list]
+        // Plain "popularity" favours long-running shows and old favourites. Keep it to what's current:
+        // shows with an episode out in the last ~2 months, movies released in the last ~18 months.
+        val day = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+        fun ago(days: Int) = day.format(java.util.Date(System.currentTimeMillis() - days * 86_400_000L))
+        val recent = if (t == "tv") "&air_date.gte=${ago(60)}&without_genres=10763,10764,10766,10767"
+            else "&primary_release_date.gte=${ago(540)}"
         val sources = if (provider != null) {
-            // Most popular titles on that service in the country right now.
+            // Most popular current titles on that service in the country.
             val d = "discover/$t?watch_region=$region&with_watch_providers=$provider&with_watch_monetization_types=flatrate" +
-                "&sort_by=popularity.desc&include_adult=false" + if (t == "tv") "&without_genres=10763,10764,10766,10767" else ""
+                "&sort_by=popularity.desc&include_adult=false$recent"
             listOf(Triple(d, 1, 1.0), Triple(d, 2, 1.0), Triple(d, 3, 1.0))
         } else buildList {
             val discover = "discover/$t?watch_region=$region&with_watch_monetization_types=flatrate%7Cfree%7Cads%7Crent" +
-                "&sort_by=popularity.desc&include_adult=false" + if (t == "tv") "&without_genres=10763,10764,10766,10767" else ""
-            add(Triple(discover, 1, 1.0)); add(Triple(discover, 2, 1.0)); add(Triple(discover, 3, 1.0))
-            add(Triple("trending/$t/day", 1, 0.9)); add(Triple("trending/$t/day", 2, 0.9))
-            add(Triple("trending/$t/week", 1, 0.6))
-            if (t == "movie") { add(Triple("movie/popular?region=$region", 1, 0.5)); add(Triple("movie/now_playing?region=$region", 1, 0.3)) }
+                "&sort_by=popularity.desc&include_adult=false$recent"
+            // What people are watching today counts most, then this week, then what's popular on streaming.
+            add(Triple("trending/$t/day", 1, 1.0)); add(Triple("trending/$t/day", 2, 1.0))
+            add(Triple("trending/$t/week", 1, 0.8)); add(Triple("trending/$t/week", 2, 0.8))
+            add(Triple(discover, 1, 0.7)); add(Triple(discover, 2, 0.7))
+            if (t == "movie") add(Triple("movie/now_playing?region=$region", 1, 0.4))
         }
         val score = HashMap<Int, Double>()
         val byId = LinkedHashMap<Int, TmdbTitle>()
