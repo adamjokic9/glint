@@ -78,7 +78,8 @@ struct GameDetailView: View {
             .scrollIndicators(.never)
         }
         .padding(24)
-        .frame(width: 720, height: 720)
+        // Sized by whoever shows it (Sports fits it to the window).
+        .frame(minWidth: 320, maxWidth: .infinity, minHeight: 320, maxHeight: .infinity)
         .background(GlowBackground())
         .task(id: g.state) {
             // Box score now, and again every 30 s while the game is on.
