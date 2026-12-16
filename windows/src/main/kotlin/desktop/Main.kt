@@ -109,6 +109,7 @@ fun main() {
                 } else false
             },
         ) {
+            WindowState.window = window
             System.getenv("ADAMTV_SCREENSHOTS")?.let { dir -> LaunchedEffect(Unit) { Tour.run(window, java.io.File(dir)) } }
             Scaled {
                 val focus = androidx.compose.ui.platform.LocalFocusManager.current

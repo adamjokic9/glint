@@ -19,7 +19,7 @@ object Tour {
         dir.mkdirs()
         val robot = Robot()
         fun shot(name: String) {
-            val b = window.bounds
+            val b = window.graphicsConfiguration.bounds  // the whole screen, so full screen shows as it is
             val img = robot.createScreenCapture(Rectangle(b.x, b.y, b.width, b.height))
             ImageIO.write(img, "png", File(dir, "$name.png"))
         }
