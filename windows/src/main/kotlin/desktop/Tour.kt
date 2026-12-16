@@ -33,12 +33,13 @@ object Tour {
         key(KeyEvent.VK_ENTER); delay(800); key(KeyEvent.VK_ENTER); delay(5000); shot("4-fullscreen")
         key(KeyEvent.VK_ENTER); delay(1500); shot("5-fullscreen-controls")
         key(KeyEvent.VK_ESCAPE); delay(600); key(KeyEvent.VK_ESCAPE); delay(2500); shot("6-back")
-        // Other sections from the left menu.
+        // Other sections from the left menu (Esc back to the menu, ▼ and OK).
         key(KeyEvent.VK_ESCAPE); delay(800)
-        for ((i, name) in listOf("7-movies", "8-series", "9-history", "10-settings").withIndex()) {
-            key(KeyEvent.VK_DOWN); delay(3000); shot(name)
-            if (i == 0) { key(KeyEvent.VK_UP, 3); delay(3000); shot("7b-home"); key(KeyEvent.VK_DOWN, 3); delay(500) }
+        for (name in listOf("7-movies", "8-series", "9-history", "10-settings")) {
+            key(KeyEvent.VK_DOWN); key(KeyEvent.VK_ENTER); delay(3500); shot(name)
+            key(KeyEvent.VK_ESCAPE); delay(600)
         }
+        key(KeyEvent.VK_UP, 6); key(KeyEvent.VK_ENTER); delay(4000); shot("11-sports")
         exitProcess(0)
     }
 }
