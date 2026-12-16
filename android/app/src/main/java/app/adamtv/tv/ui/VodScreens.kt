@@ -16,6 +16,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.runtime.produceState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -54,6 +58,8 @@ import app.adamtv.tv.data.MovieInfo
 import app.adamtv.tv.data.Prefs
 import app.adamtv.tv.data.Series
 import app.adamtv.tv.data.SeriesInfo
+import app.adamtv.tv.data.TitleMatch
+import app.adamtv.tv.data.Trending
 import app.adamtv.tv.data.VodStore
 import app.adamtv.tv.data.XtreamApi
 import app.adamtv.tv.data.sortMovies
@@ -79,7 +85,8 @@ private fun <T> VodBrowser(
     onSort: (String) -> Unit,
     filter: (List<T>, String, String, Set<String>) -> List<T>,
     key: (T) -> String,
-    poster: @Composable (T) -> Unit,
+    trending: List<T> = emptyList(),
+    poster: @Composable (T, rank: Int) -> Unit,
 ) {
     var category by rememberSaveable { mutableStateOf(ALL) }
     var search by rememberSaveable { mutableStateOf("") }
@@ -123,8 +130,15 @@ private fun <T> VodBrowser(
                     horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(14.dp),
                     contentPadding = PaddingValues(4.dp),
                 ) {
+                    // "Trending in Canada" on top of the full list (All, no search).
+                    val showRow = category == ALL && search.isBlank() && Prefs.showTrending &&
+                        (trending.isNotEmpty() || Prefs.tmdbKey.isBlank())
+                    val rowFocus = showRow && trending.isNotEmpty()
+                    if (showRow) item(key = "__trending", span = { GridItemSpan(maxLineSpan) }) {
+                        TrendingRow(trending, kindLabel, firstFr, key, poster)
+                    }
                     items(list, key = key) { item ->
-                        Box(if (key(item) == key(list.first())) Modifier.focusRequester(firstFr) else Modifier) { poster(item) }
+                        Box(if (!rowFocus && key(item) == key(list.first())) Modifier.focusRequester(firstFr) else Modifier) { poster(item, 0) }
                     }
                 }
             }
@@ -140,13 +154,59 @@ private fun <T> VodBrowser(
 }
 
 @Composable
-private fun Poster(title: String, image: String, meta: String, progress: Float, onClick: () -> Unit) {
+private fun <T> TrendingRow(items: List<T>, kindLabel: String, firstFr: FocusRequester, key: (T) -> String, poster: @Composable (T, Int) -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
+        Row(verticalAlignment = Alignment.Bottom) {
+            T("Trending in ${Trending.regionName()}", size = 19.sp, weight = FontWeight.Bold)
+            SpacerW(10.dp)
+            T(if (items.isEmpty()) "" else "Popular right now · ${items.size} you can watch", size = 12.sp, color = C.dim)
+        }
+        SpacerH(8.dp)
+        if (items.isEmpty()) {
+            T("See what's popular in ${Trending.regionName()} right now: add your free TMDB key in Settings > Movies & Series.",
+                Modifier.fillMaxWidth().card(radius = 12.dp).padding(14.dp), size = 13.sp, color = C.dim, maxLines = 2)
+        } else {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)) {
+                itemsIndexed(items, key = { _, it -> "t-" + key(it) }) { i, item ->
+                    Box(Modifier.width(132.dp).then(if (i == 0) Modifier.focusRequester(firstFr) else Modifier)) { poster(item, i + 1) }
+                }
+            }
+        }
+        SpacerH(10.dp)
+        T("All $kindLabel", size = 15.sp, weight = FontWeight.SemiBold, color = C.label)
+    }
+}
+
+/** The provider's titles that are on TMDB's chart today, in chart order (hidden and locked groups left out). */
+@Composable
+private fun <T> rememberTrending(
+    kind: String, store: VodStore<T>,
+    id: (T) -> String, tmdb: (T) -> String, name: (T) -> String, year: (T) -> Int, cat: (T) -> String,
+): List<T> {
+    val items by store.items
+    val chart by if (kind == "vod") Trending.movies else Trending.series
+    val on = Prefs.showTrending
+    val key = Prefs.tmdbKey
+    val region = Prefs.trendingRegion
+    val blocked = remember(store.categories.value, Prefs.hiddenCategories, Prefs.lockedCategories, Prefs.unlocked.value) { store.blockedIds() }
+    LaunchedEffect(on, key, region) { if (on && key.isNotBlank()) Trending.ensure(kind) }
+    return produceState(emptyList<T>(), items, chart, blocked, on) {
+        value = if (!on || chart.isEmpty()) emptyList() else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            TitleMatch.match(chart, items, 40, id, tmdb, name, year) { cat(it) !in blocked }
+        }
+    }.value
+}
+
+@Composable
+private fun Poster(title: String, image: String, meta: String, progress: Float, rank: Int = 0, onClick: () -> Unit) {
     Focusable(onClick, Modifier.fillMaxWidth(), radius = 14.dp, focusScale = 1.06f) { f ->
         Column {
             Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(12.dp)).background(C.surfaceHigh)) {
                 T(title, Modifier.align(Alignment.Center).padding(8.dp), size = 12.sp, color = C.dim, maxLines = 3)
                 RemoteImage(image, Modifier.fillMaxSize(), ContentScale.Crop, sizePx = 300)
                 if (progress > 0f) GradientBar(progress, Modifier.align(Alignment.BottomCenter).padding(6.dp), height = 3.dp)
+                if (rank > 0) T("$rank", Modifier.align(Alignment.TopStart).padding(6.dp).clip(RoundedCornerShape(8.dp))
+                    .background(C.gradient).padding(horizontal = 7.dp, vertical = 1.dp), size = 13.sp, weight = FontWeight.Bold, color = Color.White)
             }
             Column(Modifier.padding(horizontal = 6.dp, vertical = 6.dp)) {
                 T(title, size = 13.sp, weight = FontWeight.SemiBold, color = if (f) C.text else C.text.copy(alpha = 0.85f))
@@ -162,6 +222,7 @@ private fun Poster(title: String, image: String, meta: String, progress: Float, 
 fun MoviesScreen(api: XtreamApi, store: VodStore<Movie>, play: PlayVod) {
     var open by remember { mutableStateOf<Movie?>(null) }
     val history = Library.history
+    val trending = rememberTrending("vod", store, { it.id }, { it.tmdb }, { it.name }, { it.year }, { it.categoryId })
     open?.let { m -> MovieDetail(api, m, play) { open = null }; return }
     VodBrowser(
         store, "movies", Prefs.movieSort, { Prefs.movieSort = it },
@@ -171,9 +232,10 @@ fun MoviesScreen(api: XtreamApi, store: VodStore<Movie>, play: PlayVod) {
             sortMovies(l.distinctBy { it.id }, Prefs.movieSort)
         },
         key = { it.id },
-    ) { m ->
+        trending = trending,
+    ) { m, rank ->
         val prog = history.firstOrNull { it.key == "movie.${m.id}" }?.takeIf { it.inProgress }?.progress ?: 0f
-        Poster(m.name, m.poster, metaLine(m.year, m.rating), prog) { open = m }
+        Poster(m.name, m.poster, metaLine(m.year, m.rating), prog, rank) { open = m }
     }
 }
 
@@ -226,6 +288,7 @@ fun SeriesScreen(api: XtreamApi, store: VodStore<Series>, play: PlayVod, openId:
     LaunchedEffect(openId, store.items.value) {
         if (openId != null) store.items.value.firstOrNull { it.id == openId }?.let { open = it; onOpened() }
     }
+    val trending = rememberTrending("series", store, { it.id }, { it.tmdb }, { it.name }, { it.year }, { it.categoryId })
     open?.let { s -> SeriesDetail(api, s, play) { open = null }; return }
     VodBrowser(
         store, "series", Prefs.seriesSort, { Prefs.seriesSort = it },
@@ -235,7 +298,8 @@ fun SeriesScreen(api: XtreamApi, store: VodStore<Series>, play: PlayVod, openId:
             sortSeries(l.distinctBy { it.id }, Prefs.seriesSort)
         },
         key = { it.id },
-    ) { s -> Poster(s.name, s.cover, metaLine(s.year, s.rating), 0f) { open = s } }
+        trending = trending,
+    ) { s, rank -> Poster(s.name, s.cover, metaLine(s.year, s.rating), 0f, rank) { open = s } }
 }
 
 @Composable

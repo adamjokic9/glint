@@ -16,6 +16,7 @@ struct SettingsView: View {
         .init(id: "appearance", name: "Appearance", icon: "paintpalette"),
         .init(id: "live", name: "Live TV", icon: "dot.radiowaves.left.and.right"),
         .init(id: "groups", name: "Groups", icon: "square.stack.3d.up"),
+        .init(id: "vod", name: "Movies & Series", icon: "film.stack"),
         .init(id: "guide", name: "TV Guide", icon: "calendar.day.timeline.left"),
         .init(id: "sports", name: "Sports", icon: "sportscourt"),
         .init(id: "player", name: "Player", icon: "play.rectangle"),
@@ -37,6 +38,7 @@ struct SettingsView: View {
                         case "appearance": AppearancePane()
                         case "live": LivePane()
                         case "groups": GroupsPane(api: api, live: live)
+                        case "vod": VODPane()
                         case "guide": GuidePane(live: live)
                         case "sports": SportsPane()
                         case "player": PlayerPane()
@@ -199,6 +201,49 @@ private struct GeneralPane: View {
                 menu($settings.timeFormat, [("system", "System"), ("h12", "12-hour (9:30 PM)"), ("h24", "24-hour (21:30)")])
             }
         }
+    }
+}
+
+// MARK: - Movies & Series
+
+private struct VODPane: View {
+    @EnvironmentObject var settings: AppSettings
+    @ObservedObject private var trending = Trending.shared
+    @State private var key = ""
+
+    var body: some View {
+        let region = Trending.regionName(settings.trendingRegion)
+        SettingsCard(title: "Trending", footer: "A \"Trending in \(region)\" row at the top of Movies and Series shows what people there are watching right now, only titles your playlist has. The charts come from TMDB once a day and need your own free key: sign up at themoviedb.org, then open Settings > API and copy the API key.") {
+            SettingRow(title: "Show Trending row") {
+                Toggle("", isOn: $settings.showTrending).labelsHidden().toggleStyle(.switch)
+            }
+            SettingRow(title: "Country") {
+                Picker("", selection: Binding(get: { settings.trendingRegion }, set: { settings.trendingRegion = $0; trending.reset() })) {
+                    ForEach(Trending.regions, id: \.0) { Text($0.1).tag($0.0) }
+                }
+                .labelsHidden().pickerStyle(.menu).fixedSize()
+            }
+            SettingRow(title: "TMDB key", detail: "API key or read access token") {
+                TextField("Paste your key", text: $key)
+                    .textFieldStyle(.roundedBorder).frame(width: 260)
+                    .onSubmit { save() }
+                    .onChange(of: key) { _, _ in save() }
+            }
+            SettingRow(title: "Refresh now", detail: trending.status.isEmpty ? "Otherwise it refreshes once a day" : trending.status, last: true) {
+                Button("Refresh") {
+                    Task { await trending.ensure("vod", force: true); await trending.ensure("series", force: true) }
+                }
+                .disabled(settings.tmdbKey.isEmpty)
+            }
+        }
+        .onAppear { key = settings.tmdbKey }
+    }
+
+    private func save() {
+        let k = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard k != settings.tmdbKey else { return }
+        settings.tmdbKey = k
+        trending.reset()
     }
 }
 

@@ -102,9 +102,10 @@ struct Movie: Codable, Identifiable, Hashable {
     let container: String
     let added: Double     // unix time the provider added it
     let year: Int         // release year (0 = unknown)
+    let tmdb: String      // TMDB id, when the provider lists it
 
     enum CodingKeys: String, CodingKey {
-        case stream_id, name, stream_icon, category_id, rating, container_extension, added, year, release_date, releaseDate
+        case stream_id, name, stream_icon, category_id, rating, container_extension, added, year, release_date, releaseDate, tmdb, tmdb_id
     }
 
     init(from decoder: Decoder) throws {
@@ -118,6 +119,8 @@ struct Movie: Codable, Identifiable, Hashable {
         container = ext.isEmpty ? "mp4" : ext
         added = Double(c.flex(.added)) ?? 0
         year = releaseYear(c.flex(.year), c.str(.release_date), c.str(.releaseDate), name: name)
+        let t = c.flex(.tmdb)
+        tmdb = t.isEmpty ? c.flex(.tmdb_id) : t
     }
 
     func encode(to encoder: Encoder) throws {
@@ -130,6 +133,7 @@ struct Movie: Codable, Identifiable, Hashable {
         try c.encode(container, forKey: .container_extension)
         try c.encode(String(Int(added)), forKey: .added)
         try c.encode(String(year), forKey: .year)
+        try c.encode(tmdb, forKey: .tmdb)
     }
 }
 
@@ -142,9 +146,10 @@ struct Series: Codable, Identifiable, Hashable {
     let rating: String
     let added: Double     // last_modified from the provider
     let year: Int
+    let tmdb: String
 
     enum CodingKeys: String, CodingKey {
-        case series_id, name, cover, category_id, plot, rating, last_modified, year, release_date, releaseDate
+        case series_id, name, cover, category_id, plot, rating, last_modified, year, release_date, releaseDate, tmdb, tmdb_id
     }
 
     init(from decoder: Decoder) throws {
@@ -157,6 +162,8 @@ struct Series: Codable, Identifiable, Hashable {
         rating = c.flex(.rating)
         added = Double(c.flex(.last_modified)) ?? 0
         year = releaseYear(c.flex(.year), c.str(.release_date), c.str(.releaseDate), name: name)
+        let t = c.flex(.tmdb)
+        tmdb = t.isEmpty ? c.flex(.tmdb_id) : t
     }
 
     func encode(to encoder: Encoder) throws {
@@ -169,6 +176,7 @@ struct Series: Codable, Identifiable, Hashable {
         try c.encode(rating, forKey: .rating)
         try c.encode(String(Int(added)), forKey: .last_modified)
         try c.encode(String(year), forKey: .year)
+        try c.encode(tmdb, forKey: .tmdb)
     }
 }
 

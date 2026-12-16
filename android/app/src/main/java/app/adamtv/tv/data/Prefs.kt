@@ -73,6 +73,10 @@ object Prefs {
     // Movies / Series sort: default | added | yearNew | yearOld | rating | az | za
     var movieSort by Pref("movieSort", "default")
     var seriesSort by Pref("seriesSort", "default")
+    /** "Trending in <country>" row at the top of Movies and Series (needs the user's own TMDB key). */
+    var showTrending by Pref("showTrending", true)
+    var tmdbKey by Pref("tmdbKey", "")
+    var trendingRegion by Pref("trendingRegion", "CA")
 
     // Sports: leagues switched off are hidden and never downloaded.
     var sportsOff by Pref("sportsOff", emptySet<String>())
