@@ -228,7 +228,7 @@ enum ESPN {
             return [period, clock, team, text].filter { !$0.isEmpty }.joined(separator: " · ")
         }
         box.leaders = leaders(root, away: game.away.abbr, home: game.home.abbr)
-        box.players = playerTables(root, order: [game.away.abbr, game.home.abbr])
+        box.players = playerTables(root, order: [game.away.abbr, game.home.abbr], hockey: league.sport == "Hockey")
         (box.info, box.homeWin) = gameInfo(root, home: game.home.abbr)
         return box
     }
@@ -261,7 +261,22 @@ enum ESPN {
     }
 
     /// Per-player box score tables, grouped as the feed groups them (skaters / goalies, passing / rushing …).
-    private static func playerTables(_ root: [String: Any], order: [String]) -> [PlayerTable] {
+    /// Hockey tables have 20+ columns in an odd order (blocks first, goals tenth): keep the useful
+    /// ones, most important first.
+    private static let skaterCols = ["G", "A", "+/-", "S", "TOI", "SHFT", "HT", "BS", "TK", "GV", "FO%", "PIM", "PPTOI", "SHTOI"]
+    private static let goalieCols = ["SA", "GA", "SV", "SV%", "TOI", "PIM", "ESSV", "PPSV", "SHSV"]
+    private static let groupNames = ["forwards": "Forwards", "defenses": "Defence", "goalies": "Goalies", "skaters": "Skaters"]
+
+    private static func reorder(_ t: PlayerTable, cols: [String]) -> PlayerTable {
+        let idx = cols.compactMap { t.labels.firstIndex(of: $0) }
+        guard !idx.isEmpty else { return t }
+        func pick(_ v: [String]) -> [String] { idx.map { $0 < v.count ? v[$0] : "" } }
+        return PlayerTable(team: t.team, title: t.title, labels: idx.map { t.labels[$0] },
+                           rows: t.rows.map { .init(name: $0.name, pos: $0.pos, values: pick($0.values)) },
+                           totals: t.totals.isEmpty ? [] : pick(t.totals))
+    }
+
+    private static func playerTables(_ root: [String: Any], order: [String], hockey: Bool) -> [PlayerTable] {
         let teams = ((root["boxscore"] as? [String: Any])?["players"] as? [[String: Any]]) ?? []
         var out: [PlayerTable] = []
         for team in order {
@@ -280,9 +295,11 @@ enum ESPN {
                 }
                 guard !rows.isEmpty else { continue }
                 let raw = s["text"] as? String ?? s["name"] as? String ?? s["type"] as? String ?? ""
-                let title = raw.isEmpty ? "Players" : raw.prefix(1).uppercased() + raw.dropFirst()
-                out.append(PlayerTable(team: team, title: title, labels: labels, rows: rows,
-                                       totals: ((s["totals"] as? [Any]) ?? []).compactMap { text($0) }))
+                let title = groupNames[raw] ?? (raw.isEmpty ? "Players" : raw.prefix(1).uppercased() + raw.dropFirst())
+                var table = PlayerTable(team: team, title: title, labels: labels, rows: rows,
+                                        totals: ((s["totals"] as? [Any]) ?? []).compactMap { text($0) })
+                if hockey { table = reorder(table, cols: raw == "goalies" ? goalieCols : skaterCols) }
+                out.append(table)
             }
         }
         return out

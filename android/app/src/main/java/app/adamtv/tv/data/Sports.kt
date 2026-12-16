@@ -221,7 +221,7 @@ object Espn {
         }
         val (info, win) = gameInfo(root)
         return BoxScore(periods, rows, lines, leaders(root, g.away.abbr, g.home.abbr),
-            playerTables(root, listOf(g.away.abbr, g.home.abbr)), info, win)
+            playerTables(root, listOf(g.away.abbr, g.home.abbr), league.sport == "Hockey"), info, win)
     }
 
     private fun JSONObject.abbr() = optJSONObject("team")?.optString("abbreviation").orEmpty()
@@ -251,7 +251,20 @@ object Espn {
     }
 
     /** Per-player box score tables, grouped as the feed groups them (skaters / goalies, passing / rushing …). */
-    private fun playerTables(root: JSONObject, order: List<String>): List<PlayerTable> {
+    /** Hockey tables have 20+ columns in an odd order (blocks first, goals tenth): keep the useful ones, most important first. */
+    private val skaterCols = listOf("G", "A", "+/-", "S", "TOI", "SHFT", "HT", "BS", "TK", "GV", "FO%", "PIM", "PPTOI", "SHTOI")
+    private val goalieCols = listOf("SA", "GA", "SV", "SV%", "TOI", "PIM", "ESSV", "PPSV", "SHSV")
+    private val groupNames = mapOf("forwards" to "Forwards", "defenses" to "Defence", "goalies" to "Goalies", "skaters" to "Skaters")
+
+    private fun reorder(t: PlayerTable, cols: List<String>): PlayerTable {
+        val idx = cols.map { t.labels.indexOf(it) }.filter { it >= 0 }
+        if (idx.isEmpty()) return t
+        fun pick(v: List<String>) = idx.map { v.getOrElse(it) { "" } }
+        return t.copy(labels = idx.map { t.labels[it] }, rows = t.rows.map { it.copy(values = pick(it.values)) },
+            totals = if (t.totals.isEmpty()) emptyList() else pick(t.totals))
+    }
+
+    private fun playerTables(root: JSONObject, order: List<String>, hockey: Boolean): List<PlayerTable> {
         val teams = root.optJSONObject("boxscore")?.optJSONArray("players").objects()
         val out = ArrayList<PlayerTable>()
         for (team in order) {
@@ -269,8 +282,9 @@ object Espn {
                 }
                 if (rows.isEmpty()) continue
                 val raw = s.optString("text").ifBlank { s.optString("name") }.ifBlank { s.optString("type") }
-                val title = if (raw.isBlank()) "Players" else raw.replaceFirstChar { it.uppercase() }
-                out.add(PlayerTable(team, title, labels, rows, s.optJSONArray("totals").strings()))
+                val title = groupNames[raw] ?: if (raw.isBlank()) "Players" else raw.replaceFirstChar { it.uppercase() }
+                val table = PlayerTable(team, title, labels, rows, s.optJSONArray("totals").strings())
+                out.add(if (hockey) reorder(table, if (raw == "goalies") goalieCols else skaterCols) else table)
             }
         }
         return out
