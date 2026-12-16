@@ -403,14 +403,24 @@ private fun VodPane() {
     Pane {
         item { Caption("Trending") }
         item {
-            T("A \"Trending in $region\" row at the top of Movies and Series shows what people there are watching right now, " +
-                "only titles your playlist has. The charts come from TMDB once a day and need your own free key: " +
+            T("Rows at the top of Movies and Series show what people in $region are watching right now (overall, on Netflix " +
+                "and on Prime Video), only titles your playlist has. The charts come from TMDB once a day and need your own free key: " +
                 "sign up at themoviedb.org, then open Settings > API and copy the API key.", size = 12.sp, color = C.dim, maxLines = 4)
         }
         item { ToggleRow("Show Trending row", Prefs.showTrending) { Prefs.showTrending = it } }
         item {
             ChoiceRow("Country", app.adamtv.tv.data.Trending.regions, Prefs.trendingRegion) {
                 Prefs.trendingRegion = it; app.adamtv.tv.data.Trending.reset()
+            }
+        }
+        item {
+            ToggleRow("Top on Netflix row", "netflix" in Prefs.trendingServices) {
+                Prefs.trendingServices = if (it) Prefs.trendingServices + "netflix" else Prefs.trendingServices - "netflix"
+            }
+        }
+        item {
+            ToggleRow("Top on Prime Video row", "prime" in Prefs.trendingServices) {
+                Prefs.trendingServices = if (it) Prefs.trendingServices + "prime" else Prefs.trendingServices - "prime"
             }
         }
         item { TextRow("TMDB key", Prefs.tmdbKey, "API key (or read access token)") { Prefs.tmdbKey = it; app.adamtv.tv.data.Trending.reset() } }

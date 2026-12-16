@@ -77,6 +77,8 @@ object Prefs {
     var showTrending by Pref("showTrending", true)
     var tmdbKey by Pref("tmdbKey", "")
     var trendingRegion by Pref("trendingRegion", "CA")
+    /** Extra rows per streaming service: netflix, prime. */
+    var trendingServices by Pref("trendingServices", setOf("netflix", "prime"))
 
     // Sports: leagues switched off are hidden and never downloaded.
     var sportsOff by Pref("sportsOff", emptySet<String>())

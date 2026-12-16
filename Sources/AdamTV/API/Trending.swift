@@ -39,14 +39,32 @@ final class Trending: ObservableObject {
         }
     }
 
-    @Published var movies: [TMDBTitle] = []
-    @Published var series: [TMDBTitle] = []
+    /// The rows: "top" (Trending in <country>), then one per streaming service.
+    static let lists = ["top", "netflix", "prime"]
+    /// TMDB watch-provider ids (Prime Video is 9 in some countries, 119 in others).
+    private static let providers = ["netflix": "8", "prime": "9%7C119"]
+
+    static func listTitle(_ list: String, region: String) -> String {
+        switch list {
+        case "netflix": return "Top on Netflix in " + regionName(region)
+        case "prime": return "Top on Prime Video in " + regionName(region)
+        default: return "Trending in " + regionName(region)
+        }
+    }
+
+    /// Rows switched on in Settings.
+    static func enabledLists() -> [String] {
+        lists.filter { $0 == "top" || AppSettings.shared.trendingServices.contains($0) }
+    }
+
+    /// Charts by "kind:list", e.g. "vod:netflix".
+    @Published var charts: [String: [TMDBTitle]] = [:]
     /// Last result, shown in Settings.
     @Published var status = ""
 
     private var running: Set<String> = []
 
-    /// Loads the chart for "vod" or "series": from disk if under a day old, else from TMDB.
+    /// Loads every enabled chart for "vod" or "series": from disk if under a day old, else from TMDB.
     func ensure(_ kind: String, force: Bool = false) async {
         let s = AppSettings.shared
         let key = s.tmdbKey.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -54,27 +72,28 @@ final class Trending: ObservableObject {
         guard s.showTrending, !key.isEmpty, !running.contains(kind) else { return }
         running.insert(kind)
         defer { running.remove(kind) }
-        let cacheKey = "tmdb-\(kind)-\(region)"
-        let cached = await DiskCache.shared.read(cacheKey, as: TrendingCache.self)
-        if let cached, list(kind).isEmpty { set(kind, cached.items) }
-        if !force, let cached, Date().timeIntervalSince(cached.fetched) < 86_400 { return }
-        do {
-            let items = try await Self.fetch(kind: kind, region: region, key: key)
-            if !items.isEmpty {
-                set(kind, items)
-                await DiskCache.shared.write(cacheKey, TrendingCache(region: region, fetched: Date(), items: items))
+        for list in Self.enabledLists() {
+            let id = kind + ":" + list
+            let cacheKey = "tmdb-\(kind)-\(list)-\(region)"
+            let cached = await DiskCache.shared.read(cacheKey, as: TrendingCache.self)
+            if let cached, charts[id]?.isEmpty ?? true { charts[id] = cached.items }
+            if !force, let cached, Date().timeIntervalSince(cached.fetched) < 86_400 { continue }
+            do {
+                let items = try await Self.fetch(kind: kind, list: list, region: region, key: key)
+                if !items.isEmpty {
+                    charts[id] = items
+                    await DiskCache.shared.write(cacheKey, TrendingCache(region: region, fetched: Date(), items: items))
+                }
+                status = "Updated " + Date().formatted(date: .omitted, time: .shortened)
+            } catch {
+                status = (error as? LocalizedError)?.errorDescription ?? "Couldn't reach TMDB."
+                if error is KeyRejected { break }
             }
-            status = "Updated " + Date().formatted(date: .omitted, time: .shortened)
-        } catch {
-            status = (error as? LocalizedError)?.errorDescription ?? "Couldn't reach TMDB."
         }
     }
 
     /// Drop the charts in memory (after the key or country changes) so the next load starts fresh.
-    func reset() { movies = []; series = []; status = "" }
-
-    private func list(_ kind: String) -> [TMDBTitle] { kind == "vod" ? movies : series }
-    private func set(_ kind: String, _ items: [TMDBTitle]) { if kind == "vod" { movies = items } else { series = items } }
+    func reset() { charts = [:]; status = "" }
 
     // MARK: TMDB
 
@@ -84,19 +103,35 @@ final class Trending: ObservableObject {
 
     /// Mixes several TMDB lists into one ranking. "Popular on streaming in <country>" counts most,
     /// then today's trending titles and the country's popular list.
-    nonisolated static func fetch(kind: String, region: String, key: String) async throws -> [TMDBTitle] {
+    nonisolated static func fetch(kind: String, list: String, region: String, key: String) async throws -> [TMDBTitle] {
         let t = kind == "vod" ? "movie" : "tv"
         // News, talk, reality and soaps crowd the TV charts but aren't what people browse for.
         let skipGenres: Set<Int> = [10763, 10764, 10766, 10767]
+        let tvSkip = t == "tv" ? "&without_genres=10763,10764,10766,10767" : ""
+        let sources: [(String, Int, Double)]
+        if let provider = providers[list] {
+            // Most popular titles on that service in the country right now.
+            let d = "discover/\(t)?watch_region=\(region)&with_watch_providers=\(provider)&with_watch_monetization_types=flatrate&sort_by=popularity.desc&include_adult=false" + tvSkip
+            sources = [(d, 1, 1.0), (d, 2, 1.0), (d, 3, 1.0)]
+        } else {
+            sources = topSources(t, region: region, tvSkip: tvSkip)
+        }
+        return try await rank(sources, key: key, skipGenres: skipGenres)
+    }
+
+    private nonisolated static func topSources(_ t: String, region: String, tvSkip: String) -> [(String, Int, Double)] {
         var discover = "discover/\(t)?watch_region=\(region)&with_watch_monetization_types=flatrate%7Cfree%7Cads%7Crent&sort_by=popularity.desc&include_adult=false"
-        if t == "tv" { discover += "&without_genres=10763,10764,10766,10767" }
+        discover += tvSkip
         var sources: [(String, Int, Double)] = [
             (discover, 1, 1.0), (discover, 2, 1.0), (discover, 3, 1.0),
             ("trending/\(t)/day", 1, 0.9), ("trending/\(t)/day", 2, 0.9),
             ("trending/\(t)/week", 1, 0.6),
         ]
         if t == "movie" { sources += [("movie/popular?region=\(region)", 1, 0.5), ("movie/now_playing?region=\(region)", 1, 0.3)] }
+        return sources
+    }
 
+    private nonisolated static func rank(_ sources: [(String, Int, Double)], key: String, skipGenres: Set<Int>) async throws -> [TMDBTitle] {
         var score: [Int: Double] = [:]
         var byId: [Int: TMDBTitle] = [:]
         var order: [Int] = []

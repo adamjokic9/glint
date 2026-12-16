@@ -63,6 +63,8 @@ final class AppSettings: ObservableObject {
     @Published var showTrending: Bool { didSet { d.set(showTrending, forKey: "showTrending") } }
     @Published var tmdbKey: String { didSet { d.set(tmdbKey, forKey: "tmdbKey") } }
     @Published var trendingRegion: String { didSet { d.set(trendingRegion, forKey: "trendingRegion") } }
+    /// Extra rows per streaming service: "netflix", "prime".
+    @Published var trendingServices: Set<String> { didSet { d.set(Array(trendingServices), forKey: "trendingServices") } }
 
     // MARK: Guide
     @Published var epgShiftHours: Double { didSet { d.set(epgShiftHours, forKey: "epgShiftHours") } }
@@ -148,6 +150,7 @@ final class AppSettings: ObservableObject {
         showTrending = d.object(forKey: "showTrending") as? Bool ?? true
         tmdbKey = d.string(forKey: "tmdbKey") ?? ""
         trendingRegion = d.string(forKey: "trendingRegion") ?? "CA"
+        trendingServices = Set(d.stringArray(forKey: "trendingServices") ?? ["netflix", "prime"])
     }
 
     // MARK: Parental helpers

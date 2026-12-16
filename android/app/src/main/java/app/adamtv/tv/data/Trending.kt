@@ -46,41 +46,55 @@ object Trending {
         else -> regions.firstOrNull { it.first == code }?.second ?: code
     }
 
-    val movies = mutableStateOf<List<TmdbTitle>>(emptyList())
-    val series = mutableStateOf<List<TmdbTitle>>(emptyList())
+    /** The rows: "top" (Trending in <country>), then one per streaming service. */
+    val lists = listOf("top", "netflix", "prime")
+    /** TMDB watch-provider ids (Prime Video is 9 in some countries, 119 in others). */
+    private val providers = mapOf("netflix" to "8", "prime" to "9|119")
+    fun listTitle(list: String, region: String = Prefs.trendingRegion) = when (list) {
+        "netflix" -> "Top on Netflix in ${regionName(region)}"
+        "prime" -> "Top on Prime Video in ${regionName(region)}"
+        else -> "Trending in ${regionName(region)}"
+    }
+    /** Rows switched on in Settings. */
+    fun enabledLists() = lists.filter { it == "top" || it in Prefs.trendingServices }
+
+    /** Charts by "kind:list", e.g. "vod:netflix". */
+    val charts = mutableStateOf<Map<String, List<TmdbTitle>>>(emptyMap())
     /** Last result shown in Settings: "" (never ran), a summary, or an error. */
     val status = mutableStateOf("")
 
     private const val DAY = 24 * 60 * 60 * 1000L
     private val lock = Mutex()
 
-    private fun state(kind: String) = if (kind == "vod") movies else series
-
-    /** Loads the chart for "vod" or "series": from disk if under a day old, else from TMDB. */
+    /** Loads every enabled chart for "vod" or "series": from disk if under a day old, else from TMDB. */
     suspend fun ensure(kind: String, force: Boolean = false): Unit = lock.withLock {
         val key = Prefs.tmdbKey.trim()
         val region = Prefs.trendingRegion
         if (key.isEmpty() || !Prefs.showTrending) return@withLock
-        val cacheKey = "tmdb-$kind-$region"
-        val cached = DiskCache.read<TrendingCache>(cacheKey)
-        if (cached != null && state(kind).value.isEmpty()) state(kind).value = cached.items
-        if (!force && cached != null && System.currentTimeMillis() - cached.fetched < DAY) return@withLock
-        try {
-            val items = fetch(kind, region, key)
-            if (items.isNotEmpty()) {
-                state(kind).value = items
-                DiskCache.write(cacheKey, TrendingCache(region, System.currentTimeMillis(), items))
+        for (list in enabledLists()) {
+            val id = "$kind:$list"
+            val cacheKey = "tmdb-$kind-$list-$region"
+            val cached = DiskCache.read<TrendingCache>(cacheKey)
+            if (cached != null && charts.value[id].isNullOrEmpty()) charts.value = charts.value + (id to cached.items)
+            if (!force && cached != null && System.currentTimeMillis() - cached.fetched < DAY) continue
+            try {
+                val items = fetch(kind, list, region, key)
+                if (items.isNotEmpty()) {
+                    charts.value = charts.value + (id to items)
+                    DiskCache.write(cacheKey, TrendingCache(region, System.currentTimeMillis(), items))
+                }
+                status.value = "Updated ${java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date())}"
+            } catch (e: Exception) {
+                status.value = e.message ?: "Couldn't reach TMDB."
+                if (e is TmdbException) break
             }
-            status.value = "Updated ${java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date())}"
-        } catch (e: Exception) {
-            status.value = e.message ?: "Couldn't reach TMDB."
         }
         Unit
     }
 
     /** Drop the charts in memory (after the key or country changes) so the next load starts fresh. */
     fun reset() {
-        movies.value = emptyList(); series.value = emptyList(); status.value = ""
+        charts.value = emptyMap(); status.value = ""
     }
 
     private class TmdbException(msg: String) : Exception(msg)
@@ -89,11 +103,17 @@ object Trending {
      * Mixes several TMDB lists into one ranking. "Popular on streaming in <country>" counts most,
      * then today's trending titles and the country's popular list.
      */
-    private suspend fun fetch(kind: String, region: String, key: String): List<TmdbTitle> = withContext(Dispatchers.IO) {
+    private suspend fun fetch(kind: String, list: String, region: String, key: String): List<TmdbTitle> = withContext(Dispatchers.IO) {
         val t = if (kind == "vod") "movie" else "tv"
         // News, talk, reality and soaps crowd the TV charts but aren't what people browse for.
         val skipGenres = setOf(10763, 10764, 10766, 10767)
-        val sources = buildList {
+        val provider = providers[list]
+        val sources = if (provider != null) {
+            // Most popular titles on that service in the country right now.
+            val d = "discover/$t?watch_region=$region&with_watch_providers=$provider&with_watch_monetization_types=flatrate" +
+                "&sort_by=popularity.desc&include_adult=false" + if (t == "tv") "&without_genres=10763,10764,10766,10767" else ""
+            listOf(Triple(d, 1, 1.0), Triple(d, 2, 1.0), Triple(d, 3, 1.0))
+        } else buildList {
             val discover = "discover/$t?watch_region=$region&with_watch_monetization_types=flatrate|free|ads|rent" +
                 "&sort_by=popularity.desc&include_adult=false" + if (t == "tv") "&without_genres=10763,10764,10766,10767" else ""
             add(Triple(discover, 1, 1.0)); add(Triple(discover, 2, 1.0)); add(Triple(discover, 3, 1.0))

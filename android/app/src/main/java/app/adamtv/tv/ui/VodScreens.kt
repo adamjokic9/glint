@@ -85,7 +85,7 @@ private fun <T> VodBrowser(
     onSort: (String) -> Unit,
     filter: (List<T>, String, String, Set<String>) -> List<T>,
     key: (T) -> String,
-    trending: List<T> = emptyList(),
+    trending: List<Pair<String, List<T>>> = emptyList(),
     poster: @Composable (T, rank: Int) -> Unit,
 ) {
     var category by rememberSaveable { mutableStateOf(ALL) }
@@ -126,16 +126,24 @@ private fun <T> VodBrowser(
                 store.error.value != null -> Centered(store.error.value!!)
                 list.isEmpty() -> Centered("Nothing here")
                 else -> LazyVerticalGrid(
-                    GridCells.Adaptive(132.dp), state = gridState,
+                    GridCells.Adaptive(POSTER_W), state = gridState,
                     horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(14.dp),
                     contentPadding = PaddingValues(4.dp),
                 ) {
                     // "Trending in Canada" on top of the full list (All, no search).
-                    val showRow = category == ALL && search.isBlank() && Prefs.showTrending &&
-                        (trending.isNotEmpty() || Prefs.tmdbKey.isBlank())
-                    val rowFocus = showRow && trending.isNotEmpty()
-                    if (showRow) item(key = "__trending", span = { GridItemSpan(maxLineSpan) }) {
-                        TrendingRow(trending, kindLabel, firstFr, key, poster)
+                    val rows = trending.filter { it.second.isNotEmpty() }
+                    val showRows = category == ALL && search.isBlank() && Prefs.showTrending
+                    val rowFocus = showRows && rows.isNotEmpty()
+                    if (showRows && rows.isEmpty() && Prefs.tmdbKey.isBlank()) item(key = "__trending", span = { GridItemSpan(maxLineSpan) }) {
+                        TrendingRow(Trending.listTitle("top"), emptyList(), null, key, poster)
+                    }
+                    if (rowFocus) rows.forEachIndexed { i, (title, row) ->
+                        item(key = "__trending$i", span = { GridItemSpan(maxLineSpan) }) {
+                            TrendingRow(title, row, if (i == 0) firstFr else null, key, poster)
+                        }
+                    }
+                    if (showRows && (rowFocus || Prefs.tmdbKey.isBlank())) item(key = "__all", span = { GridItemSpan(maxLineSpan) }) {
+                        T("All $kindLabel", Modifier.padding(top = 4.dp), size = 15.sp, weight = FontWeight.SemiBold, color = C.label)
                     }
                     items(list, key = key) { item ->
                         Box(if (!rowFocus && key(item) == key(list.first())) Modifier.focusRequester(firstFr) else Modifier) { poster(item, 0) }
@@ -154,12 +162,12 @@ private fun <T> VodBrowser(
 }
 
 @Composable
-private fun <T> TrendingRow(items: List<T>, kindLabel: String, firstFr: FocusRequester, key: (T) -> String, poster: @Composable (T, Int) -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
+private fun <T> TrendingRow(title: String, items: List<T>, firstFr: FocusRequester?, key: (T) -> String, poster: @Composable (T, Int) -> Unit) {
+    Column(Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.Bottom) {
-            T("Trending in ${Trending.regionName()}", size = 19.sp, weight = FontWeight.Bold)
+            T(title, size = 18.sp, weight = FontWeight.Bold)
             SpacerW(10.dp)
-            T(if (items.isEmpty()) "" else "Popular right now · ${items.size} you can watch", size = 12.sp, color = C.dim)
+            T(if (items.isEmpty()) "" else "${items.size} you can watch", size = 12.sp, color = C.dim)
         }
         SpacerH(8.dp)
         if (items.isEmpty()) {
@@ -168,31 +176,39 @@ private fun <T> TrendingRow(items: List<T>, kindLabel: String, firstFr: FocusReq
         } else {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)) {
                 itemsIndexed(items, key = { _, it -> "t-" + key(it) }) { i, item ->
-                    Box(Modifier.width(132.dp).then(if (i == 0) Modifier.focusRequester(firstFr) else Modifier)) { poster(item, i + 1) }
+                    Box(Modifier.width(POSTER_W).then(if (i == 0 && firstFr != null) Modifier.focusRequester(firstFr) else Modifier)) { poster(item, i + 1) }
                 }
             }
         }
-        SpacerH(10.dp)
-        T("All $kindLabel", size = 15.sp, weight = FontWeight.SemiBold, color = C.label)
     }
 }
 
-/** The provider's titles that are on TMDB's chart today, in chart order (hidden and locked groups left out). */
+/** Poster width on TV: five to six across next to the groups list. */
+private val POSTER_W = 108.dp
+
+/**
+ * The Trending rows (title + the provider's titles on that TMDB chart today, in chart order).
+ * Hidden and locked groups are left out.
+ */
 @Composable
 private fun <T> rememberTrending(
     kind: String, store: VodStore<T>,
     id: (T) -> String, tmdb: (T) -> String, name: (T) -> String, year: (T) -> Int, cat: (T) -> String,
-): List<T> {
+): List<Pair<String, List<T>>> {
     val items by store.items
-    val chart by if (kind == "vod") Trending.movies else Trending.series
+    val charts by Trending.charts
     val on = Prefs.showTrending
     val key = Prefs.tmdbKey
     val region = Prefs.trendingRegion
+    val services = Prefs.trendingServices
     val blocked = remember(store.categories.value, Prefs.hiddenCategories, Prefs.lockedCategories, Prefs.unlocked.value) { store.blockedIds() }
-    LaunchedEffect(on, key, region) { if (on && key.isNotBlank()) Trending.ensure(kind) }
-    return produceState(emptyList<T>(), items, chart, blocked, on) {
-        value = if (!on || chart.isEmpty()) emptyList() else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-            TitleMatch.match(chart, items, 40, id, tmdb, name, year) { cat(it) !in blocked }
+    LaunchedEffect(on, key, region, services) { if (on && key.isNotBlank()) Trending.ensure(kind) }
+    return produceState(emptyList<Pair<String, List<T>>>(), items, charts, blocked, on, services) {
+        value = if (!on) emptyList() else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            Trending.enabledLists().map { list ->
+                Trending.listTitle(list, region) to
+                    TitleMatch.match(charts["$kind:$list"].orEmpty(), items, 40, id, tmdb, name, year) { cat(it) !in blocked }
+            }
         }
     }.value
 }

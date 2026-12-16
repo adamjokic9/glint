@@ -213,7 +213,7 @@ private struct VODPane: View {
 
     var body: some View {
         let region = Trending.regionName(settings.trendingRegion)
-        SettingsCard(title: "Trending", footer: "A \"Trending in \(region)\" row at the top of Movies and Series shows what people there are watching right now, only titles your playlist has. The charts come from TMDB once a day and need your own free key: sign up at themoviedb.org, then open Settings > API and copy the API key.") {
+        SettingsCard(title: "Trending", footer: "Rows at the top of Movies and Series show what people in \(region) are watching right now (overall, on Netflix and on Prime Video), only titles your playlist has. The charts come from TMDB once a day and need your own free key: sign up at themoviedb.org, then open Settings > API and copy the API key.") {
             SettingRow(title: "Show Trending row") {
                 Toggle("", isOn: $settings.showTrending).labelsHidden().toggleStyle(.switch)
             }
@@ -223,6 +223,8 @@ private struct VODPane: View {
                 }
                 .labelsHidden().pickerStyle(.menu).fixedSize()
             }
+            SettingRow(title: "Top on Netflix row") { serviceToggle("netflix") }
+            SettingRow(title: "Top on Prime Video row") { serviceToggle("prime") }
             SettingRow(title: "TMDB key", detail: "API key or read access token") {
                 TextField("Paste your key", text: $key)
                     .textFieldStyle(.roundedBorder).frame(width: 260)
@@ -237,6 +239,13 @@ private struct VODPane: View {
             }
         }
         .onAppear { key = settings.tmdbKey }
+    }
+
+    private func serviceToggle(_ id: String) -> some View {
+        Toggle("", isOn: Binding(
+            get: { settings.trendingServices.contains(id) },
+            set: { on in if on { settings.trendingServices.insert(id) } else { settings.trendingServices.remove(id) } }
+        )).labelsHidden().toggleStyle(.switch)
     }
 
     private func save() {
