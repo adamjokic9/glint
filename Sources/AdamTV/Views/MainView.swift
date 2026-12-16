@@ -38,6 +38,8 @@ struct MainView: View {
     }()
 
     @State private var liveStartedFullScreen = false
+    /// Full screen (or Multiview) was opened from Sports: leaving it goes back to Sports.
+    @State private var returnToSports = false
 
     init(api: XtreamAPI) {
         self.api = api
@@ -115,15 +117,19 @@ struct MainView: View {
                 liveStartedFullScreen = AppWindow.isFullScreen
                 if section != .live { section = .live }
                 AppWindow.setFullScreen(true)
-            } else if !liveStartedFullScreen {
-                AppWindow.setFullScreen(false)
+            } else {
+                if !liveStartedFullScreen { AppWindow.setFullScreen(false) }
+                if returnToSports { returnToSports = false; section = .sports }
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification)) { _ in
             // Leaving full screen with the green button or Esc also brings back the normal layout.
             if live.fullScreen { liveStartedFullScreen = true; live.fullScreen = false }
         }
-        .onChange(of: section) { _, s in if s != .live && live.fullScreen { live.fullScreen = false } }
+        .onChange(of: section) { _, s in
+            if s != .live && live.fullScreen { live.fullScreen = false }
+            if s != .live && s != .sports { returnToSports = false }
+        }
         .onReceive(session.$account) { acc in live.maxConnections = Int(acc?.maxConnections ?? "") ?? 1 }
     }
 
@@ -149,6 +155,7 @@ struct MainView: View {
                 // Watch: straight to the game, full screen (next channel if it doesn't start).
                 // Switch to Live TV first, then go full screen once its player is on screen.
                 section = .live
+                returnToSports = true
                 live.playGame(ch, backups: backups)
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { live.fullScreen = true }
             }, onFind: { network in
@@ -158,6 +165,7 @@ struct MainView: View {
                 section = .live
             }) { chans in
                 // Multiview from Sports: the Live TV Guide opens these together.
+                returnToSports = true
                 live.pendingMulti = chans
                 section = .live
             }

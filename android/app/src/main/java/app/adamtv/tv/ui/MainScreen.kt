@@ -113,6 +113,8 @@ private fun MainScreen(account: Account) {
     // Watch from Sports: the channel being tried and the next ones if its stream doesn't start.
     var gameWatch by remember { mutableStateOf<Pair<String, List<Channel>>?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
+    // Full screen (or Multiview) opened from Sports: leaving it goes back to Sports.
+    var fromSports by remember { mutableStateOf(false) }
     // Extra Multiview screens chosen in Sports.
     var multiExtra by remember { mutableStateOf<List<Channel>>(emptyList()) }
     var guideFocusKey by remember { mutableIntStateOf(0) }
@@ -123,6 +125,11 @@ private fun MainScreen(account: Account) {
     var tabsFocused by remember { mutableStateOf(false) }
     val railFocus = remember { Section.entries.associateWith { FocusRequester() } }
     val groupEntry = remember { FocusRequester() }
+    fun backToSports() {
+        fromSports = false
+        section = Section.Sports
+        scope.launch { delay(180); runCatching { groupEntry.requestFocus() } }
+    }
 
     // Pick live playback back up after returning to the app.
     val owner = LocalLifecycleOwner.current
@@ -228,6 +235,7 @@ private fun MainScreen(account: Account) {
                     Section.Sports -> SportsScreen(live, onPlay = { ch, backups ->
                         // Watch: straight to the game, full screen.
                         gameWatch = ch.id to backups
+                        fromSports = true
                         live.play(ch)
                         section = Section.Live
                         fullscreen = live.list(LiveStore.ALL, "")
@@ -237,6 +245,7 @@ private fun MainScreen(account: Account) {
                         section = Section.Live
                     }) { chans ->
                         // Multiview from Sports: one screen per picked game.
+                        fromSports = true
                         live.play(chans[0])
                         section = Section.Live
                         fullscreen = live.list(LiveStore.ALL, "")
@@ -305,7 +314,8 @@ private fun MainScreen(account: Account) {
 
     fullscreen?.let { list ->
         if (multiview == null) LiveFullscreen(live, list, onMultiview = { multiExtra = emptyList(); multiview = live.current.value }) {
-            fullscreen = null; guideFocusKey++
+            fullscreen = null
+            if (fromSports) backToSports() else guideFocusKey++
         }
     }
     multiview?.let { first ->
@@ -314,7 +324,10 @@ private fun MainScreen(account: Account) {
             // "Full screen" on a screen: back to single full screen on that channel.
             onExit = { ch -> multiview = null; multiExtra = emptyList(); live.play(ch) },
             // Back: straight to the guide, previewing the channel you were listening to.
-            onHome = { ch -> multiview = null; multiExtra = emptyList(); fullscreen = null; live.play(ch); guideFocusKey++ },
+            onHome = { ch ->
+                multiview = null; multiExtra = emptyList(); fullscreen = null; live.play(ch)
+                if (fromSports) backToSports() else guideFocusKey++
+            },
             more = multiExtra,
         )
     }
