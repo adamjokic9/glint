@@ -74,10 +74,12 @@ fun SettingsScreen(
 ) {
     var section by rememberSaveable { mutableStateOf("playlists") }
     Row(Modifier.fillMaxSize().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-        Column(Modifier.width(220.dp).fillMaxHeight().card(radius = 20.dp).padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            T("Settings", Modifier.padding(start = 10.dp, top = 6.dp, bottom = 10.dp), size = 22.sp, weight = FontWeight.Bold)
-            for ((id, name) in sections) {
-                Focusable({ section = id }, Modifier.fillMaxWidth().height(40.dp), selected = section == id, radius = 10.dp,
+        // Scrolls (and follows the focus) so the last sections are never cut off at the bottom of the TV.
+        LazyColumn(Modifier.width(220.dp).fillMaxHeight().card(radius = 20.dp), contentPadding = PaddingValues(10.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            item { T("Settings", Modifier.padding(start = 10.dp, top = 6.dp, bottom = 8.dp), size = 22.sp, weight = FontWeight.Bold) }
+            for ((id, name) in sections) item(key = id) {
+                Focusable({ section = id }, Modifier.fillMaxWidth().height(36.dp), selected = section == id, radius = 10.dp,
                     onFocus = { if (it) section = id }) {
                     T(name, Modifier.padding(horizontal = 12.dp), size = 14.sp, weight = if (section == id) FontWeight.Bold else FontWeight.Medium)
                 }
