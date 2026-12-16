@@ -140,6 +140,7 @@ struct LiveGuideView: View {
                     RemoteImage(url: ch.logo, maxPixel: 80).frame(width: 40, height: 30)
                     if !ch.num.isEmpty {
                         Text(ch.num).font(.system(size: 12, weight: .bold).monospacedDigit()).foregroundStyle(Theme.textDim)
+                            .lineLimit(1).fixedSize()
                     }
                     Text(ch.name).font(.system(size: 14, weight: .semibold)).lineLimit(1)
                     Button { toast = library.toggleFavoriteWithMessage(ch) } label: {
@@ -182,9 +183,11 @@ struct LiveGuideView: View {
 
     private func header(_ list: [Channel]) -> some View {
         HStack(spacing: 12) {
-            Text("Live TV Guide").font(.system(size: 24, weight: .heavy)).tracking(-0.5)
+            // In a narrow window the title, date and search give way, never the buttons.
+            Text("Live TV Guide").font(.system(size: 24, weight: .heavy)).tracking(-0.5).lineLimit(1)
             Text(Self.day.string(from: windowStart)).foregroundStyle(Theme.textDim).font(.callout)
-            SearchField(placeholder: "Search channels", text: $store.search).frame(width: 260)
+                .lineLimit(1).layoutPriority(-1)
+            SearchField(placeholder: "Search channels", text: $store.search).frame(minWidth: 140, maxWidth: 260)
             Spacer(minLength: 8)
             HStack(spacing: 6) {
                 pill("Earlier") { windowStart -= 3600 }.keyboardShortcut(.leftArrow, modifiers: .command)
@@ -227,7 +230,8 @@ struct LiveGuideView: View {
 
     private func pill(_ title: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(title).font(.system(size: 12, weight: .semibold))
+            // Never squeezed: the labels used to break mid-word ("Earli-er") in narrow windows.
+            Text(title).font(.system(size: 12, weight: .semibold)).lineLimit(1).fixedSize()
                 .padding(.horizontal, 12).frame(height: 30).card(radius: 9)
         }
         .buttonStyle(.plain)
@@ -337,8 +341,10 @@ struct LiveGuideView: View {
         return HStack(spacing: 0) {
             HStack(spacing: 8) {
                 if settings.showNumbers, !ch.num.isEmpty {
+                    // One line whatever the length: 5-digit numbers used to wrap onto two lines.
                     Text(ch.num).font(.system(size: 11, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(Theme.textDim).frame(width: 34, alignment: .trailing)
+                        .lineLimit(1).fixedSize()
+                        .foregroundStyle(Theme.textDim).frame(minWidth: 40, alignment: .trailing)
                 }
                 RemoteImage(url: ch.logo, maxPixel: 80).frame(width: 34, height: 24)
                 Text(ch.name).lineLimit(1).font(.system(size: 12.5, weight: playing ? .bold : .medium))

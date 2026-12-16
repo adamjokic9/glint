@@ -1,7 +1,6 @@
 package app.adamtv.tv.data
 
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.coroutineScope
 
 /**
@@ -47,6 +46,9 @@ suspend fun LiveStore.isStreaming(ch: Channel): Boolean = kotlinx.coroutines.wit
  * four) and stops at the first one on the air. Channels found off the air move to the end.
  */
 suspend fun LiveStore.verifyStreams(matches: List<GameMatch>): List<GameMatch> {
+    // With a one-stream account the check takes the only connection, and the provider then refuses
+    // or delays the real stream (Watch got slow). Rely on the 15 s fallback instead.
+    if (maxConnections <= 1) return matches
     val out = matches.toMutableList()
     var checked = 0
     for (i in out.indices) {
@@ -71,6 +73,8 @@ private val noise = setOf("us", "usa", "ca", "uk", "hd", "fhd", "uhd", "sd", "4k
 private val wordSplit = Regex("[^\\p{L}\\p{N}]+")
 private fun compact(s: String) = s.lowercase().filter { it.isLetterOrDigit() }
 private fun words(s: String) = s.lowercase().split(wordSplit).filter { it.isNotEmpty() }
+/** Words of a channel name without country and quality tags ("US: NBC HD" -> [nbc]). */
+private fun cleanWords(s: String) = words(s).filter { it !in noise }
 private fun qualityRank(name: String): Int {
     val n = name.lowercase()
     return when { "fhd" in n || "1080" in n -> 3; "hd" in n -> 2; "4k" in n || "uhd" in n -> 1; else -> 0 }
@@ -99,8 +103,9 @@ private fun matchNames(game: SportsGame, cats: List<Category>, locked: Set<Strin
     }
     val found = LinkedHashMap<String, GameMatch>()
     val a = game.away.abbr.lowercase(); val h = game.home.abbr.lowercase()
-    val nets = game.networks.map(::compact).filter { it.length >= 2 }
-    val candidates = ArrayList<Pair<Channel, Int>>()
+    // Streaming-only services ("ESPN+", "Peacock") aren't TV channels: never a sure match.
+    val nets = game.networks.map { compact(it) to it.contains('+') }.filter { it.first.length >= 2 }
+    val netHits = ArrayList<Pair<Channel, Int>>(); val pkgHits = ArrayList<Pair<Channel, Int>>(); val bigHits = ArrayList<Pair<Channel, Int>>()
     for (ch in pool) {
         val c = compact(ch.name)
         val inPackage = ch.categoryId in packages
@@ -108,15 +113,22 @@ private fun matchNames(game: SportsGame, cats: List<Category>, locked: Set<Strin
         val bothTeams = (away.any { c.contains(it) } && home.any { c.contains(it) }) ||
             (inPackage && words(ch.name).let { w -> a in w && h in w })
         if (bothTeams) { found[ch.id] = GameMatch(ch, 90, null); continue }
-        val n = nets.firstOrNull { c.contains(it) }
+        // The network must start a word: "NBC 4 New York" is NBC, "CNBC" and "MSNBC" are not.
+        val cw = cleanWords(ch.name); val joined = cw.joinToString("")
+        val n = nets.firstOrNull { (k, _) -> cw.any { it.startsWith(k) } || joined.startsWith(k) }
         when {
-            inPackage -> candidates.add(ch to 40)
-            n != null -> candidates.add(ch to (if (words(ch.name).filter { it !in noise }.joinToString("") == n) 30 else 20))
-            sportsNetworks.any { c.contains(it) } -> candidates.add(ch to 0)
+            // The national network the game is listed on ("NBC", "US: NBC HD"): it's on there.
+            n != null && !n.second && joined == n.first -> found[ch.id] = GameMatch(ch, 95, null)
+            n != null -> netHits.add(ch to 20)
+            inPackage -> pkgHits.add(ch to 40)
+            sportsNetworks.any { c.contains(it) } -> bigHits.add(ch to 0)
         }
     }
+    // A big league package group used to fill all 60 guide checks, so the game's network was never
+    // looked at. Give each kind its own share.
+    val candidates = netHits.take(24) + pkgHits.take(28)
     return NameMatches(
-        found, candidates.sortedByDescending { it.second }.take(60),
+        found, candidates + bigHits.take(maxOf(0, 60 - candidates.size)),
         pool.withIndex().associate { it.value.id to it.index }, hits,
     )
 }
@@ -139,26 +151,37 @@ suspend fun LiveStore.findChannels(game: SportsGame): List<GameMatch> {
     // When to look in the guide: now for a game that's on, shortly after the start otherwise.
     val at = if (game.state == GameState.Live) System.currentTimeMillis()
         else maxOf(System.currentTimeMillis(), game.start + 10 * 60_000L)
+    fun use(ch: Channel, base: Int, list: List<Programme>?) {
+        if (list != null && ch.id !in nowNext) nowNext[ch.id] = list
+        val p = list?.firstOrNull { it.start <= at && it.end > at }
+        val n = p?.let { m.hits(it.title + " " + it.description) } ?: 0
+        val score = when (n) { 2 -> 100; 1 -> 70; else -> base }
+        if (score > (found[ch.id]?.score ?: 0)) found[ch.id] = GameMatch(ch, score, p?.title)
+    }
+    val lookups = ArrayList<Pair<Channel, Int>>()
+    for ((ch, base) in m.candidates) {
+        val cached = nowNext[ch.id]
+        if (cached != null && cached.any { it.start <= at && it.end > at }) use(ch, base, cached) else lookups.add(ch to base)
+    }
+    // Guide lookups: 12 at a time and at most 5 seconds in all (batches of 8 one after another
+    // made Watch take 10+ seconds). Results are used as they arrive.
+    val slots = kotlinx.coroutines.sync.Semaphore(12)
+    val results = java.util.concurrent.ConcurrentLinkedQueue<Triple<Channel, Int, List<Programme>?>>()
     runCatching {
-        coroutineScope {
-            for (batch in m.candidates.chunked(8)) {
-                batch.map { (ch, base) ->
-                    async {
-                        val cached = nowNext[ch.id]
-                        val list = if (cached != null && cached.any { it.start <= at && it.end > at }) cached
-                            else runCatching { api.shortEpg(ch.id, 4, Prefs.epgShiftHours.toDouble()) }.getOrNull()
-                        Triple(ch, base, list)
-                    }
-                }.awaitAll().forEach { (ch, base, list) ->
-                    if (list != null && ch.id !in nowNext) nowNext[ch.id] = list
-                    val p = list?.firstOrNull { it.start <= at && it.end > at }
-                    val n = p?.let { m.hits(it.title + " " + it.description) } ?: 0
-                    val score = when (n) { 2 -> 100; 1 -> 70; else -> base }
-                    if (score > 0) found[ch.id] = GameMatch(ch, score, p?.title)
+        kotlinx.coroutines.withTimeoutOrNull(5_000) {
+            coroutineScope {
+                for ((ch, base) in lookups) launch {
+                    slots.acquire()
+                    try { results.add(Triple(ch, base, runCatching { api.shortEpg(ch.id, 4, Prefs.epgShiftHours.toDouble()) }.getOrNull())) }
+                    finally { slots.release() }
                 }
             }
         }
     }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+    val done = HashSet<String>()
+    for ((ch, base, list) in results) { use(ch, base, list); done.add(ch.id) }
+    // Channels never looked up (time ran out) still count by name.
+    for ((ch, base) in lookups) if (ch.id !in done && base > 0 && ch.id !in found) found[ch.id] = GameMatch(ch, base, null)
 
     return found.values.sortedWith(
         compareByDescending<GameMatch> { it.score }

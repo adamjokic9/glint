@@ -426,6 +426,9 @@ struct SeriesDetail: View {
                     .padding(6).padding(.bottom, started ? 4 : 0)
                 if started { GradientBar(value: h?.progress ?? 0, height: 4) }
             }
+            // The progress bar takes all the width it's offered; pin the thumbnail's size so a
+            // part-watched episode doesn't push its title to the far right.
+            .frame(width: 160, height: 90)
             .overlay(alignment: .topTrailing) {
                 if done {
                     Image(systemName: "checkmark.circle.fill").font(.system(size: 16)).foregroundStyle(.white, .green).padding(6)

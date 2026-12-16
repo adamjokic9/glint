@@ -132,6 +132,12 @@ struct MainView: View {
             if s != .live && live.fullScreen { live.fullScreen = false }
             if s != .live && s != .sports { returnToSports = false }
         }
+        // Recent channels: every live channel played (guide, full screen, Sports, Home, Multiview).
+        .onChange(of: live.current?.id) { _, _ in
+            guard let ch = live.current else { return }
+            library.record(HistoryItem(kind: .live, streamId: ch.id, ext: "ts", title: ch.name,
+                                       subtitle: "Live TV", image: ch.logo))
+        }
         .onReceive(session.$account) { acc in live.maxConnections = Int(acc?.maxConnections ?? "") ?? 1 }
     }
 

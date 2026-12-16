@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -302,7 +303,7 @@ private fun GuideRow(
         ) {
             // One compact line per channel so more fit on screen.
             Row(Modifier.fillMaxSize().background(if (playing) Color.Transparent else C.surface).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (Prefs.showNumbers && ch.num.isNotBlank()) { T(ch.num, Modifier.width(28.dp), size = 11.sp, color = C.dim, weight = FontWeight.SemiBold) }
+                if (Prefs.showNumbers && ch.num.isNotBlank()) { T(ch.num, Modifier.widthIn(min = 28.dp), size = 11.sp, color = C.dim, weight = FontWeight.SemiBold) }
                 if (Prefs.showLogos) { RemoteImage(ch.logo, Modifier.size(24.dp), sizePx = 64); SpacerW(6.dp) }
                 Box(Modifier.weight(1f).clipToBounds()) { T(ch.name, marquee(focusedCell), size = 12.sp, weight = FontWeight.SemiBold) }
                 if (Library.isFavorite(ch.id)) { SpacerW(3.dp); Icon(Icons.Filled.Star, tint = C.warn, size = 10.dp) }
