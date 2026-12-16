@@ -425,6 +425,7 @@ private suspend fun focusWhenReady(fr: FocusRequester): Boolean {
     return false
 }
 
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 private fun GameList(
     sections: List<GameSection>, finding: String?, focused: String?, state: LazyListState, firstRow: FocusRequester,
