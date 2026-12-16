@@ -157,11 +157,16 @@ final class Updater: ObservableObject {
         let fm = FileManager.default
         let current = Bundle.main.bundleURL
         let translocated = current.path.contains("/AppTranslocation/")
-        if !translocated, fm.isWritableFile(atPath: current.deletingLastPathComponent().path) { return current }
+        // Desktop, Documents and Downloads are protected folders: writing there made macOS ask for
+        // folder access after every update. Updates go to Applications instead (checked by path
+        // first, so even looking doesn't touch the protected folder).
+        let home = fm.homeDirectoryForCurrentUser.path
+        let protected = ["Desktop", "Documents", "Downloads"].contains { current.path.hasPrefix(home + "/" + $0 + "/") }
+        if !translocated, !protected, fm.isWritableFile(atPath: current.deletingLastPathComponent().path) { return current }
         if fm.isWritableFile(atPath: "/Applications") { return URL(fileURLWithPath: "/Applications/AdamTV.app") }
-        let home = fm.homeDirectoryForCurrentUser.appendingPathComponent("Applications")
-        try? fm.createDirectory(at: home, withIntermediateDirectories: true)
-        return home.appendingPathComponent("AdamTV.app")
+        let apps = fm.homeDirectoryForCurrentUser.appendingPathComponent("Applications")
+        try? fm.createDirectory(at: apps, withIntermediateDirectories: true)
+        return apps.appendingPathComponent("AdamTV.app")
     }
 
     private func relaunch(replacingWith newApp: URL, version: String) throws {

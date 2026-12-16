@@ -54,6 +54,8 @@ jobs:
       - name: Build AdamTV.app
         env:
           BUILD: ${{ github.run_number }}
+          MAC_SIGN_P12_B64: ${{ secrets.MAC_SIGN_P12_B64 }}
+          MAC_SIGN_PASSWORD: ${{ secrets.MAC_SIGN_PASSWORD }}
         run: bash scripts/bundle.sh
 
       - name: Launch test
