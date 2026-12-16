@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Notifications
@@ -130,6 +131,10 @@ fun SportsScreen(
     var detail by remember { mutableStateOf<SportsGame?>(null) }
     var standings by remember { mutableStateOf<League?>(null) }
     var openingMulti by remember { mutableStateOf(false) }
+    /** Building a Multiview: OK on a game adds or removes it, and nothing plays until it's opened. */
+    var picking by remember { mutableStateOf(false) }
+    /** Games Multiview couldn't find a channel for (shown under the title). */
+    var multiNote by remember { mutableStateOf<String?>(null) }
     /** Game in the score bug (follows the focus in the list). */
     var focusId by remember { mutableStateOf<String?>(null) }
     val boxes = remember { mutableStateMapOf<String, BoxScore>() }
@@ -163,12 +168,17 @@ fun SportsScreen(
         openingMulti = true
         scope.launch {
             val chans = ArrayList<app.adamtv.tv.data.Channel>()
+            val missed = ArrayList<String>()
             for (g in Sports.multi.toList()) {
-                val m = runCatching { live.findChannels(g) }.getOrDefault(emptyList()).firstOrNull()
-                if (m != null && chans.none { it.id == m.channel.id }) chans.add(m.channel)
+                // Prefer a channel that is on the air now, like Watch does.
+                val found = runCatching { live.verifyStreams(live.findChannels(g)) }.getOrDefault(emptyList())
+                val m = found.firstOrNull { it.score >= 40 && it.streaming != false && chans.none { c -> c.id == it.channel.id } }
+                    ?: found.firstOrNull { chans.none { c -> c.id == it.channel.id } }
+                if (m != null) chans.add(m.channel) else missed.add(g.away.abbr + "–" + g.home.abbr)
             }
             openingMulti = false
-            if (chans.isNotEmpty()) { Sports.multi.clear(); onMultiview(chans) }
+            multiNote = if (missed.isEmpty()) null else "No channel found for " + missed.joinToString(", ")
+            if (chans.isNotEmpty()) { Sports.multi.clear(); picking = false; onMultiview(chans) }
         }
     }
 
@@ -228,7 +238,8 @@ fun SportsScreen(
                 onLeague = { selected = it; focusId = null },
                 onDay = { Sports.dayOffset.intValue = it; focusId = null; scope.launch { Sports.refreshDue() } },
                 onStandings = current?.takeIf { it.tsdb.isEmpty() }?.let { l -> { standings = l } },
-                multi = if (Sports.multi.isEmpty()) null else (if (openingMulti) "Finding channels…" else "Multiview (${Sports.multi.size})"),
+                picking = picking, picked = Sports.multi.size, openingMulti = openingMulti, note = multiNote,
+                onPickMode = { on -> picking = on; multiNote = null; if (!on) Sports.multi.clear() },
                 onMulti = { openMulti() },
                 onDown = { scope.launch { runCatching { listState.scrollToItem(0) }; focusWhenReady(firstRow) }; true },
             ) { scope.launch { Sports.refreshNow() } }
@@ -236,11 +247,16 @@ fun SportsScreen(
                 Box(Modifier.weight(1f).fillMaxHeight()) {
                     when {
                         leagues.isEmpty() -> Centered("All leagues are switched off. Turn some on in Settings > Sports.")
-                        sections.isNotEmpty() -> GameList(sections, finding, focusGame?.id, listState, firstRow,
+                        sections.isNotEmpty() -> GameList(sections, finding, focusGame?.id, picking, listState, firstRow,
                             onRestoreFailed = { runCatching { entry?.requestFocus() } },
                             onFocusGame = { focusId = it.id }) { g, hold ->
                             Sports.lastGame = g.league + "-" + g.id
-                            if (hold || g.state == GameState.Final) detail = g else watch(g, false)
+                            when {
+                                // Building a Multiview: OK only adds or removes the game; nothing plays yet.
+                                picking && !hold -> if (g.state != GameState.Final) Sports.toggleMulti(g)
+                                hold || g.state == GameState.Final -> detail = g
+                                else -> watch(g, false)
+                            }
                         }
                         selected == FAV -> Centered(if (Prefs.sportsFavorites.isEmpty()) "No teams yet. Hold OK on a game and star your teams."
                             else "Your teams don't play ${dayWord(day)}")
@@ -340,7 +356,8 @@ private fun StripLine(t: SportsTeam, o: SportsTeam, g: SportsGame, star: Boolean
 @Composable
 private fun Header(
     league: League?, favs: Boolean, leagues: List<League>, selected: String, day: Int, games: List<SportsGame>,
-    onLeague: (String) -> Unit, onDay: (Int) -> Unit, onStandings: (() -> Unit)?, multi: String?, onMulti: () -> Unit,
+    onLeague: (String) -> Unit, onDay: (Int) -> Unit, onStandings: (() -> Unit)?,
+    picking: Boolean, picked: Int, openingMulti: Boolean, note: String?, onPickMode: (Boolean) -> Unit, onMulti: () -> Unit,
     onDown: () -> Boolean, onRefresh: () -> Unit,
 ) {
     val h24 = Fmt.is24()
@@ -354,7 +371,11 @@ private fun Header(
     Row(Modifier.fillMaxWidth().padding(top = 9.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.widthIn(max = 150.dp)) {
             T(league?.name ?: if (favs) "My teams" else "Scores", size = 19.sp, weight = FontWeight.Bold)
-            T(parts.joinToString(" · "), size = 9.sp, color = C.dim)
+            when {
+                note != null -> T(note, size = 9.sp, color = Gold)
+                picking -> T("OK adds a game · $picked of 4 picked", size = 9.sp, weight = FontWeight.SemiBold, color = C.cyan)
+                else -> T(parts.joinToString(" · "), size = 9.sp, color = C.dim)
+            }
         }
         SpacerW(10.dp)
         // League tabs: resting on one shows its games, like the groups elsewhere; ▼ goes to the first game.
@@ -386,9 +407,18 @@ private fun Header(
             }
         }
         SpacerW(8.dp)
-        if (multi != null) { DayPill(multi, true, onMulti); SpacerW(5.dp) }
-        if (onStandings != null) { DayPill("Standings", false, onStandings); SpacerW(5.dp) }
-        for (d in DAYS) {
+        if (picking) {
+            // While picking, the days make way for Open / Cancel.
+            DayPill(if (openingMulti) "Finding channels…" else "Open Multiview ($picked)", picked >= 2) { if (picked >= 2) onMulti() }
+            SpacerW(5.dp)
+            DayPill("Cancel", false) { onPickMode(false) }
+            SpacerW(5.dp)
+        } else {
+            DayPill(if (picked > 0) "Multiview ($picked)" else "Multiview", picked > 0) { onPickMode(true) }
+            SpacerW(5.dp)
+            if (onStandings != null) { DayPill("Standings", false, onStandings); SpacerW(5.dp) }
+        }
+        if (!picking) for (d in DAYS) {
             val label = when (d) {
                 0 -> "Today"; 1 -> "Tmrw"; -1 -> "Yest"
                 else -> SimpleDateFormat("EEE", Locale.getDefault()).format(Date(Sports.dayMillis(d)))
@@ -428,7 +458,7 @@ private suspend fun focusWhenReady(fr: FocusRequester): Boolean {
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 private fun GameList(
-    sections: List<GameSection>, finding: String?, focused: String?, state: LazyListState, firstRow: FocusRequester,
+    sections: List<GameSection>, finding: String?, focused: String?, picking: Boolean, state: LazyListState, firstRow: FocusRequester,
     onRestoreFailed: () -> Unit, onFocusGame: (SportsGame) -> Unit, onPick: (SportsGame, Boolean) -> Unit,
 ) {
     val firstKey = sections.firstOrNull()?.let { s -> s.games.firstOrNull()?.let { s.id + "-" + it.id } }
@@ -473,7 +503,7 @@ private fun GameList(
                     .then(if (key == firstKey) Modifier.focusRequester(firstRow) else Modifier)
                     .then(if (g.league + "-" + g.id == Sports.lastGame) Modifier.focusRequester(back) else Modifier)
                 GameRow(g, g.id == focused, finding == g.id, Sports.isFavorite(g), Sports.multi.any { it.id == g.id },
-                    Sports.hasReminder(g), h24, fr, onFocus = { onFocusGame(g) }, onLongClick = { onPick(g, true) }) { onPick(g, false) }
+                    Sports.hasReminder(g), h24, picking, fr, onFocus = { onFocusGame(g) }, onLongClick = { onPick(g, true) }) { onPick(g, false) }
             }
         }
     }
@@ -482,7 +512,7 @@ private fun GameList(
 @Composable
 private fun GameRow(
     g: SportsGame, selected: Boolean, finding: Boolean, favorite: Boolean, inMulti: Boolean, reminder: Boolean, h24: Boolean,
-    modifier: Modifier, onFocus: () -> Unit, onLongClick: () -> Unit, onClick: () -> Unit,
+    picking: Boolean, modifier: Modifier, onFocus: () -> Unit, onLongClick: () -> Unit, onClick: () -> Unit,
 ) {
     Focusable(onClick, Modifier.fillMaxWidth().height(52.dp).then(modifier), radius = 14.dp, focusScale = 1.015f,
         onLongClick = onLongClick, onFocus = { if (it) onFocus() }) { f ->
@@ -507,11 +537,14 @@ private fun GameRow(
             }
             SpacerW(8.dp)
             val (label, icon) = when {
+                picking && g.state == GameState.Final -> "Over" to Icons.Filled.ViewList
+                picking && inMulti -> "Added" to Icons.Filled.CheckCircle
+                picking -> "Add" to Icons.Filled.GridView
                 finding -> "Finding…" to Icons.Filled.PlayArrow
                 g.state == GameState.Final -> "Stats" to Icons.Filled.ViewList
                 else -> "Watch" to Icons.Filled.PlayArrow
             }
-            val solid = f || selected
+            val solid = if (picking) inMulti || f else f || selected
             Row(Modifier.width(72.dp).height(26.dp).clip(RoundedCornerShape(9.dp))
                 .background(if (solid && g.state != GameState.Final) C.text else C.text.copy(alpha = 0.1f)),
                 horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {

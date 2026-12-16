@@ -31,6 +31,10 @@ struct SportsView: View {
     /// Box scores for the score bug, by game id.
     @State private var boxes: [String: BoxScore] = [:]
     @FocusState private var listFocused: Bool
+    /// Building a Multiview: clicking a game adds or removes it, and nothing plays until it's opened.
+    @State private var picking = false
+    /// Games Multiview couldn't find a channel for.
+    @State private var multiNote: String?
 
     struct GameChoice: Identifiable {
         let game: SportsGame
@@ -64,7 +68,7 @@ struct SportsView: View {
                 HStack(alignment: .top, spacing: 16) {
                     VStack(spacing: 8) {
                         content(showInfo: w - bugW >= 820, showRecords: w - bugW >= 640)
-                        if !store.multi.isEmpty { multiBar }
+                        if picking || !store.multi.isEmpty { multiBar }
                     }
                     .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
                     if let g = focusGame {
@@ -229,12 +233,19 @@ struct SportsView: View {
         openingMulti = true
         Task {
             var chans: [Channel] = []
+            var missed: [String] = []
             for g in store.multi {
-                if let m = await live.findChannels(for: g).first, !chans.contains(m.channel) { chans.append(m.channel) }
+                // Prefer a channel that is on the air now, like Watch does.
+                let all = await live.findChannels(for: g)
+                let found = await live.verifyStreams(all).filter { !chans.contains($0.channel) }
+                if let m = found.first(where: { $0.score >= 40 && $0.streaming != false }) ?? found.first { chans.append(m.channel) }
+                else { missed.append("\(g.away.abbr)–\(g.home.abbr)") }
             }
             openingMulti = false
+            multiNote = missed.isEmpty ? nil : "No channel found for " + missed.joined(separator: ", ")
             if chans.isEmpty { return }
             store.multi = []
+            picking = false
             onMultiview(chans)
         }
     }
@@ -242,10 +253,16 @@ struct SportsView: View {
     private var multiBar: some View {
         HStack(spacing: 10) {
             Image(systemName: "rectangle.split.2x2").foregroundStyle(Theme.accent)
-            Text("Multiview: " + store.multi.map { "\($0.away.abbr)–\($0.home.abbr)" }.joined(separator: ", "))
-                .font(.system(size: 12.5, weight: .semibold)).lineLimit(1)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(store.multi.isEmpty ? "Pick 2 to 4 games for Multiview"
+                     : "Multiview: " + store.multi.map { "\($0.away.abbr)–\($0.home.abbr)" }.joined(separator: ", "))
+                    .font(.system(size: 12.5, weight: .semibold)).lineLimit(1)
+                Text(multiNote ?? (picking ? "Click games to add or remove them. Nothing plays until you open it." : "Click Multiview above to add more."))
+                    .font(.system(size: 10.5)).foregroundStyle(multiNote == nil ? Theme.textDim : Color.yellow).lineLimit(1)
+            }
             Spacer(minLength: 6)
-            Button("Clear") { store.multi = [] }.buttonStyle(.plain).foregroundStyle(Theme.textDim)
+            Button(picking ? "Cancel" : "Clear") { store.multi = []; picking = false; multiNote = nil }
+                .buttonStyle(.plain).foregroundStyle(Theme.textDim)
             Button { openMulti() } label: {
                 HStack(spacing: 6) {
                     if openingMulti { ProgressView().controlSize(.mini) }
@@ -256,6 +273,8 @@ struct SportsView: View {
                 .background(Theme.text, in: RoundedRectangle(cornerRadius: 10))
             }
             .buttonStyle(.plain)
+            .disabled(store.multi.count < 2 || openingMulti)
+            .opacity(store.multi.count < 2 ? 0.45 : 1)
         }
         .padding(.leading, 14).padding(.trailing, 8).padding(.vertical, 7)
         .glass(radius: 16)
@@ -293,6 +312,14 @@ struct SportsView: View {
             leagueTabs.frame(minWidth: 120)
             Spacer(minLength: 0)
             if fullDays { dayStrip } else { dayStepper }
+            Button { picking.toggle(); multiNote = nil; if !picking { store.multi = [] } } label: {
+                Label(w >= 1000 ? "Multiview" : "", systemImage: "rectangle.split.2x2").labelStyle(.titleAndIcon)
+                    .font(.system(size: 12, weight: .bold)).padding(.horizontal, 11).frame(height: 32)
+                    .foregroundStyle(picking ? Theme.background : Theme.text)
+                    .background(picking ? Theme.text : .clear, in: RoundedRectangle(cornerRadius: 11))
+                    .glass(radius: 11)
+            }
+            .buttonStyle(.plain).help(picking ? "Stop picking games" : "Pick games for Multiview without playing them")
             if let current, current.tsdb.isEmpty {
                 Button { standings = current } label: {
                     Label(w >= 1000 ? "Standings" : "", systemImage: "list.number").labelStyle(.titleAndIcon)
@@ -413,7 +440,11 @@ struct SportsView: View {
                                 GameRow(game: g, selected: g.id == focusGame?.id, showInfo: showInfo, showRecords: showRecords,
                                         finding: finding == g.id, favorite: store.isFavorite(g),
                                         inMulti: store.multi.contains { $0.id == g.id }, reminder: store.hasReminder(g),
-                                        onSelect: { focusId = g.id; listFocused = true },
+                                        picking: picking,
+                                        onSelect: {
+                                            focusId = g.id; listFocused = true
+                                            if picking, g.state != .final { toggleMulti(g) }
+                                        },
                                         onStats: { detail = g }, onMulti: { toggleMulti(g) },
                                         onRemind: { store.toggleReminder(g) }) { choose in watch(g, choose: choose) }
                                     .id(s.id + ":" + g.id)
@@ -434,7 +465,10 @@ struct SportsView: View {
                     }
                 }
                 .onKeyPress(.return) {
-                    if let g = focusGame { if g.state == .final { detail = g } else { watch(g, choose: false) } }
+                    if let g = focusGame {
+                        if picking { if g.state != .final { toggleMulti(g) } }
+                        else if g.state == .final { detail = g } else { watch(g, choose: false) }
+                    }
                     return .handled
                 }
                 .onChange(of: focusId) { _, id in
@@ -602,6 +636,8 @@ struct GameRow: View {
     var favorite = false
     var inMulti = false
     var reminder = false
+    /// Picking games for Multiview: the button adds or removes instead of playing.
+    var picking = false
     var onSelect: () -> Void
     var onStats: () -> Void
     var onMulti: () -> Void
@@ -691,7 +727,20 @@ struct GameRow: View {
                 }
                 .buttonStyle(.plain).help(reminder ? "Remove reminder" : "Remind me when it starts")
             }
-            if game.state == .final {
+            if picking {
+                Button { if game.state != .final { onMulti() } } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: inMulti ? "checkmark.circle.fill" : (game.state == .final ? "minus" : "plus")).font(.system(size: 10, weight: .bold))
+                        Text(game.state == .final ? "Over" : (inMulti ? "Added" : "Add"))
+                    }
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(inMulti ? Theme.background : Theme.text.opacity(game.state == .final ? 0.5 : 1))
+                    .frame(width: 92, height: 30)
+                    .background(inMulti ? AnyShapeStyle(Theme.text) : AnyShapeStyle(Theme.text.opacity(0.12)), in: RoundedRectangle(cornerRadius: 10))
+                }
+                .buttonStyle(.plain)
+                .disabled(game.state == .final)
+            } else if game.state == .final {
                 Button(action: onStats) {
                     Text("Stats").font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.text.opacity(0.8))
                         .frame(width: 92, height: 30).glass(radius: 10)
