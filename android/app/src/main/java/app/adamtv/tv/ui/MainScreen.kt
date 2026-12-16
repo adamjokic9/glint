@@ -75,6 +75,8 @@ import kotlinx.coroutines.launch
 
 /** Width of the retracted left menu. */
 private val RAIL_SLIM = 48.dp
+/** Width of the open left menu. */
+private val RAIL_WIDE = 176.dp
 
 enum class Section(val label: String, val icon: ImageVector, val pref: String) {
     // Sports first (Adam's choice): the quickest thing to reach when the app opens.
@@ -219,8 +221,9 @@ private fun MainScreen(account: Account) {
 
     GlowBackground {
         Box(Modifier.fillMaxSize()) {
-          // Content sits right of the slim rail; the rail opens over it only while it has focus.
-          Column(Modifier.fillMaxSize().padding(start = RAIL_SLIM)) {
+          // Content sits right of the rail and moves over while the menu is open, so nothing is covered.
+          val railW by androidx.compose.animation.core.animateDpAsState(if (tabsFocused) RAIL_WIDE else RAIL_SLIM, label = "rail")
+          Column(Modifier.fillMaxSize().padding(start = railW)) {
             Updater.available.value?.let { u -> UpdateBanner(u.version) { Updater.start(ctx, u) } }
             Box(Modifier.weight(1f)) {
                 androidx.compose.runtime.CompositionLocalProvider(LocalGroupEntry provides groupEntry) {
@@ -260,7 +263,6 @@ private fun MainScreen(account: Account) {
           }
           // Low-profile menu on the left: icons only, opening with labels while focused and
           // retracting again as soon as you move into a section (picking a group, a movie...).
-          val railW by androidx.compose.animation.core.animateDpAsState(if (tabsFocused) 176.dp else RAIL_SLIM, label = "rail")
           Column(
               Modifier.width(railW).fillMaxHeight()
                   .background(if (tabsFocused) Brush.horizontalGradient(listOf(C.bg, C.bg.copy(alpha = 0.97f)))
