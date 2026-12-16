@@ -129,8 +129,17 @@ class LiveStore(val api: XtreamApi, private val scope: CoroutineScope) {
         }
     }
 
-    /** Schedules for the guide grid, loaded as rows come into view. */
-    val schedules = mutableStateMapOf<String, List<Programme>>()
+    /**
+     * Schedules for the guide grid, loaded as rows come into view. One state per channel: a guide
+     * row reads only its own, so a schedule arriving redraws that row alone. (With one shared map,
+     * every schedule that arrived while scrolling redrew every visible row.)
+     */
+    private val scheduleStates = java.util.concurrent.ConcurrentHashMap<String, androidx.compose.runtime.MutableState<List<Programme>?>>()
+    private fun scheduleState(id: String) = scheduleStates.getOrPut(id) { mutableStateOf(null) }
+    fun schedule(id: String): List<Programme>? = scheduleState(id).value
+    /** Last measured response time per channel, one state each for the same reason. */
+    private val probeStates = java.util.concurrent.ConcurrentHashMap<String, androidx.compose.runtime.MutableState<Long?>>()
+    fun probe(id: String): Long? = probeStates.getOrPut(id) { mutableStateOf(null) }.value
     private val schedInFlight = HashSet<String>()
     /** Channels whose full schedule has been asked for (so it isn't asked for again). */
     private val fullTried = HashSet<String>()
@@ -147,7 +156,7 @@ class LiveStore(val api: XtreamApi, private val scope: CoroutineScope) {
      * It's only fetched now when you move the guide past what the short one covers.
      */
     suspend fun loadSchedule(ch: Channel, start: Long, end: Long) {
-        val have = schedules[ch.id]
+        val have = scheduleStates[ch.id]?.value
         if (have != null && (covers(have, start, end) || ch.id in fullTried)) return
         if (!schedInFlight.add(ch.id)) return
         try {
@@ -164,7 +173,7 @@ class LiveStore(val api: XtreamApi, private val scope: CoroutineScope) {
                 fullTried.add(ch.id)
                 if (!full.isNullOrEmpty()) list = full
             }
-            schedules[ch.id] = list ?: emptyList()
+            scheduleState(ch.id).value = list ?: emptyList()
         } finally { schedInFlight.remove(ch.id) }
     }
 
@@ -177,7 +186,8 @@ class LiveStore(val api: XtreamApi, private val scope: CoroutineScope) {
 
     /** Throws away guide data so it's fetched fresh (automatic EPG update, time shift change). */
     fun refreshEpg() {
-        nowNext.clear(); schedules.clear(); fullTried.clear()
+        nowNext.clear(); fullTried.clear()
+        scheduleStates.values.forEach { it.value = null }
         current.value?.let { loadEpg(it) }
     }
 
@@ -227,6 +237,7 @@ class LiveStore(val api: XtreamApi, private val scope: CoroutineScope) {
     private suspend fun probe(ch: Channel) {
         val ms = api.probe(ch)
         probes[ch.id] = ms ?: -1
+        probeStates.getOrPut(ch.id) { mutableStateOf(null) }.value = ms ?: -1
         probeDates[ch.id] = System.currentTimeMillis()
     }
 }

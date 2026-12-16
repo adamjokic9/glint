@@ -306,7 +306,7 @@ private fun LiveInfoBar(
         // Top right: stream quality, ping, clock.
         Row(Modifier.align(Alignment.TopEnd).padding(top = 14.dp, end = 22.dp), verticalAlignment = Alignment.CenterVertically) {
             q?.let { T(it, Modifier.clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.45f)).padding(horizontal = 10.dp, vertical = 4.dp), size = 11.sp) }
-            store.probes[ch.id]?.let { ms ->
+            store.probe(ch.id)?.let { ms ->
                 SpacerW(8.dp)
                 T("● ${if (ms < 0) "no reply" else "$ms ms"}", Modifier.clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.45f)).padding(horizontal = 8.dp, vertical = 4.dp),
                     size = 11.sp, color = pingColor(ms))
