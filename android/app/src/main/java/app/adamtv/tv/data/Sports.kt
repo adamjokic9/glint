@@ -29,7 +29,7 @@ import java.util.TimeZone
 data class League(val id: String, val name: String, val short: String, val sport: String, val path: String, val tsdb: String = "") {
     /** Words that identify this league's package groups in a playlist ("NHL Center Ice", "NBA League Pass"). */
     val packageKeys: List<String> get() = when (id) {
-        "ncaab", "ncaaf" -> listOf("ncaa", "college")
+        "ncaab", "ncaaf", "ncaah" -> listOf("ncaa", "college")
         "epl" -> listOf("premierleague", "epl")
         "ucl" -> listOf("championsleague", "ucl")
         "uel" -> listOf("europaleague", "uel")
@@ -55,6 +55,7 @@ val Leagues = listOf(
     League("qmjhl", "QMJHL", "QMJHL", "Hockey", "", tsdb = "5161"),
     League("ncaab", "College Basketball", "NCAAB", "Basketball", "basketball/mens-college-basketball"),
     League("ncaaf", "College Football", "NCAAF", "Football", "football/college-football"),
+    League("ncaah", "College Hockey", "NCAAH", "Hockey", "hockey/mens-college-hockey"),
     League("wnba", "WNBA", "WNBA", "Basketball", "basketball/wnba"),
     League("mls", "MLS", "MLS", "Soccer", "soccer/usa.1"),
     League("epl", "Premier League", "EPL", "Soccer", "soccer/eng.1"),

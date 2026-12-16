@@ -1,0 +1,26 @@
+name: Branch test (temporary, remove before merging)
+on:
+  push:
+    branches: ['claude/project-thread-dty4hl']
+  workflow_dispatch:
+jobs:
+  feeds:
+    runs-on: ubuntu-latest
+    steps:
+      - name: College hockey (ESPN)
+        continue-on-error: true
+        run: |
+          for d in $(date +%Y%m%d) $(date -d '+1 day' +%Y%m%d) 20261212 20261213; do
+            curl -sf "https://site.api.espn.com/apis/site/v2/sports/hockey/mens-college-hockey/scoreboard?dates=$d&limit=200" -o s.json && \
+            python3 -c "import json;d=json.load(open('s.json'));e=d.get('events',[]);print('$d',len(e),'events', d.get('leagues',[{}])[0].get('name'), [l.get('href') for l in d.get('leagues',[{}])[0].get('logos',[])][:2]);[print(' ',x['name'],x['status']['type']['name'],[c.get('broadcasts') for c in x['competitions']][0]) for x in e[:4]]"
+          done
+          EV=$(python3 -c "import json;e=json.load(open('s.json'))['events'];print(e[0]['id'] if e else '')")
+          [ -n "$EV" ] && curl -sf "https://site.api.espn.com/apis/site/v2/sports/hockey/mens-college-hockey/summary?event=$EV" -o sum.json && python3 -c "import json;d=json.load(open('sum.json'));print('summary keys',list(d.keys()));print([s.get('label') for s in d.get('boxscore',{}).get('teams',[{}])[0].get('statistics',[])][:12])"
+          curl -s -o st.json -w "standings HTTP %{http_code}\n" "https://site.api.espn.com/apis/v2/sports/hockey/mens-college-hockey/standings"; head -c 400 st.json; echo
+      - name: Horse racing sources
+        continue-on-error: true
+        run: |
+          echo "--- TheSportsDB sports list"; curl -s "https://www.thesportsdb.com/api/v1/json/123/all_sports.php" | python3 -c "import json,sys;print([s['strSport'] for s in json.load(sys.stdin)['sports']])"
+          echo "--- TheSportsDB horse leagues"; curl -s "https://www.thesportsdb.com/api/v1/json/123/search_all_leagues.php?s=Horse%20Racing" | head -c 1500; echo
+          echo "--- TheSportsDB horse events today"; curl -s "https://www.thesportsdb.com/api/v1/json/123/eventsday.php?d=$(date +%Y-%m-%d)&s=Horse_Racing" | head -c 1500; echo
+          echo "--- ESPN racing"; for p in racing/horse horse-racing/horse-racing; do curl -s -o /dev/null -w "$p %{http_code}\n" "https://site.api.espn.com/apis/site/v2/sports/$p/scoreboard"; done
