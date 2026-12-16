@@ -43,6 +43,32 @@ object PlayerHost {
     private var isLive = false
     private var retries = 0
 
+    /** Frame rate measured from frame timestamps, for streams that don't declare one (most live TS). */
+    private var measuredFps = 0f
+    private val frameTimes = LongArray(48)
+    @Volatile private var frameCount = 0
+    private val frameListener = androidx.media3.exoplayer.video.VideoFrameMetadataListener { presentationTimeUs, _, _, _ ->
+        // Runs on the playback thread, once per rendered frame: only collects a few, then stops.
+        if (frameCount < frameTimes.size) {
+            frameTimes[frameCount++] = presentationTimeUs
+            if (frameCount == frameTimes.size) {
+                val rate = rateFrom(frameTimes.copyOf())
+                main.post { if (rate > 0) { measuredFps = rate; updateQuality() } }
+            }
+        }
+    }
+
+    /** Median frame spacing, then the mean of the spacings near it (ignores jumps and drops). */
+    private fun rateFrom(t: LongArray): Float {
+        val d = (1 until t.size).map { t[it] - t[it - 1] }.filter { it in 4_000..100_000 }.sorted()
+        if (d.size < 10) return 0f
+        val med = d[d.size / 2].toDouble()
+        val near = d.filter { kotlin.math.abs(it - med) < med * 0.15 }
+        return (1_000_000.0 / near.average()).toFloat()
+    }
+
+    private fun resetFrameRate() { frameCount = 0; measuredFps = 0f; RefreshRate.onFrameRate(0f) }
+
     fun init(ctx: Context) { appContext = ctx.applicationContext }
 
     val player: ExoPlayer get() = _player ?: build().also { _player = it }
@@ -83,6 +109,7 @@ object PlayerHost {
 
     private fun build(): ExoPlayer {
         val p = newPlayer()
+        p.setVideoFrameMetadataListener(frameListener)
         p.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) { playing.value = isPlaying; if (isPlaying) retries = 0 }
             override fun onPlaybackStateChanged(state: Int) {
@@ -122,8 +149,10 @@ object PlayerHost {
     private fun updateQuality() {
         val f = _player?.videoFormat ?: return
         if (f.height <= 0) return
-        val fps = if (f.frameRate > 0) " · ${Math.round(f.frameRate)}fps" else ""
+        val rate = if (f.frameRate > 0) f.frameRate else measuredFps
+        val fps = if (rate > 0) " · ${Math.round(rate)}fps" else ""
         quality.value = "${f.height}p$fps"
+        RefreshRate.onFrameRate(rate)
     }
 
     fun item(url: String, live: Boolean): MediaItem {
@@ -139,6 +168,7 @@ object PlayerHost {
         // A retry still pending for the previous stream would restart this one a moment later.
         main.removeCallbacksAndMessages(null)
         error.value = null; quality.value = null
+        resetFrameRate()
         currentUrl.value = url
         val p = player
         p.setMediaItem(item(url, live), startMs)
@@ -168,6 +198,8 @@ object PlayerHost {
         _player?.clearMediaItems()
         playing.value = false
         quality.value = null
+        frameCount = 0; measuredFps = 0f
+        RefreshRate.onStopped()
     }
 
     /** Settings changed (buffer, languages, user agent): rebuild on next play. */

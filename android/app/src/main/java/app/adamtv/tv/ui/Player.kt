@@ -132,6 +132,7 @@ private fun StatusOverlay() {
 @Composable
 fun LiveFullscreen(store: LiveStore, list: List<Channel>, onMultiview: () -> Unit, onExit: () -> Unit) {
     // Drawn over video: white text whatever the theme.
+    FullScreenRefresh()
     androidx.compose.runtime.CompositionLocalProvider(LocalFg provides Color.White) { LiveFullscreenBody(store, list, onMultiview, onExit) }
 }
 
@@ -383,7 +384,17 @@ data class VodRequest(val url: String, val title: String, val resumeKey: String,
 @Composable
 fun VodPlayer(req: VodRequest, onClose: () -> Unit) {
     // Drawn over video: white text whatever the theme.
+    FullScreenRefresh()
     androidx.compose.runtime.CompositionLocalProvider(LocalFg provides Color.White) { VodPlayerBody(req, onClose) }
+}
+
+/** Tells refresh rate matching a full-screen player is showing while this is on screen. */
+@Composable
+private fun FullScreenRefresh() {
+    DisposableEffect(Unit) {
+        app.adamtv.tv.player.RefreshRate.enterFull()
+        onDispose { app.adamtv.tv.player.RefreshRate.exitFull() }
+    }
 }
 
 @Composable

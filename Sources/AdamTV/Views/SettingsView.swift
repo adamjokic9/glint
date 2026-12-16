@@ -415,6 +415,9 @@ private struct PlayerPane: View {
             SettingRow(title: "Deinterlacing", detail: "Smooths older broadcast (interlaced) channels.") {
                 menu($settings.deinterlace, [("auto", "Off"), ("on", "On")])
             }
+            SettingRow(title: "Match frame rate", detail: "In full screen on a TV or external display, switches it to 50, 60 or 24 Hz to fit the video for smoother motion. The screen blinks once when it changes.") {
+                menu($settings.matchFrameRate, [("fullscreen", "Full screen"), ("off", "Off")])
+            }
             SettingRow(title: "Aspect ratio", last: true) {
                 menu($settings.aspect, [("auto", "Original"), ("16:9", "16:9"), ("4:3", "4:3"), ("21:9", "21:9"), ("stretch", "Stretch to fill"), ("zoom", "Zoom to fill")])
             }

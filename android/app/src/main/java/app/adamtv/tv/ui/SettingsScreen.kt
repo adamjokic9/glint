@@ -436,6 +436,12 @@ private fun PlayerPane() = Pane {
         ChoiceRow("Player", listOf("builtin" to "ATV", "ask" to "Another app (VLC, MX…)"), Prefs.externalPlayer,
             "Use another installed player for movies and channels") { Prefs.externalPlayer = it }
     }
+    item {
+        ChoiceRow("Match frame rate", listOf("fullscreen" to "Full screen and movies", "always" to "Always (also the preview)", "off" to "Off"),
+            Prefs.matchFrameRate, "Switches the TV to 50, 60 or 24 Hz to fit the video for smoother motion. The screen blinks once when it changes.") {
+            Prefs.matchFrameRate = it; app.adamtv.tv.player.RefreshRate.refresh()
+        }
+    }
     item { ToggleRow("Tunneled playback", Prefs.tunneling, "Can make 4K smoother on some Fire TVs") { Prefs.tunneling = it; PlayerHost.reset() } }
     item { TextRow("User agent", Prefs.userAgent, "AdamTV/1.0 (leave empty for default)") { Prefs.userAgent = it; PlayerHost.reset() } }
 }

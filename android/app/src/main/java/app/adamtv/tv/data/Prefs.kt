@@ -102,6 +102,7 @@ object Prefs {
     var seekBack by Pref("seekBack", 10)
     var seekForward by Pref("seekForward", 30)
     var tunneling by Pref("tunneling", false)
+    var matchFrameRate by Pref("matchFrameRate", "fullscreen") // off | fullscreen | always
 
     // Parental
     var pinHash by Pref("pinHash", "")
