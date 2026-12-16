@@ -129,28 +129,55 @@ class LiveStore(val api: XtreamApi, private val scope: CoroutineScope) {
         }
     }
 
-    /** Full schedules for the guide grid, loaded as rows come into view. */
+    /** Schedules for the guide grid, loaded as rows come into view. */
     val schedules = mutableStateMapOf<String, List<Programme>>()
     private val schedInFlight = HashSet<String>()
-    /** At most 4 guide downloads at once, so scrolling a long guide doesn't flood the Fire TV. */
+    /** Channels whose full schedule has been asked for (so it isn't asked for again). */
+    private val fullTried = HashSet<String>()
+    /** At most 6 guide downloads at once, so scrolling a long guide doesn't flood the Fire TV. */
     private val schedSlots = Semaphore(6)
 
     /**
-     * Loads a guide row's schedule. Runs in the row's own coroutine, so a row that scrolls away
-     * stops waiting (and its download is dropped): the slots go to the rows actually on screen.
+     * Loads what a guide row needs to show [start]..[end]. Runs in the row's own coroutine, so a row
+     * that scrolls away stops waiting and its slot goes to the rows on screen.
+     *
+     * The guide usually shows "now", which the short guide (next 12 programmes, a few KB) covers.
+     * The full schedule (often a week of programmes, 50–200 KB per channel) was fetched and parsed
+     * for every row before, which made rows slow to fill in and kept the Fire TV busy while scrolling.
+     * It's only fetched now when you move the guide past what the short one covers.
      */
-    suspend fun loadSchedule(ch: Channel) {
-        if (ch.id in schedules || !schedInFlight.add(ch.id)) return
+    suspend fun loadSchedule(ch: Channel, start: Long, end: Long) {
+        val have = schedules[ch.id]
+        if (have != null && (covers(have, start, end) || ch.id in fullTried)) return
+        if (!schedInFlight.add(ch.id)) return
         try {
-            val list = schedSlots.withPermit { guide(ch) }
-            currentCoroutineContext().ensureActive()
-            schedules[ch.id] = list
+            val shift = Prefs.epgShiftHours.toDouble()
+            val now = System.currentTimeMillis()
+            var list: List<Programme>? = null
+            if (have == null && start >= now - 3_600_000L) {
+                list = schedSlots.withPermit { runCatching { api.shortEpg(ch.id, 12, shift) }.getOrNull() }
+                currentCoroutineContext().ensureActive()
+            }
+            if (list.isNullOrEmpty() || !covers(list, start, end)) {
+                val full = schedSlots.withPermit { runCatching { api.fullEpg(ch.id, shift) }.getOrNull() }
+                currentCoroutineContext().ensureActive()
+                fullTried.add(ch.id)
+                if (!full.isNullOrEmpty()) list = full
+            }
+            schedules[ch.id] = list ?: emptyList()
         } finally { schedInFlight.remove(ch.id) }
+    }
+
+    /** True when [l] has programmes from [start] (or now, whichever is later) through [end]. */
+    private fun covers(l: List<Programme>, start: Long, end: Long): Boolean {
+        if (l.isEmpty()) return false
+        val from = maxOf(start, System.currentTimeMillis())
+        return l.first().start <= from && l.last().end >= end
     }
 
     /** Throws away guide data so it's fetched fresh (automatic EPG update, time shift change). */
     fun refreshEpg() {
-        nowNext.clear(); schedules.clear()
+        nowNext.clear(); schedules.clear(); fullTried.clear()
         current.value?.let { loadEpg(it) }
     }
 

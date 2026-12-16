@@ -223,7 +223,7 @@ fun LiveGuide(
                         else -> LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             items(list, key = { it.id }) { ch ->
                                 // Short wait first: rows the cursor races past are dropped before they download anything.
-                                LaunchedEffect(ch.id) { delay(250); store.loadSchedule(ch) }
+                                LaunchedEffect(ch.id, windowStart, windowEnd) { delay(250); store.loadSchedule(ch, windowStart, windowEnd) }
                                 val playing = current?.id == ch.id
                                 val isFirst = ch.id == list.first().id
                                 val fr: Modifier = Modifier
@@ -318,7 +318,9 @@ private fun GuideRow(
         Focusable(
             onActivate, Modifier.width(chW).fillMaxHeight().then(menuFav).then(fr),
             onLongClick = toggleFav, selected = playing, radius = 10.dp,
-            onFocus = { focusedCell = it; if (it) { onFocusProgramme(progs?.firstOrNull { p -> p.isNow() }); store.loadEpg(ch); store.focusProbe(ch) } },
+            // No extra guide download per press here: the row's own schedule (loaded once the cursor
+            // settles) fills in the details too.
+            onFocus = { focusedCell = it; if (it) { onFocusProgramme(progs?.firstOrNull { p -> p.isNow() }); store.focusProbe(ch) } },
         ) {
             // One compact line per channel so more fit on screen.
             Row(Modifier.fillMaxSize().background(if (playing) Color.Transparent else C.surface).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {

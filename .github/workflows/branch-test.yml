@@ -1,0 +1,23 @@
+name: Branch test (temporary, remove before merging)
+on:
+  push:
+    branches: ['claude/**']
+  workflow_dispatch:
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - name: Build Fire Stick APK (debug-signed test build)
+        run: |
+          cd android && chmod +x gradlew
+          ./gradlew --no-daemon assembleRelease -PversionCode=1 -PversionName=0.0.1-test
+      - uses: actions/upload-artifact@v5
+        with:
+          name: android-branch
+          path: android/app/build/outputs/apk/release/*.apk
