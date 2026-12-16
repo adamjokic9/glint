@@ -134,7 +134,7 @@ private fun <T> VodBrowser(
                     val rows = trending.filter { it.second.isNotEmpty() }
                     val showRows = category == ALL && search.isBlank() && Prefs.showTrending
                     val rowFocus = showRows && rows.isNotEmpty()
-                    if (showRows && rows.isEmpty() && !Trending.hasKey()) item(key = "__trending", span = { GridItemSpan(maxLineSpan) }) {
+                    if (showRows && rows.isEmpty()) item(key = "__trending", span = { GridItemSpan(maxLineSpan) }) {
                         TrendingRow(Trending.listTitle("top"), emptyList(), null, key, poster)
                     }
                     if (rowFocus) rows.forEachIndexed { i, (title, row) ->
@@ -142,7 +142,7 @@ private fun <T> VodBrowser(
                             TrendingRow(title, row, if (i == 0) firstFr else null, key, poster)
                         }
                     }
-                    if (showRows && (rowFocus || !Trending.hasKey())) item(key = "__all", span = { GridItemSpan(maxLineSpan) }) {
+                    if (showRows) item(key = "__all", span = { GridItemSpan(maxLineSpan) }) {
                         T("All $kindLabel", Modifier.padding(top = 4.dp), size = 15.sp, weight = FontWeight.SemiBold, color = C.label)
                     }
                     items(list, key = key) { item ->
@@ -171,8 +171,7 @@ private fun <T> TrendingRow(title: String, items: List<T>, firstFr: FocusRequest
         }
         SpacerH(8.dp)
         if (items.isEmpty()) {
-            T("See what's popular in ${Trending.regionName()} right now: add your free TMDB key in Settings > Movies & Series.",
-                Modifier.fillMaxWidth().card(radius = 12.dp).padding(14.dp), size = 13.sp, color = C.dim, maxLines = 2)
+            T(Trending.emptyMessage(), Modifier.fillMaxWidth().card(radius = 12.dp).padding(14.dp), size = 13.sp, color = C.dim, maxLines = 2)
         } else {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)) {
                 itemsIndexed(items, key = { _, it -> "t-" + key(it) }) { i, item ->

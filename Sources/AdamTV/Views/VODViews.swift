@@ -59,7 +59,7 @@ struct TrendingRow<Item: Identifiable, Card: View>: View {
                 }
             }
             if items.isEmpty {
-                Text("See what's popular in \(Trending.regionName(settings.trendingRegion)) right now: add your free TMDB key in Settings > Movies & Series.")
+                Text(Trending.emptyMessage(region: settings.trendingRegion))
                     .font(.system(size: 13)).foregroundStyle(Theme.textDim)
                     .padding(14).frame(maxWidth: .infinity, alignment: .leading)
                     .card(radius: 12)
@@ -87,14 +87,12 @@ struct TrendingRows<Item: Identifiable, Card: View>: View {
     var body: some View {
         let filled = rows.filter { !$0.items.isEmpty }
         if filled.isEmpty {
-            if !Trending.hasKey { TrendingRow(title: Trending.listTitle("top", region: settings.trendingRegion), items: [Item](), card: card) }
+            TrendingRow(title: Trending.listTitle("top", region: settings.trendingRegion), items: [Item](), card: card)
         } else {
             ForEach(filled) { row in TrendingRow(title: row.title, items: row.items, card: card) }
         }
-        if !filled.isEmpty || !Trending.hasKey {
-            Text("All \(kindLabel)").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.textDim)
-                .padding(.top, 6).padding(.horizontal, 16).frame(maxWidth: .infinity, alignment: .leading)
-        }
+        Text("All \(kindLabel)").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.textDim)
+            .padding(.top, 6).padding(.horizontal, 16).frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

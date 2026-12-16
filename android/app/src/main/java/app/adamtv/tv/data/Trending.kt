@@ -49,7 +49,7 @@ object Trending {
     /** The rows: "top" (Trending in <country>), then one per streaming service. */
     val lists = listOf("top", "netflix", "prime")
     /** TMDB watch-provider ids (Prime Video is 9 in some countries, 119 in others). */
-    private val providers = mapOf("netflix" to "8", "prime" to "9|119")
+    private val providers = mapOf("netflix" to "8", "prime" to "9%7C119")
     fun listTitle(list: String, region: String = Prefs.trendingRegion) = when (list) {
         "netflix" -> "Top on Netflix in ${regionName(region)}"
         "prime" -> "Top on Prime Video in ${regionName(region)}"
@@ -59,6 +59,17 @@ object Trending {
     var builtInKey = ""
     fun apiKey() = Prefs.tmdbKey.trim().ifEmpty { builtInKey }
     fun hasKey() = apiKey().isNotEmpty()
+
+    /** What an empty Trending row says: why there's nothing to show. */
+    fun emptyMessage(): String {
+        val s = status.value
+        return when {
+            !hasKey() -> "See what's popular in ${regionName()} right now: add your free TMDB key in Settings > Movies & Series."
+            s.isEmpty() -> "Loading what's popular in ${regionName()}…"
+            !s.startsWith("Updated") -> s
+            else -> "None of today's popular titles are in your playlist."
+        }
+    }
 
     /** Rows switched on in Settings. */
     fun enabledLists() = lists.filter { it == "top" || it in Prefs.trendingServices }
@@ -119,7 +130,7 @@ object Trending {
                 "&sort_by=popularity.desc&include_adult=false" + if (t == "tv") "&without_genres=10763,10764,10766,10767" else ""
             listOf(Triple(d, 1, 1.0), Triple(d, 2, 1.0), Triple(d, 3, 1.0))
         } else buildList {
-            val discover = "discover/$t?watch_region=$region&with_watch_monetization_types=flatrate|free|ads|rent" +
+            val discover = "discover/$t?watch_region=$region&with_watch_monetization_types=flatrate%7Cfree%7Cads%7Crent" +
                 "&sort_by=popularity.desc&include_adult=false" + if (t == "tv") "&without_genres=10763,10764,10766,10767" else ""
             add(Triple(discover, 1, 1.0)); add(Triple(discover, 2, 1.0)); add(Triple(discover, 3, 1.0))
             add(Triple("trending/$t/day", 1, 0.9)); add(Triple("trending/$t/day", 2, 0.9))
