@@ -89,7 +89,7 @@ object Trending {
         if (key.isEmpty() || !Prefs.showTrending) return@withLock
         for (list in enabledLists()) {
             val id = "$kind:$list"
-            val cacheKey = "tmdb2-$kind-$list-$region"
+            val cacheKey = "tmdb3-$kind-$list-$region"
             val cached = DiskCache.read<TrendingCache>(cacheKey)
             if (cached != null && charts.value[id].isNullOrEmpty()) charts.value = charts.value + (id to cached.items)
             if (!force && cached != null && System.currentTimeMillis() - cached.fetched < DAY) continue
@@ -130,11 +130,21 @@ object Trending {
         fun ago(days: Int) = day.format(java.util.Date(System.currentTimeMillis() - days * 86_400_000L))
         val recent = if (t == "tv") "&air_date.gte=${ago(60)}&without_genres=10763,10764,10766,10767"
             else "&primary_release_date.gte=${ago(540)}"
-        val sources = if (provider != null) {
-            // Most popular current titles on that service in the country.
-            val d = "discover/$t?watch_region=$region&with_watch_providers=$provider&with_watch_monetization_types=flatrate" +
-                "&sort_by=popularity.desc&include_adult=false$recent"
-            listOf(Triple(d, 1, 1.0), Triple(d, 2, 1.0), Triple(d, 3, 1.0))
+        val sources = if (provider != null) buildList {
+            // Current titles on that service in the country. A negative weight only boosts titles already
+            // found (here: the ones trending this week), so hyped new releases rise to the top.
+            val base = "discover/$t?watch_region=$region&with_watch_providers=$provider&with_watch_monetization_types=flatrate" +
+                "&sort_by=popularity.desc&include_adult=false"
+            if (t == "tv") {
+                // New shows (premiered in the last 2 years) count most; new seasons of older shows a bit.
+                val fresh = "$base&first_air_date.gte=${ago(730)}$recent"
+                add(Triple(fresh, 1, 1.0)); add(Triple(fresh, 2, 1.0))
+                add(Triple("$base&air_date.gte=${ago(30)}&without_genres=10763,10764,10766,10767", 1, 0.4))
+            } else {
+                add(Triple("$base$recent", 1, 1.0)); add(Triple("$base$recent", 2, 1.0))
+            }
+            add(Triple("trending/$t/day", 1, -1.0))
+            add(Triple("trending/$t/week", 1, -1.0)); add(Triple("trending/$t/week", 2, -1.0))
         } else buildList {
             val discover = "discover/$t?watch_region=$region&with_watch_monetization_types=flatrate%7Cfree%7Cads%7Crent" +
                 "&sort_by=popularity.desc&include_adult=false$recent"
@@ -154,8 +164,9 @@ object Trending {
                 if (genres.any { it in skipGenres }) return@forEachIndexed
                 if (o.s("adult") == "true") return@forEachIndexed
                 val id = o.s("id").toIntOrNull() ?: return@forEachIndexed
+                if (weight < 0 && id !in byId) return@forEachIndexed
                 val rank = (page - 1) * 20 + i
-                score[id] = (score[id] ?: 0.0) + weight * (80.0 - rank.coerceAtMost(79)) / 80.0
+                score[id] = (score[id] ?: 0.0) + abs(weight) * (80.0 - rank.coerceAtMost(79)) / 80.0
                 if (id !in byId) {
                     val title = o.s("title").ifEmpty { o.s("name") }
                     val original = o.s("original_title").ifEmpty { o.s("original_name") }
