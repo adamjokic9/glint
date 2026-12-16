@@ -124,7 +124,21 @@ data class BoxScore(
     val stats: List<Triple<String, String, String>> = emptyList(),
     /** Goals, touchdowns, runs: "P2 · 11:03 · TOR · Matthews (12) …". */
     val plays: List<String> = emptyList(),
-)
+    /** Game (or season, before kick-off) leaders: category, away, home ("A. Matthews · 2 G"). */
+    val leaders: List<Triple<String, String, String>> = emptyList(),
+    /** Player stat tables, away team's first. */
+    val players: List<PlayerTable> = emptyList(),
+    /** Venue, attendance, officials, season series. */
+    val info: List<Pair<String, String>> = emptyList(),
+    /** Home team's win chance, 0..1, when the feed has one. */
+    val homeWin: Double? = null,
+) {
+    val isEmpty get() = stats.isEmpty() && plays.isEmpty() && leaders.isEmpty() && players.isEmpty() && info.isEmpty()
+}
+
+/** One player stat table ("Skaters", "Goalies", "Passing" …) for one team. */
+data class PlayerTable(val team: String, val title: String, val labels: List<String>, val rows: List<PlayerRow>, val totals: List<String>)
+data class PlayerRow(val name: String, val pos: String, val values: List<String>)
 
 data class StandingsRow(val id: String, val abbr: String, val name: String, val logo: String?, val values: List<String>)
 data class StandingsGroup(val name: String, val columns: List<String>, val rows: List<StandingsRow>)
@@ -196,7 +210,7 @@ object Espn {
             }
         }
         val h = stats(g.home.abbr).toMap()
-        val rows = stats(g.away.abbr).take(10).mapNotNull { (label, v) -> h[label]?.let { Triple(label, v, it) } }
+        val rows = stats(g.away.abbr).mapNotNull { (label, v) -> h[label]?.let { Triple(label, v, it) } }
         var plays = root.optJSONArray("scoringPlays").objects()
         if (plays.isEmpty()) plays = root.optJSONArray("keyEvents").objects().filter { it.optBoolean("scoringPlay") }
         val lines = plays.map { p ->
@@ -205,7 +219,86 @@ object Espn {
             val team = p.optJSONObject("team")?.optString("abbreviation").orEmpty()
             listOf(per, clock, team, p.optString("text")).filter { it.isNotBlank() }.joinToString(" · ")
         }
-        return BoxScore(periods, rows, lines)
+        val (info, win) = gameInfo(root)
+        return BoxScore(periods, rows, lines, leaders(root, g.away.abbr, g.home.abbr),
+            playerTables(root, listOf(g.away.abbr, g.home.abbr)), info, win)
+    }
+
+    private fun JSONObject.abbr() = optJSONObject("team")?.optString("abbreviation").orEmpty()
+    private fun JSONArray?.strings(): List<String> =
+        if (this == null) emptyList() else (0 until length()).map { str(opt(it)).orEmpty() }
+
+    /** Top player per category for each team ("Goals", "Passing yards" …). */
+    private fun leaders(root: JSONObject, away: String, home: String): List<Triple<String, String, String>> {
+        val groups = root.optJSONArray("leaders").objects()
+        fun cats(team: String): List<Pair<String, String>> {
+            val g = groups.firstOrNull { it.abbr() == team } ?: return emptyList()
+            return g.optJSONArray("leaders").objects().mapNotNull { c ->
+                val label = c.optString("displayName").ifBlank { c.optString("name") }.ifBlank { return@mapNotNull null }
+                val top = c.optJSONArray("leaders")?.optJSONObject(0) ?: return@mapNotNull null
+                val a = top.optJSONObject("athlete")
+                val who = a?.let { it.optString("shortName").ifBlank { it.optString("displayName") } }.orEmpty()
+                val v = str(top.opt("displayValue")).orEmpty()
+                if (who.isBlank() && v.isBlank()) null else label to listOf(who, v).filter { it.isNotBlank() }.joinToString(" · ")
+            }
+        }
+        val a = cats(away)
+        val h = cats(home)
+        val hm = h.toMap()
+        val out = a.map { (l, v) -> Triple(l, v, hm[l] ?: "–") }.toMutableList()
+        for ((l, v) in h) if (a.none { it.first == l }) out.add(Triple(l, "–", v))
+        return out
+    }
+
+    /** Per-player box score tables, grouped as the feed groups them (skaters / goalies, passing / rushing …). */
+    private fun playerTables(root: JSONObject, order: List<String>): List<PlayerTable> {
+        val teams = root.optJSONObject("boxscore")?.optJSONArray("players").objects()
+        val out = ArrayList<PlayerTable>()
+        for (team in order) {
+            val t = teams.firstOrNull { it.abbr() == team } ?: continue
+            for (s in t.optJSONArray("statistics").objects()) {
+                val labels = s.optJSONArray("labels").strings()
+                if (labels.isEmpty()) continue
+                val rows = s.optJSONArray("athletes").objects().mapNotNull { e ->
+                    if (e.optBoolean("didNotPlay")) return@mapNotNull null
+                    val vals = e.optJSONArray("stats").strings()
+                    if (vals.isEmpty()) return@mapNotNull null
+                    val a = e.optJSONObject("athlete") ?: JSONObject()
+                    PlayerRow(a.optString("shortName").ifBlank { a.optString("displayName") },
+                        a.optJSONObject("position")?.optString("abbreviation").orEmpty(), vals)
+                }
+                if (rows.isEmpty()) continue
+                val raw = s.optString("text").ifBlank { s.optString("name") }.ifBlank { s.optString("type") }
+                val title = if (raw.isBlank()) "Players" else raw.replaceFirstChar { it.uppercase() }
+                out.add(PlayerTable(team, title, labels, rows, s.optJSONArray("totals").strings()))
+            }
+        }
+        return out
+    }
+
+    /** Venue, attendance, officials, season series and the home team's win chance. */
+    private fun gameInfo(root: JSONObject): Pair<List<Pair<String, String>>, Double?> {
+        val info = ArrayList<Pair<String, String>>()
+        val gi = root.optJSONObject("gameInfo") ?: JSONObject()
+        gi.optJSONObject("venue")?.let { v ->
+            val name = v.optString("fullName")
+            if (name.isNotBlank()) {
+                val ad = v.optJSONObject("address")
+                val place = listOf(ad?.optString("city").orEmpty(), ad?.let { it.optString("state").ifBlank { it.optString("country") } }.orEmpty())
+                    .filter { it.isNotBlank() }.joinToString(", ")
+                info.add("Venue" to if (place.isEmpty()) name else "$name, $place")
+            }
+        }
+        gi.optInt("attendance", 0).takeIf { it > 0 }?.let { info.add("Attendance" to String.format(Locale.getDefault(), "%,d", it)) }
+        val refs = gi.optJSONArray("officials").objects().mapNotNull { o -> o.optString("displayName").ifBlank { o.optString("fullName") }.ifBlank { null } }
+        if (refs.isNotEmpty()) info.add("Officials" to refs.take(4).joinToString(", "))
+        root.optJSONArray("seasonseries")?.optJSONObject(0)?.optString("summary")?.takeIf { it.isNotBlank() }?.let { info.add("Season series" to it) }
+        // Live win probability (NFL, NBA, college) or the pre-game projection.
+        var win: Double? = root.optJSONArray("winprobability")?.let { it.optJSONObject(it.length() - 1) }
+            ?.optDouble("homeWinPercentage")?.takeIf { !it.isNaN() }
+        if (win == null) win = root.optJSONObject("predictor")?.optJSONObject("homeTeam")?.let { str(it.opt("gameProjection")) }
+            ?.toDoubleOrNull()?.div(100)
+        return info to win?.takeIf { it in 0.0..1.0 }
     }
 
     /** League table, by conference / division / group. */
