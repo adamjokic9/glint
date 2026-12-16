@@ -89,12 +89,14 @@ object Trending {
         if (key.isEmpty() || !Prefs.showTrending) return@withLock
         for (list in enabledLists()) {
             val id = "$kind:$list"
-            val cacheKey = "tmdb2-$kind-$list-$region"
+            val cacheKey = "tmdb4-$kind-$list-$region"
             val cached = DiskCache.read<TrendingCache>(cacheKey)
             if (cached != null && charts.value[id].isNullOrEmpty()) charts.value = charts.value + (id to cached.items)
             if (!force && cached != null && System.currentTimeMillis() - cached.fetched < DAY) continue
             try {
-                val items = fetch(kind, list, region, key)
+                var items = fetch(kind, list, region, key)
+                // Netflix publishes its real weekly Top 10 per country: put it first, then fill from TMDB.
+                if (list == "netflix") items = netflixTop10(kind, region) + items
                 if (items.isNotEmpty()) {
                     charts.value = charts.value + (id to items)
                     DiskCache.write(cacheKey, TrendingCache(region, System.currentTimeMillis(), items))
@@ -130,11 +132,21 @@ object Trending {
         fun ago(days: Int) = day.format(java.util.Date(System.currentTimeMillis() - days * 86_400_000L))
         val recent = if (t == "tv") "&air_date.gte=${ago(60)}&without_genres=10763,10764,10766,10767"
             else "&primary_release_date.gte=${ago(540)}"
-        val sources = if (provider != null) {
-            // Most popular current titles on that service in the country.
-            val d = "discover/$t?watch_region=$region&with_watch_providers=$provider&with_watch_monetization_types=flatrate" +
-                "&sort_by=popularity.desc&include_adult=false$recent"
-            listOf(Triple(d, 1, 1.0), Triple(d, 2, 1.0), Triple(d, 3, 1.0))
+        val sources = if (provider != null) buildList {
+            // Current titles on that service in the country. A negative weight only boosts titles already
+            // found (here: the ones trending this week), so hyped new releases rise to the top.
+            val base = "discover/$t?watch_region=$region&with_watch_providers=$provider&with_watch_monetization_types=flatrate" +
+                "&sort_by=popularity.desc&include_adult=false"
+            if (t == "tv") {
+                // New shows (premiered in the last 2 years) count most; new seasons of older shows a bit.
+                val fresh = "$base&first_air_date.gte=${ago(730)}$recent"
+                add(Triple(fresh, 1, 1.0)); add(Triple(fresh, 2, 1.0))
+                add(Triple("$base&air_date.gte=${ago(30)}&without_genres=10763,10764,10766,10767", 1, 0.4))
+            } else {
+                add(Triple("$base$recent", 1, 1.0)); add(Triple("$base$recent", 2, 1.0))
+            }
+            add(Triple("trending/$t/day", 1, -1.0))
+            add(Triple("trending/$t/week", 1, -1.0)); add(Triple("trending/$t/week", 2, -1.0))
         } else buildList {
             val discover = "discover/$t?watch_region=$region&with_watch_monetization_types=flatrate%7Cfree%7Cads%7Crent" +
                 "&sort_by=popularity.desc&include_adult=false$recent"
@@ -154,8 +166,9 @@ object Trending {
                 if (genres.any { it in skipGenres }) return@forEachIndexed
                 if (o.s("adult") == "true") return@forEachIndexed
                 val id = o.s("id").toIntOrNull() ?: return@forEachIndexed
+                if (weight < 0 && id !in byId) return@forEachIndexed
                 val rank = (page - 1) * 20 + i
-                score[id] = (score[id] ?: 0.0) + weight * (80.0 - rank.coerceAtMost(79)) / 80.0
+                score[id] = (score[id] ?: 0.0) + abs(weight) * (80.0 - rank.coerceAtMost(79)) / 80.0
                 if (id !in byId) {
                     val title = o.s("title").ifEmpty { o.s("name") }
                     val original = o.s("original_title").ifEmpty { o.s("original_name") }
@@ -166,6 +179,38 @@ object Trending {
             }
         }
         byId.values.sortedByDescending { score[it.id] ?: 0.0 }
+    }
+
+    /**
+     * Netflix's official weekly Top 10 for the country (tudum/top10 data file, updated Tuesdays), in rank
+     * order. The titles have no TMDB id, so they match the playlist by name. Empty if it can't be read.
+     */
+    private suspend fun netflixTop10(kind: String, region: String): List<TmdbTitle> = withContext(Dispatchers.IO) {
+        val want = if (kind == "vod") "Films" else "TV"
+        val best = HashMap<Int, String>()   // rank -> title, for the newest week seen
+        var week = ""
+        try {
+            val req = Request.Builder().url("https://www.netflix.com/tudum/top10/data/all-weeks-countries.tsv").build()
+            XtreamApi.http.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext emptyList()
+                val src = resp.body?.source() ?: return@withContext emptyList()
+                val head = src.readUtf8Line()?.split('\t') ?: return@withContext emptyList()
+                val cIso = head.indexOf("country_iso2"); val cWeek = head.indexOf("week"); val cCat = head.indexOf("category")
+                val cRank = head.indexOf("weekly_rank"); val cTitle = head.indexOf("show_title")
+                if (listOf(cIso, cWeek, cCat, cRank, cTitle).any { it < 0 }) return@withContext emptyList()
+                while (true) {
+                    val line = src.readUtf8Line() ?: break
+                    if (!line.contains("\t$region\t") && !line.startsWith("$region\t")) continue   // cheap skip of other countries
+                    val f = line.split('\t')
+                    if (f.size <= maxOf(cIso, cWeek, cCat, cRank, cTitle)) continue
+                    if (f[cIso] != region || !f[cCat].startsWith(want)) continue
+                    val w = f[cWeek]
+                    if (w > week) { week = w; best.clear() }
+                    if (w == week) f[cRank].toIntOrNull()?.let { best[it] = f[cTitle] }
+                }
+            }
+        } catch (_: Exception) { return@withContext emptyList() }
+        best.toSortedMap().values.mapIndexed { i, t -> TmdbTitle(-(i + 1), t, t, 0, "", 0.0) }
     }
 
     private fun fetchPage(path: String, page: Int, key: String): JsonArray? {
