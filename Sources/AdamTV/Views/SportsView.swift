@@ -47,6 +47,7 @@ struct SportsView: View {
                 content
                 if !store.multi.isEmpty { multiBar }
             }
+            .frame(minWidth: 0, maxWidth: .infinity)
         }
         .padding(.horizontal, 20).padding(.top, 32).padding(.bottom, 16)
         .onAppear {
@@ -464,7 +465,10 @@ struct ScoreTicker: View {
                         .fixedSize()
                         .offset(x: -x)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    // minWidth 0: the scrolling row is wider than the window (a busy night has
+                    // dozens of games) and must never widen the ticker, or the whole Sports
+                    // layout grows past the window.
+                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                     .clipped()
                     .background(GeometryReader { g in Color.clear.preference(key: BoxWidth.self, value: g.size.width) })
                     .onPreferenceChange(RowWidth.self) { rowWidth = $0 }
@@ -472,6 +476,7 @@ struct ScoreTicker: View {
                 }
             }
         }
+        .frame(minWidth: 0, maxWidth: .infinity)
         .frame(height: 40)
         .background(Theme.gradientSoft)
         .clipShape(RoundedRectangle(cornerRadius: 14))

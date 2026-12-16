@@ -52,7 +52,9 @@ struct MainView: View {
             content
             // New colours redraw everything (Settings keeps its own state while you pick them).
             .id(section == .settings ? Palette.standard : settings.palette)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // minWidth/minHeight 0: a section that asks for more room than the window has must
+            // not widen the window's layout (it would push the side menu off screen).
+            .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
             .padding(.leading, showRail ? (railOpen ? Self.railWide : Self.railSlim) : 0)
             .ignoresSafeArea(.all, edges: live.fullScreen ? .all : [])
             if showRail {
