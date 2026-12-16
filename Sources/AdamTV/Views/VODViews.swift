@@ -7,6 +7,7 @@ struct PosterCard: View {
     let title: String
     let image: String
     let subtitle: String
+    var rank = 0          // position in Trending (0 = none)
 
     @State private var hover = false
 
@@ -18,6 +19,15 @@ struct PosterCard: View {
                 .overlay(RoundedRectangle(cornerRadius: 14).stroke(hover ? AnyShapeStyle(Theme.gradient) : AnyShapeStyle(Theme.stroke), lineWidth: hover ? 2.5 : 1))
                 .scaleEffect(hover ? 1.04 : 1)
                 .shadow(color: hover ? Theme.violet.opacity(0.45) : .black.opacity(0.3), radius: hover ? 18 : 8, y: 8)
+                .overlay(alignment: .topLeading) {
+                    if rank > 0 {
+                        Text("\(rank)").font(.system(size: 13, weight: .heavy)).foregroundStyle(.white)
+                            .padding(.horizontal, 8).padding(.vertical, 2)
+                            .background(Theme.gradient, in: RoundedRectangle(cornerRadius: 8))
+                            .shadow(color: .black.opacity(0.4), radius: 4, y: 2)
+                            .padding(8)
+                    }
+                }
             Text(title).lineLimit(2).font(.system(size: 12, weight: .medium)).frame(width: 150, alignment: .leading)
             if !subtitle.isEmpty { Text(subtitle).font(.caption2).foregroundStyle(Theme.textDim) }
         }
@@ -31,6 +41,93 @@ func meta(year: Int, rating: String) -> String {
     if year > 0 { parts.append(String(year)) }
     if let r = Double(rating), r > 0 { parts.append("★ " + (r == r.rounded() ? String(Int(r)) : String(format: "%.1f", r))) }
     return parts.joined(separator: " · ")
+}
+
+/// "Trending in Canada" strip on top of the Movies and Series grids (All, no search).
+struct TrendingRow<Item: Identifiable, Card: View>: View {
+    let title: String
+    let items: [Item]
+    @ViewBuilder var card: (Item, Int) -> Card
+    @EnvironmentObject var settings: AppSettings
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(title).font(.system(size: 20, weight: .heavy)).tracking(-0.3)
+                if !items.isEmpty {
+                    Text("\(items.count) you can watch").font(.system(size: 12)).foregroundStyle(Theme.textDim)
+                }
+            }
+            if items.isEmpty {
+                Text("See what's popular in \(Trending.regionName(settings.trendingRegion)) right now: add your free TMDB key in Settings > Movies & Series.")
+                    .font(.system(size: 13)).foregroundStyle(Theme.textDim)
+                    .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+                    .card(radius: 12)
+            } else {
+                ScrollView(.horizontal) {
+                    LazyHStack(alignment: .top, spacing: 20) {
+                        ForEach(Array(items.enumerated()), id: \.element.id) { i, item in card(item, i + 1) }
+                    }
+                    .padding(.horizontal, 8).padding(.vertical, 12)
+                }
+                .scrollIndicators(.never)
+            }
+        }
+        .padding(.horizontal, 8).padding(.top, 6)
+    }
+}
+
+/// Trending rows on top of Movies or Series, then the "All" heading.
+struct TrendingRows<Item: Identifiable, Card: View>: View {
+    let kindLabel: String
+    let rows: [TrendingMatch<Item>]
+    @ViewBuilder var card: (Item, Int) -> Card
+    @EnvironmentObject var settings: AppSettings
+
+    var body: some View {
+        let filled = rows.filter { !$0.items.isEmpty }
+        if filled.isEmpty {
+            if !Trending.hasKey { TrendingRow(title: Trending.listTitle("top", region: settings.trendingRegion), items: [Item](), card: card) }
+        } else {
+            ForEach(filled) { row in TrendingRow(title: row.title, items: row.items, card: card) }
+        }
+        if !filled.isEmpty || !Trending.hasKey {
+            Text("All \(kindLabel)").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.textDim)
+                .padding(.top, 6).padding(.horizontal, 16).frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+struct TrendingMatch<Item>: Identifiable {
+    let title: String
+    let items: [Item]
+    var id: String { title }
+}
+
+/// Matches every enabled chart for `kind` against the playlist, off the main thread.
+@MainActor
+func trendingMatches<T: Sendable>(_ kind: String, _ all: [T], blocked: Set<String>,
+                                  id: @escaping @Sendable (T) -> String, tmdb: @escaping @Sendable (T) -> String,
+                                  name: @escaping @Sendable (T) -> String, year: @escaping @Sendable (T) -> Int,
+                                  cat: @escaping @Sendable (T) -> String) async -> [TrendingMatch<T>] {
+    let s = AppSettings.shared
+    guard s.showTrending else { return [] }
+    let region = s.trendingRegion
+    let charts = Trending.enabledLists().map { (Trending.listTitle($0, region: region), Trending.shared.charts[kind + ":" + $0] ?? []) }
+    return await Task.detached(priority: .utility) {
+        charts.map { title, chart in
+            TrendingMatch(title: title, items: TitleMatch.match(chart, all, limit: 40, id: id, tmdb: tmdb, name: name, year: year) { !blocked.contains(cat($0)) })
+        }
+    }.value
+}
+
+/// Recomputes the Trending matches when the list, the chart or the hidden groups change.
+struct TrendingKey: Hashable {
+    let items: Int
+    let charts: [String: [TMDBTitle]]
+    let blocked: Set<String>
+    let on: Bool
+    let services: Set<String>
 }
 
 /// Title + search on top, group sidebar on the left, content on the right.
@@ -199,8 +296,23 @@ struct MoviesView: View {
     @State private var search = ""
     @EnvironmentObject var playback: Playback
     @State private var error: String?
+    @ObservedObject private var trending = Trending.shared
+    @State private var trendingRows: [TrendingMatch<Movie>] = []
 
     private var cacheKey: String { "vod-" + api.credentials.username + "-" + api.credentials.server }
+
+    private func card(_ m: Movie, rank: Int = 0) -> some View {
+        Button {
+            if ExternalPlayer.openIfPreferred(api.movieURL(m)) { return }
+            playback.request = PlayRequest(url: api.movieURL(m), item: HistoryItem(
+                kind: .movie, streamId: m.id, ext: m.container, title: m.name, subtitle: "Movie", image: m.poster))
+        } label: {
+            PosterCard(title: m.name, image: m.poster,
+                       subtitle: library.resumePosition("movie." + m.id) > 0 ? "Resume" : meta(year: m.year, rating: m.rating),
+                       rank: rank)
+        }
+        .buttonStyle(.plain)
+    }
 
     var body: some View {
         let blocked = settings.blocked("vod", categories)
@@ -215,18 +327,11 @@ struct MoviesView: View {
                      total: movies.count, selected: $category, search: $search, sort: $settings.vodSort) {
             ScrollView {
                 Color.clear.frame(height: 0).id(browseTopId)
+                if category.isEmpty && search.isEmpty && settings.showTrending {
+                    TrendingRows(kindLabel: "movies", rows: trendingRows) { m, rank in card(m, rank: rank) }
+                }
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 170), spacing: 20)], spacing: 24) {
-                    ForEach(shown) { m in
-                        Button {
-                            if ExternalPlayer.openIfPreferred(api.movieURL(m)) { return }
-                            playback.request = PlayRequest(url: api.movieURL(m), item: HistoryItem(
-                                kind: .movie, streamId: m.id, ext: m.container, title: m.name, subtitle: "Movie", image: m.poster))
-                        } label: {
-                            PosterCard(title: m.name, image: m.poster,
-                                       subtitle: library.resumePosition("movie." + m.id) > 0 ? "Resume" : meta(year: m.year, rating: m.rating))
-                        }
-                        .buttonStyle(.plain)
-                    }
+                    ForEach(shown) { m in card(m) }
                 }
                 .padding(.horizontal, 8).padding(.vertical, 10)
             }
@@ -234,6 +339,11 @@ struct MoviesView: View {
         .overlay { if movies.isEmpty && error == nil { ProgressView() } }
         .overlay { if let error { Text(error).foregroundStyle(Theme.textDim) } }
         .task(id: settings.lastPlaylistUpdate) { await load() }   // reloads after each playlist update
+        .task(id: settings.tmdbKey + settings.trendingRegion + String(settings.showTrending) + settings.trendingServices.sorted().joined()) { await trending.ensure("vod") }
+        .task(id: TrendingKey(items: movies.count, charts: trending.charts, blocked: blocked, on: settings.showTrending, services: settings.trendingServices)) {
+            trendingRows = await trendingMatches("vod", movies, blocked: blocked,
+                id: { $0.id }, tmdb: { $0.tmdb }, name: { $0.name }, year: { $0.year }, cat: { $0.categoryId })
+        }
     }
 
     private func load() async {
@@ -263,6 +373,8 @@ struct SeriesView: View {
     @State private var search = ""
     @State private var open: Series?
     @State private var error: String?
+    @ObservedObject private var trending = Trending.shared
+    @State private var trendingRows: [TrendingMatch<Series>] = []
 
     private var cacheKey: String { "series-" + api.credentials.username + "-" + api.credentials.server }
 
@@ -283,6 +395,14 @@ struct SeriesView: View {
                              total: items.count, selected: $category, search: $search, sort: $settings.seriesSort) {
                     ScrollView {
                         Color.clear.frame(height: 0).id(browseTopId)
+                        if category.isEmpty && search.isEmpty && settings.showTrending {
+                            TrendingRows(kindLabel: "series", rows: trendingRows) { s, rank in
+                                Button { open = s } label: {
+                                    PosterCard(title: s.name, image: s.cover, subtitle: meta(year: s.year, rating: s.rating), rank: rank)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 170), spacing: 20)], spacing: 24) {
                             ForEach(shown) { s in
                                 Button { open = s } label: {
@@ -299,6 +419,11 @@ struct SeriesView: View {
             }
         }
         .task(id: settings.lastPlaylistUpdate) { await load() }   // reloads after each playlist update
+        .task(id: settings.tmdbKey + settings.trendingRegion + String(settings.showTrending) + settings.trendingServices.sorted().joined()) { await trending.ensure("series") }
+        .task(id: TrendingKey(items: items.count, charts: trending.charts, blocked: blocked, on: settings.showTrending, services: settings.trendingServices)) {
+            trendingRows = await trendingMatches("series", items, blocked: blocked,
+                id: { $0.id }, tmdb: { $0.tmdb }, name: { $0.name }, year: { $0.year }, cat: { $0.categoryId })
+        }
     }
 
     private func load() async {

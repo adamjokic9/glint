@@ -1,0 +1,240 @@
+import Foundation
+
+/// One title from TMDB's charts.
+struct TMDBTitle: Codable, Hashable {
+    let id: Int
+    let title: String
+    let original: String
+    let year: Int
+    let poster: String   // full image URL or ""
+    let rating: Double
+}
+
+private struct TrendingCache: Codable {
+    let region: String
+    let fetched: Date
+    let items: [TMDBTitle]
+}
+
+/// "Trending in Canada": TMDB's daily charts for movies and TV, refreshed at most once a day and
+/// cached on disk. Needs the user's own free TMDB key (Settings > Movies & Series); nothing is
+/// fetched without one. Same logic as the Fire Stick app's Trending.kt.
+@MainActor
+final class Trending: ObservableObject {
+    static let shared = Trending()
+
+    /// Country code and its name, for Settings.
+    static let regions: [(String, String)] = [
+        ("CA", "Canada"), ("US", "United States"), ("GB", "United Kingdom"), ("AU", "Australia"), ("IE", "Ireland"),
+        ("FR", "France"), ("DE", "Germany"), ("NL", "Netherlands"), ("RS", "Serbia"), ("HR", "Croatia"),
+    ]
+
+    /// How the row heading names the country ("Trending in the UK").
+    static func regionName(_ code: String) -> String {
+        switch code {
+        case "US": return "the US"
+        case "GB": return "the UK"
+        case "NL": return "the Netherlands"
+        default: return regions.first { $0.0 == code }?.1 ?? code
+        }
+    }
+
+    /// The rows: "top" (Trending in <country>), then one per streaming service.
+    static let lists = ["top", "netflix", "prime"]
+    /// TMDB watch-provider ids (Prime Video is 9 in some countries, 119 in others).
+    private static let providers = ["netflix": "8", "prime": "9%7C119"]
+
+    static func listTitle(_ list: String, region: String) -> String {
+        switch list {
+        case "netflix": return "Top on Netflix in " + regionName(region)
+        case "prime": return "Top on Prime Video in " + regionName(region)
+        default: return "Trending in " + regionName(region)
+        }
+    }
+
+    /// Key built into the app by CI (empty in local builds). A key typed in Settings wins.
+    static let builtInKey = Bundle.main.object(forInfoDictionaryKey: "ATVTMDBKey") as? String ?? ""
+    static func apiKey() -> String {
+        let own = AppSettings.shared.tmdbKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        return own.isEmpty ? builtInKey : own
+    }
+    static var hasKey: Bool { !apiKey().isEmpty }
+
+    /// Rows switched on in Settings.
+    static func enabledLists() -> [String] {
+        lists.filter { $0 == "top" || AppSettings.shared.trendingServices.contains($0) }
+    }
+
+    /// Charts by "kind:list", e.g. "vod:netflix".
+    @Published var charts: [String: [TMDBTitle]] = [:]
+    /// Last result, shown in Settings.
+    @Published var status = ""
+
+    private var running: Set<String> = []
+
+    /// Loads every enabled chart for "vod" or "series": from disk if under a day old, else from TMDB.
+    func ensure(_ kind: String, force: Bool = false) async {
+        let s = AppSettings.shared
+        let key = Self.apiKey()
+        let region = s.trendingRegion
+        guard s.showTrending, !key.isEmpty, !running.contains(kind) else { return }
+        running.insert(kind)
+        defer { running.remove(kind) }
+        for list in Self.enabledLists() {
+            let id = kind + ":" + list
+            let cacheKey = "tmdb-\(kind)-\(list)-\(region)"
+            let cached = await DiskCache.shared.read(cacheKey, as: TrendingCache.self)
+            if let cached, charts[id]?.isEmpty ?? true { charts[id] = cached.items }
+            if !force, let cached, Date().timeIntervalSince(cached.fetched) < 86_400 { continue }
+            do {
+                let items = try await Self.fetch(kind: kind, list: list, region: region, key: key)
+                if !items.isEmpty {
+                    charts[id] = items
+                    await DiskCache.shared.write(cacheKey, TrendingCache(region: region, fetched: Date(), items: items))
+                }
+                status = "Updated " + Date().formatted(date: .omitted, time: .shortened)
+            } catch {
+                status = (error as? LocalizedError)?.errorDescription ?? "Couldn't reach TMDB."
+                if error is KeyRejected { break }
+            }
+        }
+    }
+
+    /// Drop the charts in memory (after the key or country changes) so the next load starts fresh.
+    func reset() { charts = [:]; status = "" }
+
+    // MARK: TMDB
+
+    struct KeyRejected: LocalizedError {
+        var errorDescription: String? { "TMDB didn't accept that key. Check it in Settings > Movies & Series." }
+    }
+
+    /// Mixes several TMDB lists into one ranking. "Popular on streaming in <country>" counts most,
+    /// then today's trending titles and the country's popular list.
+    nonisolated static func fetch(kind: String, list: String, region: String, key: String) async throws -> [TMDBTitle] {
+        let t = kind == "vod" ? "movie" : "tv"
+        // News, talk, reality and soaps crowd the TV charts but aren't what people browse for.
+        let skipGenres: Set<Int> = [10763, 10764, 10766, 10767]
+        let tvSkip = t == "tv" ? "&without_genres=10763,10764,10766,10767" : ""
+        let sources: [(String, Int, Double)]
+        if let provider = providers[list] {
+            // Most popular titles on that service in the country right now.
+            let d = "discover/\(t)?watch_region=\(region)&with_watch_providers=\(provider)&with_watch_monetization_types=flatrate&sort_by=popularity.desc&include_adult=false" + tvSkip
+            sources = [(d, 1, 1.0), (d, 2, 1.0), (d, 3, 1.0)]
+        } else {
+            sources = topSources(t, region: region, tvSkip: tvSkip)
+        }
+        return try await rank(sources, key: key, skipGenres: skipGenres)
+    }
+
+    private nonisolated static func topSources(_ t: String, region: String, tvSkip: String) -> [(String, Int, Double)] {
+        var discover = "discover/\(t)?watch_region=\(region)&with_watch_monetization_types=flatrate%7Cfree%7Cads%7Crent&sort_by=popularity.desc&include_adult=false"
+        discover += tvSkip
+        var sources: [(String, Int, Double)] = [
+            (discover, 1, 1.0), (discover, 2, 1.0), (discover, 3, 1.0),
+            ("trending/\(t)/day", 1, 0.9), ("trending/\(t)/day", 2, 0.9),
+            ("trending/\(t)/week", 1, 0.6),
+        ]
+        if t == "movie" { sources += [("movie/popular?region=\(region)", 1, 0.5), ("movie/now_playing?region=\(region)", 1, 0.3)] }
+        return sources
+    }
+
+    private nonisolated static func rank(_ sources: [(String, Int, Double)], key: String, skipGenres: Set<Int>) async throws -> [TMDBTitle] {
+        var score: [Int: Double] = [:]
+        var byId: [Int: TMDBTitle] = [:]
+        var order: [Int] = []
+        for (path, page, weight) in sources {
+            guard let results = try await fetchPage(path, page: page, key: key) else { continue }
+            for (i, o) in results.enumerated() {
+                let genres = (o["genre_ids"] as? [Any])?.compactMap { ($0 as? NSNumber)?.intValue } ?? []
+                if genres.contains(where: skipGenres.contains) { continue }
+                if (o["adult"] as? Bool) == true { continue }
+                guard let id = (o["id"] as? NSNumber)?.intValue else { continue }
+                let rank = (page - 1) * 20 + i
+                score[id, default: 0] += weight * Double(80 - min(rank, 79)) / 80
+                if byId[id] == nil {
+                    let title = (o["title"] as? String) ?? (o["name"] as? String) ?? ""
+                    let original = (o["original_title"] as? String) ?? (o["original_name"] as? String) ?? ""
+                    let date = (o["release_date"] as? String) ?? (o["first_air_date"] as? String) ?? ""
+                    let poster = (o["poster_path"] as? String).flatMap { $0.hasPrefix("/") ? "https://image.tmdb.org/t/p/w342" + $0 : nil } ?? ""
+                    let rating = (o["vote_average"] as? NSNumber)?.doubleValue ?? 0
+                    byId[id] = TMDBTitle(id: id, title: title, original: original, year: Int(date.prefix(4)) ?? 0, poster: poster, rating: rating)
+                    order.append(id)
+                }
+            }
+        }
+        return order.sorted { (score[$0] ?? 0) > (score[$1] ?? 0) }.compactMap { byId[$0] }
+    }
+
+    private nonisolated static func fetchPage(_ path: String, page: Int, key: String) async throws -> [[String: Any]]? {
+        // A v4 "read access token" is a long JWT and goes in a header; a v3 API key goes in the URL.
+        let bearer = key.count > 60 && key.filter { $0 == "." }.count == 2
+        var url = "https://api.themoviedb.org/3/" + path + (path.contains("?") ? "&" : "?") + "page=\(page)&language=en-US"
+        if !bearer { url += "&api_key=" + (key.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? key) }
+        guard let u = URL(string: url) else { return nil }
+        var req = URLRequest(url: u, timeoutInterval: 15)
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        if bearer { req.setValue("Bearer " + key, forHTTPHeaderField: "Authorization") }
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        if code == 401 { throw KeyRejected() }
+        guard code == 200, let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        return root["results"] as? [[String: Any]]
+    }
+}
+
+/// Finds the provider's copy of each chart title: by TMDB id first, then by cleaned-up title and year.
+enum TitleMatch {
+    private static func strip(_ s: String, _ pattern: String) -> String {
+        s.replacingOccurrences(of: pattern, with: " ", options: .regularExpression)
+    }
+
+    /// "EN - Dune: Part Two (2024) [4K]" -> "dune part two"
+    static func norm(_ raw: String) -> String {
+        var s = raw
+        for _ in 0..<2 {
+            s = s.replacingOccurrences(of: #"^\s*[\[(|]\s*[^\])|]{1,12}\s*[\])|]\s*[-:|]?\s*"#, with: "", options: .regularExpression)
+            s = s.replacingOccurrences(of: #"^\s*[A-Z0-9][A-Z0-9+]{1,5}(?:\s[A-Z0-9+]{2,5})?\s*[-|–]\s+"#, with: "", options: .regularExpression)
+            s = s.replacingOccurrences(of: #"^\s*[A-Z]{2}:\s+"#, with: "", options: .regularExpression)
+        }
+        s = strip(s, #"[(\[]\s*(19|20)\d{2}\s*[)\]]"#)
+        s = strip(s, #"\s[-–|]\s*(19|20)\d{2}\s*$"#)
+        s = strip(s, #"\[[^\]]*\]"#)
+        s = s.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil).lowercased()
+        s = s.replacingOccurrences(of: "&", with: " and ")
+        s = strip(s, #"\b(4k|uhd|fhd|hd|sd|hevc|h265|x265|1080p|720p|2160p|multi|multisub|vostfr|subbed|dubbed|imax)\b"#)
+        s = strip(s, #"[^a-z0-9]+"#).trimmingCharacters(in: .whitespaces)
+        if s.hasPrefix("the ") { s.removeFirst(4) }
+        return s
+    }
+
+    /// Chart titles the provider has, in chart order, at most `limit`. Each provider item is used once.
+    static func match<T>(_ chart: [TMDBTitle], _ items: [T], limit: Int,
+                         id: (T) -> String, tmdb: (T) -> String, name: (T) -> String, year: (T) -> Int,
+                         allowed: (T) -> Bool) -> [T] {
+        guard !chart.isEmpty, !items.isEmpty else { return [] }
+        var byTmdb: [String: [T]] = [:]
+        var byName: [String: [T]] = [:]
+        for x in items where allowed(x) {
+            let t = tmdb(x).trimmingCharacters(in: .whitespaces)
+            if !t.isEmpty && t != "0" { byTmdb[t, default: []].append(x) }
+            byName[norm(name(x)), default: []].append(x)
+        }
+        var used = Set<String>()
+        var out: [T] = []
+        for c in chart {
+            if out.count >= limit { break }
+            var cands = byTmdb[String(c.id)] ?? []
+            if cands.isEmpty {
+                let keys = Set([norm(c.title), norm(c.original)]).filter { !$0.isEmpty }
+                cands = keys.flatMap { byName[$0] ?? [] }.filter { c.year == 0 || year($0) == 0 || abs(year($0) - c.year) <= 1 }
+                // Prefer an exact year, so a remake doesn't stand in for the original.
+                cands = cands.filter { year($0) == c.year } + cands.filter { year($0) != c.year }
+            }
+            guard let pick = cands.first(where: { !used.contains(id($0)) }) else { continue }
+            used.insert(id(pick))
+            out.append(pick)
+        }
+        return out
+    }
+}

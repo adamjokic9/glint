@@ -63,7 +63,7 @@ import java.util.Date
 
 private val sections = listOf(
     "playlists" to "Playlists", "general" to "General", "appearance" to "Appearance", "live" to "Live TV", "groups" to "Groups",
-    "guide" to "TV Guide", "sports" to "Sports", "player" to "Player", "parental" to "Parental control", "storage" to "Storage",
+    "vod" to "Movies & Series", "guide" to "TV Guide", "sports" to "Sports", "player" to "Player", "parental" to "Parental control", "storage" to "Storage",
     "about" to "About & updates",
 )
 
@@ -90,6 +90,7 @@ fun SettingsScreen(
                 "appearance" -> AppearancePane()
                 "live" -> LivePane(live)
                 "groups" -> GroupsPane(live, movies, series)
+                "vod" -> VodPane()
                 "guide" -> GuidePane(live)
                 "sports" -> SportsPane()
                 "player" -> PlayerPane()
@@ -393,6 +394,43 @@ private fun GuidePane(live: LiveStore) = Pane {
     }
     item { SettingRow("Update TV guide now", subtitle = "Fetches fresh programme info for every channel") { live.refreshEpg() } }
     item { ChoiceRow("Hours shown in the guide", (1..6).map { "$it" to "$it hours" }, Prefs.guideHours.toString()) { Prefs.guideHours = it.toInt() } }
+}
+
+@Composable
+private fun VodPane() {
+    val scope = rememberCoroutineScope()
+    val region = app.adamtv.tv.data.Trending.regionName()
+    Pane {
+        item { Caption("Trending") }
+        item {
+            T("Rows at the top of Movies and Series show what people in $region are watching right now (overall, on Netflix " +
+                "and on Prime Video), only titles your playlist has. The charts come from TMDB once a day. ATV has a key built in; " +
+                "you only need your own (themoviedb.org > Settings > API) if you want to use a different one.", size = 12.sp, color = C.dim, maxLines = 4)
+        }
+        item { ToggleRow("Show Trending row", Prefs.showTrending) { Prefs.showTrending = it } }
+        item {
+            ChoiceRow("Country", app.adamtv.tv.data.Trending.regions, Prefs.trendingRegion) {
+                Prefs.trendingRegion = it; app.adamtv.tv.data.Trending.reset()
+            }
+        }
+        item {
+            ToggleRow("Top on Netflix row", "netflix" in Prefs.trendingServices) {
+                Prefs.trendingServices = if (it) Prefs.trendingServices + "netflix" else Prefs.trendingServices - "netflix"
+            }
+        }
+        item {
+            ToggleRow("Top on Prime Video row", "prime" in Prefs.trendingServices) {
+                Prefs.trendingServices = if (it) Prefs.trendingServices + "prime" else Prefs.trendingServices - "prime"
+            }
+        }
+        item { TextRow("Your own TMDB key (optional)", Prefs.tmdbKey, if (app.adamtv.tv.data.Trending.builtInKey.isNotEmpty()) "Leave empty to use the built-in key" else "API key (or read access token)") { Prefs.tmdbKey = it; app.adamtv.tv.data.Trending.reset() } }
+        item {
+            SettingRow("Refresh trending now", app.adamtv.tv.data.Trending.status.value.ifEmpty { null },
+                if (!app.adamtv.tv.data.Trending.hasKey()) "Add a TMDB key first" else "Otherwise it refreshes once a day") {
+                scope.launch { app.adamtv.tv.data.Trending.ensure("vod", true); app.adamtv.tv.data.Trending.ensure("series", true) }
+            }
+        }
+    }
 }
 
 @Composable
