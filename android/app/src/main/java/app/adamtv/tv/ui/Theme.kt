@@ -1,5 +1,6 @@
 package app.adamtv.tv.ui
 
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -179,12 +180,18 @@ fun Focusable(
 ) {
     val src = remember { MutableInteractionSource() }
     val focused by src.collectIsFocusedAsState()
-    if (onFocus != null) {
-        androidx.compose.runtime.LaunchedEffect(focused) { onFocus(focused) }
+    // Focus callback straight from the focus system. It used to start a coroutine per item
+    // (LaunchedEffect), which added up in the guide, where every row has several items.
+    val focusCb = if (onFocus == null) Modifier else {
+        val last = remember { booleanArrayOf(false) }
+        val cb by androidx.compose.runtime.rememberUpdatedState(onFocus)
+        Modifier.onFocusChanged { s -> if (s.isFocused != last[0]) { last[0] = s.isFocused; cb(s.isFocused) } }
     }
     Box(
         modifier
-            .scale(if (focused) focusScale else 1f)
+            .then(focusCb)
+            // No scale layer for items that never grow (most guide cells): one less layer each.
+            .then(if (focusScale != 1f) Modifier.scale(if (focused) focusScale else 1f) else Modifier)
             .clip(shape)
             .then(
                 when {
