@@ -65,7 +65,25 @@ PLIST
 mkdir -p "$APP/Contents/Resources/en.lproj"
 printf '"CFBundleDisplayName" = "ATV";\n"CFBundleName" = "ATV";\n' > "$APP/Contents/Resources/en.lproj/InfoPlist.strings"
 
-# Ad-hoc signature so macOS will run it (right-click > Open the first time).
-codesign --force --deep --sign - "$APP"
+# Signing. With MAC_SIGN_P12_B64/MAC_SIGN_PASSWORD (a free self-signed certificate kept in the
+# repo's secrets) every build carries the same signature, so macOS remembers what you allowed
+# (saved login in the Keychain, folder access) across updates. An ad-hoc signature changes with
+# every build, so macOS asked again after each update. Without the secrets: ad-hoc, as before.
+if [ -n "${MAC_SIGN_P12_B64:-}" ] && [ -n "${MAC_SIGN_PASSWORD:-}" ]; then
+  KC="$PWD/dist/sign.keychain-db"; KCPW=$(uuidgen)
+  echo "$MAC_SIGN_P12_B64" | base64 --decode > dist/sign.p12
+  security create-keychain -p "$KCPW" "$KC"
+  security set-keychain-settings "$KC"
+  security unlock-keychain -p "$KCPW" "$KC"
+  security import dist/sign.p12 -k "$KC" -P "$MAC_SIGN_PASSWORD" -T /usr/bin/codesign
+  security set-key-partition-list -S apple-tool:,apple: -s -k "$KCPW" "$KC" >/dev/null
+  security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+  rm -f dist/sign.p12
+  codesign --force --deep --keychain "$KC" --sign "ATV Self-Signed Code Signing" "$APP"
+  codesign -d -r- "$APP" 2>&1 | grep designated || true
+  security delete-keychain "$KC" || true
+else
+  codesign --force --deep --sign - "$APP"
+fi
 (cd dist && ditto -c -k --keepParent AdamTV.app AdamTV.zip)
 du -sh "$APP" dist/AdamTV.zip

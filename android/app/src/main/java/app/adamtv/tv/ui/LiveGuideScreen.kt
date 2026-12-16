@@ -88,7 +88,9 @@ fun LiveGuide(
     var search by rememberSaveable(pick) { mutableStateOf("") }
     var unlock by remember { mutableStateOf<Category?>(null) }
     var windowStart by remember { mutableLongStateOf(System.currentTimeMillis() / HALF_HOUR * HALF_HOUR) }
-    var details by remember { mutableStateOf<Pair<Channel, Programme?>?>(null) }
+    // Read only inside Details: every D-pad press changes it, and reading it here redrew the whole
+    // guide (every visible row) on each press, which is what made fast scrolling stutter.
+    val details = remember { mutableStateOf<Pair<Channel, Programme?>?>(null) }
     val favs by Library.favorites
     val all by store.channels
     val list = remember(all, category, search, favs, Prefs.channelSort, Prefs.hiddenCategories, Prefs.unlocked.value, Prefs.lockedCategories) {
@@ -176,10 +178,7 @@ fun LiveGuide(
                         val show = (mode as GuideMode.Browse).showPreview
                         if (current != null && show) {
                             PlayerSurface(Modifier.fillMaxSize(), handoff = true)
-                            val err = PlayerHost.error.value
-                            if (err != null) T(err, Modifier.align(Alignment.Center).padding(10.dp), size = 12.sp, maxLines = 3)
-                            else if (PlayerHost.buffering.value) T("Loading…", Modifier.align(Alignment.Center), color = C.dim)
-                            PlayerHost.quality.value?.let { q -> Box(Modifier.align(Alignment.TopEnd).padding(6.dp)) { Badge(q, C.cyan) } }
+                            PreviewStatus()
                         } else if (current == null) Centered("Press OK on a channel to preview it. Press OK again for full screen.")
                     }
                     Details(store, details, h24, Modifier.weight(1f).fillMaxHeight()) { onFullscreen(list) }
@@ -240,8 +239,8 @@ fun LiveGuide(
                                 GuideRow(
                                     store, ch, store.schedules[ch.id], windowStart, windowEnd, chW, lineW, playing, h24, fr,
                                     onActivate = { activate(ch) },
-                                    onFocusProgramme = { p -> details = ch to p },
-                                    onSelectFuture = { p -> details = ch to p },
+                                    onFocusProgramme = { p -> details.value = ch to p },
+                                    onSelectFuture = { p -> details.value = ch to p },
                                 )
                             }
                         }
@@ -259,8 +258,20 @@ fun LiveGuide(
     }
 }
 
+/** Player messages over the preview. Its own composable, so player updates redraw only this. */
 @Composable
-private fun Details(store: LiveStore, sel: Pair<Channel, Programme?>?, h24: Boolean, modifier: Modifier, onWatch: () -> Unit) {
+private fun PreviewStatus() {
+    Box(Modifier.fillMaxSize()) {
+        val err = PlayerHost.error.value
+        if (err != null) T(err, Modifier.align(Alignment.Center).padding(10.dp), size = 12.sp, maxLines = 3)
+        else if (PlayerHost.buffering.value) T("Loading…", Modifier.align(Alignment.Center), color = C.dim)
+        PlayerHost.quality.value?.let { q -> Box(Modifier.align(Alignment.TopEnd).padding(6.dp)) { Badge(q, C.cyan) } }
+    }
+}
+
+@Composable
+private fun Details(store: LiveStore, selState: androidx.compose.runtime.State<Pair<Channel, Programme?>?>, h24: Boolean, modifier: Modifier, onWatch: () -> Unit) {
+    val sel = selState.value
     val ch = sel?.first ?: store.current.value
     val p = sel?.second ?: ch?.let { c -> (store.schedules[c.id] ?: store.nowNext[c.id])?.firstOrNull { it.isNow() } }
     Column(modifier.card(radius = 14.dp).padding(12.dp)) {

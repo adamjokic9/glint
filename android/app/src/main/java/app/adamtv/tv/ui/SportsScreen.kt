@@ -49,6 +49,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -165,7 +166,7 @@ fun SportsScreen(
     Row(Modifier.fillMaxSize().padding(start = 4.dp, end = 16.dp, top = 14.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         LeagueSidebar(leagues, selected, onRight = {
             // ▶ from the leagues: always the first game, never whichever card sat level with the row.
-            scope.launch { runCatching { gridState.scrollToItem(0) }; kotlinx.coroutines.delay(60); runCatching { firstCard.requestFocus() } }
+            scope.launch { runCatching { gridState.scrollToItem(0) }; focusWhenReady(firstCard) }
             true
         }) { selected = it }
         Column(Modifier.weight(1f).fillMaxHeight()) {
@@ -374,6 +375,16 @@ internal fun DayPill(text: String, on: Boolean, onClick: () -> Unit) {
     }
 }
 
+/** Focuses [fr] as soon as its item is laid out (a slow Fire TV can take a few frames). */
+private suspend fun focusWhenReady(fr: FocusRequester): Boolean {
+    repeat(12) {
+        kotlinx.coroutines.delay(50)
+        if (runCatching { fr.requestFocus() }.isSuccess) return true
+    }
+    return false
+}
+
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 private fun GameGrid(
     groups: List<Pair<League, List<SportsGame>>>, showHeaders: Boolean, finding: String?,
@@ -386,7 +397,8 @@ private fun GameGrid(
     val restore = Sports.restoreFocus.value
     LaunchedEffect(restore) {
         if (!restore) return@LaunchedEffect
-        Sports.restoreFocus.value = false
+        // Cleared only at the end: clearing it first restarted this effect (its key changed) and
+        // cancelled it before it could move the focus, so the side menu kept it instead.
         val key = Sports.lastGame
         var i = 0; var at = -1
         for ((l, g) in groups) {
@@ -394,10 +406,18 @@ private fun GameGrid(
             for (game in g) { if (l.id + "-" + game.id == key) at = i; i++ }
         }
         kotlinx.coroutines.delay(150)
-        if (at < 0 || runCatching { state.scrollToItem(maxOf(0, at - 3)); kotlinx.coroutines.delay(60); back.requestFocus() }.isFailure) onRestoreFailed()
+        val ok = at >= 0 && runCatching { state.scrollToItem(maxOf(0, at - 3)) }.isSuccess && focusWhenReady(back)
+        if (!ok) onRestoreFailed()
+        Sports.restoreFocus.value = false
     }
     LazyVerticalGrid(
-        GridCells.Fixed(3), Modifier.fillMaxSize(), state = state,
+        GridCells.Fixed(3),
+        // Focus arriving from outside (the leagues, the header) lands on the first game, not on
+        // whichever card happens to be level with where it came from.
+        Modifier.fillMaxSize().focusProperties {
+            enter = { if (state.firstVisibleItemIndex <= 1) firstCard else FocusRequester.Default }
+        },
+        state = state,
         contentPadding = PaddingValues(top = 4.dp, bottom = 16.dp, start = 2.dp, end = 2.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
