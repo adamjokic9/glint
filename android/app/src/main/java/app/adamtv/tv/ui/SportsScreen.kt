@@ -275,6 +275,7 @@ fun SportsScreen(
                     SpacerW(12.dp)
                     ScoreBug(focusGame, boxes[focusGame.id], finding == focusGame.id, Modifier.width(bugW).fillMaxHeight(),
                         onWatch = { watch(focusGame, false) },
+                        onChoose = { watch(focusGame, true) },
                         onMulti = { Sports.toggleMulti(focusGame) },
                         onRemind = { Sports.toggleReminder(focusGame) },
                     ) { Sports.lastGame = focusGame.league + "-" + focusGame.id; detail = focusGame }
@@ -614,7 +615,7 @@ private fun periodsFor(g: SportsGame, box: BoxScore?): List<String> {
 @Composable
 private fun ScoreBug(
     g: SportsGame, box: BoxScore?, finding: Boolean, modifier: Modifier,
-    onWatch: () -> Unit, onMulti: () -> Unit, onRemind: () -> Unit, onStats: () -> Unit,
+    onWatch: () -> Unit, onChoose: () -> Unit, onMulti: () -> Unit, onRemind: () -> Unit, onStats: () -> Unit,
 ) {
     val h24 = Fmt.is24()
     val league = LeagueById[g.league]
@@ -683,7 +684,9 @@ private fun ScoreBug(
         SpacerH(10.dp)
         if (g.state != GameState.Final) {
             BugButton(if (finding) "Finding the channel…" else "Watch" + (g.networks.firstOrNull()?.let { " · $it" } ?: ""),
-                Icons.Filled.PlayArrow, primary = true, onClick = onWatch)
+                Icons.Filled.PlayArrow, primary = true, onLongClick = onChoose, onClick = onWatch)
+            SpacerH(3.dp)
+            T("Hold OK to choose a channel", Modifier.fillMaxWidth(), size = 8.5.sp, color = C.dim, align = TextAlign.Center)
             SpacerH(6.dp)
         }
         Row {
@@ -733,8 +736,11 @@ private fun BugBar(left: String, label: String, right: String, a: Double?, h: Do
 }
 
 @Composable
-private fun BugButton(text: String, icon: ImageVector, modifier: Modifier = Modifier, primary: Boolean = false, stats: Boolean = false, onClick: () -> Unit) {
-    Focusable(onClick, modifier.fillMaxWidth().height(if (primary) 32.dp else 28.dp), radius = 10.dp, focusScale = 1.03f) { f ->
+private fun BugButton(
+    text: String, icon: ImageVector, modifier: Modifier = Modifier, primary: Boolean = false, stats: Boolean = false,
+    onLongClick: (() -> Unit)? = null, onClick: () -> Unit,
+) {
+    Focusable(onClick, modifier.fillMaxWidth().height(if (primary) 32.dp else 28.dp), onLongClick = onLongClick, radius = 10.dp, focusScale = 1.03f) { f ->
         val bg = when {
             f -> C.text
             primary -> C.text.copy(alpha = 0.9f)

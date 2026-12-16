@@ -953,6 +953,9 @@ struct ScoreBug: View {
                 }
                 .buttonStyle(.plain)
                 .contextMenu { Button("Choose channel…") { onWatch(true) } }
+                Text("Right-click Watch to choose a channel")
+                    .font(.system(size: 10.5)).foregroundStyle(Theme.textDim)
+                    .frame(maxWidth: .infinity).padding(.top, -3)
             }
             HStack(spacing: 8) {
                 if game.state == .pre {
