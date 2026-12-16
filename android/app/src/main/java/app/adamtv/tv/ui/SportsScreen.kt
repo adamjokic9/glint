@@ -136,7 +136,7 @@ fun SportsScreen(
     /** Games Multiview couldn't find a channel for (shown under the title). */
     var multiNote by remember { mutableStateOf<String?>(null) }
     /** Game in the score bug (follows the focus in the list). */
-    var focusId by remember { mutableStateOf<String?>(null) }
+    var focusId by Sports.focusedGame
     val boxes = remember { mutableStateMapOf<String, BoxScore>() }
     val listState = remember(selected, day) { LazyListState() }
     val firstRow = remember { FocusRequester() }
@@ -144,6 +144,9 @@ fun SportsScreen(
     fun watch(g: SportsGame, choose: Boolean) {
         if (finding != null) return
         finding = g.id
+        // Remembered for Back: the score bug's Watch didn't set it, so Back landed on the first game.
+        Sports.lastGame = g.league + "-" + g.id
+        focusId = g.id
         scope.launch {
             var matches = emptyList<app.adamtv.tv.data.GameMatch>()
             try {

@@ -40,6 +40,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
@@ -100,6 +102,7 @@ fun AppRoot() {
     }
 }
 
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 private fun MainScreen(account: Account) {
     val api = remember(account.id) { XtreamApi(account.credentials) }
@@ -269,6 +272,10 @@ private fun MainScreen(account: Account) {
               Modifier.width(railW).fillMaxHeight()
                   .background(if (tabsFocused) Brush.horizontalGradient(listOf(C.bg, C.bg.copy(alpha = 0.97f)))
                       else Brush.horizontalGradient(listOf(C.bg.copy(alpha = 0.55f), Color.Transparent)))
+                  // Moving into the menu (Left from the groups) lands on the section you're in,
+                  // not on whichever icon happens to sit level with the group (often Sports, the first).
+                  .focusProperties { enter = { railFocus[section]!! } }
+                  .focusGroup()
                   .onFocusChanged { tabsFocused = it.hasFocus }
                   .holdBack {
                       // Hold Back on the menu while in the Live TV Guide: preview channel to full screen.

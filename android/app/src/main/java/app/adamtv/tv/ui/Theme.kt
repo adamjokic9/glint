@@ -297,7 +297,9 @@ fun GradientBar(value: Float, modifier: Modifier = Modifier, height: Dp = 3.dp) 
 /** Slowly scrolls text that doesn't fit, only while focused. */
 @OptIn(ExperimentalFoundationApi::class)
 fun marquee(on: Boolean): Modifier =
-    if (on) Modifier.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 700, velocity = 28.dp) else Modifier
+    // Scrolls a long title twice, then stops: an endless marquee kept the Fire TV drawing frames
+    // non-stop (about 30% of the main thread) while the cursor rested on a long title.
+    if (on) Modifier.basicMarquee(iterations = 2, initialDelayMillis = 900, velocity = 28.dp) else Modifier
 
 /** Small uppercase label like the Mac app's section captions. */
 @Composable

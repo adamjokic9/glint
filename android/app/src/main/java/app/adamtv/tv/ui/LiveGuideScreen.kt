@@ -110,6 +110,26 @@ fun LiveGuide(
         if (jump > 0) { delay(120); runCatching { listState.scrollToItem(0) }; delay(80); runCatching { firstFr.requestFocus() } }
     }
 
+    // Opening the guide: start at the playing channel. The list or the playing channel often
+    // arrive a moment after the screen is built, so the initial index alone left it at channel 1.
+    var placed by remember { mutableStateOf(false) }
+    val currentId = current?.id
+    LaunchedEffect(list, currentId) {
+        if (placed || pick || list.isEmpty() || currentId == null) return@LaunchedEffect
+        placed = true
+        val i = list.indexOfFirst { it.id == currentId }
+        if (i >= 0 && listState.layoutInfo.visibleItemsInfo.none { it.key == currentId }) {
+            runCatching { listState.scrollToItem(maxOf(0, i - 2)) }
+        }
+    }
+    var toCurrent by remember { mutableStateOf(0) }
+    LaunchedEffect(toCurrent) {
+        if (toCurrent > 0) {
+            val i = list.indexOfFirst { it.id == store.current.value?.id }
+            if (i >= 0) { runCatching { listState.scrollToItem(maxOf(0, i - 2)) }; delay(80); runCatching { currentFr.requestFocus() } }
+        }
+    }
+
     // Group previewed from the sidebar: show it from the top.
     var previewed by remember { mutableStateOf(0) }
     LaunchedEffect(previewed) { if (previewed > 0) runCatching { listState.scrollToItem(0) } }
@@ -152,11 +172,12 @@ fun LiveGuide(
             onMove = { id, d -> Prefs.moveCategory("live", store.categories.value, id, d) },
             onPreview = { category = it; previewed++ },
             onRight = {
-                // Into the guide: the playing channel if it's in view, otherwise the first channel.
+                // Into the guide: the playing channel if it's in this group, otherwise the first channel.
                 val vis = listState.layoutInfo.visibleItemsInfo
                 when {
                     list.isEmpty() -> false
                     vis.any { it.key == store.current.value?.id } -> runCatching { currentFr.requestFocus() }.isSuccess
+                    list.any { it.id == store.current.value?.id } -> { toCurrent++; true }   // scrolls to it, then focuses it
                     vis.any { it.key == list.first().id } -> runCatching { firstFr.requestFocus() }.isSuccess
                     else -> { jump++; true }   // scrolls to the top, then focuses the first channel
                 }
@@ -237,7 +258,7 @@ fun LiveGuide(
                                     .then(if (playing) Modifier.focusRequester(currentFr) else Modifier)
                                     .then(if (isFirst) Modifier.focusRequester(firstFr) else Modifier)
                                 GuideRow(
-                                    store, ch, store.schedules[ch.id], windowStart, windowEnd, chW, lineW, playing, h24, fr,
+                                    store, ch, store.schedule(ch.id), windowStart, windowEnd, chW, lineW, playing, h24, fr,
                                     onActivate = { activate(ch) },
                                     onFocusProgramme = { p -> details.value = ch to p },
                                     onSelectFuture = { p -> details.value = ch to p },
@@ -273,7 +294,7 @@ private fun PreviewStatus() {
 private fun Details(store: LiveStore, selState: androidx.compose.runtime.State<Pair<Channel, Programme?>?>, h24: Boolean, modifier: Modifier, onWatch: () -> Unit) {
     val sel = selState.value
     val ch = sel?.first ?: store.current.value
-    val p = sel?.second ?: ch?.let { c -> (store.schedules[c.id] ?: store.nowNext[c.id])?.firstOrNull { it.isNow() } }
+    val p = sel?.second ?: ch?.let { c -> (store.schedule(c.id) ?: store.nowNext[c.id])?.firstOrNull { it.isNow() } }
     Column(modifier.card(radius = 14.dp).padding(12.dp)) {
         if (ch == null) { Centered("Move through the guide to see what's on"); return@Column }
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -330,7 +351,7 @@ private fun GuideRow(
                 if (Library.isFavorite(ch.id)) { SpacerW(3.dp); Icon(Icons.Filled.Star, tint = C.warn, size = 10.dp) }
                 if (Prefs.showBadges) {
                     Library.quality(ch.id)?.let { SpacerW(4.dp); Badge(it.substringBefore(" "), C.cyan) }
-                    store.probes[ch.id]?.let { ms -> SpacerW(4.dp); Badge(if (ms < 0) "off" else "${ms}", pingColor(ms)) }
+                    store.probe(ch.id)?.let { ms -> SpacerW(4.dp); Badge(if (ms < 0) "off" else "${ms}", pingColor(ms)) }
                 }
             }
         }
