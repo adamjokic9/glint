@@ -136,6 +136,8 @@ object PlayerHost {
     fun play(url: String, live: Boolean, startMs: Long = 0) {
         if (url == currentUrl.value && _player?.isPlaying == true) return
         isLive = live; retries = 0
+        // A retry still pending for the previous stream would restart this one a moment later.
+        main.removeCallbacksAndMessages(null)
         error.value = null; quality.value = null
         currentUrl.value = url
         val p = player

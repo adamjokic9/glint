@@ -370,6 +370,12 @@ object Sports {
     val failed = mutableStateMapOf<String, Boolean>()
     val updated = mutableLongStateOf(0L)
     val dayOffset = mutableIntStateOf(0)
+    /** League picked in Sports. Kept here so it survives a trip to full screen and back. */
+    val lastLeague = androidx.compose.runtime.mutableStateOf("all")
+    /** Game card last opened ("league-gameId"); Back from the game puts focus back on it. */
+    var lastGame: String? = null
+    /** Set when returning from a game: Sports focuses [lastGame] instead of the league list. */
+    val restoreFocus = androidx.compose.runtime.mutableStateOf(false)
     /** Sports is on screen. */
     val visible = mutableStateOf(false)
     val alert = mutableStateOf<SportsAlert?>(null)

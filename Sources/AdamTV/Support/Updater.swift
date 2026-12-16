@@ -107,7 +107,8 @@ final class Updater: ObservableObject {
             do {
                 let zip = try await download(rel.download)
                 state = .installing
-                let newApp = try unzip(zip)
+                // Unzipping ~75 MB takes a few seconds: do it off the main thread so the window stays responsive.
+                let newApp = try await Task.detached { try Self.unzip(zip) }.value
                 try relaunch(replacingWith: newApp, version: rel.version)
             } catch {
                 state = .failed("Update failed: \(error.localizedDescription)")
@@ -136,7 +137,7 @@ final class Updater: ObservableObject {
         func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {}
     }
 
-    private func unzip(_ zip: URL) throws -> URL {
+    nonisolated private static func unzip(_ zip: URL) throws -> URL {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("AdamTV-update-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let p = Process()

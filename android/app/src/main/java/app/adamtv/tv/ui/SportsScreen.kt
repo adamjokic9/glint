@@ -49,6 +49,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -97,7 +103,7 @@ fun SportsScreen(
     onFind: (String) -> Unit,
     onMultiview: (List<app.adamtv.tv.data.Channel>) -> Unit,
 ) {
-    var selected by rememberSaveable { mutableStateOf(ALL) }
+    var selected by Sports.lastLeague
     val leagues = Leagues.filter { it.id !in Prefs.sportsOff }
     if (selected != ALL && selected != FAV && leagues.none { it.id == selected }) selected = ALL
     val scope = rememberCoroutineScope()
@@ -107,6 +113,9 @@ fun SportsScreen(
     var detail by remember { mutableStateOf<SportsGame?>(null) }
     var standings by remember { mutableStateOf<League?>(null) }
     var openingMulti by remember { mutableStateOf(false) }
+    val gridState = remember(selected) { androidx.compose.foundation.lazy.grid.LazyGridState() }
+    val firstCard = remember { FocusRequester() }
+    val entry = LocalGroupEntry.current
     fun watch(g: SportsGame, choose: Boolean) {
         if (finding != null) return
         finding = g.id
@@ -154,7 +163,11 @@ fun SportsScreen(
     LaunchedEffect(pending) { if (pending != null) { Sports.pendingWatch.value = null; watch(pending, false) } }
 
     Row(Modifier.fillMaxSize().padding(start = 4.dp, end = 16.dp, top = 14.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        LeagueSidebar(leagues, selected) { selected = it }
+        LeagueSidebar(leagues, selected, onRight = {
+            // ▶ from the leagues: always the first game, never whichever card sat level with the row.
+            scope.launch { runCatching { gridState.scrollToItem(0) }; kotlinx.coroutines.delay(60); runCatching { firstCard.requestFocus() } }
+            true
+        }) { selected = it }
         Column(Modifier.weight(1f).fillMaxHeight()) {
             Ticker(Sports.ticker())
             val current = LeagueById[selected]
@@ -164,21 +177,27 @@ fun SportsScreen(
                 multi = if (Sports.multi.isEmpty()) null else (if (openingMulti) "Finding channels…" else "Multiview (${Sports.multi.size})"),
                 onMulti = { openMulti() },
             ) { scope.launch { Sports.refreshNow() } }
-            val pick: (SportsGame, Boolean) -> Unit = { g, hold -> if (hold || g.state == GameState.Final) detail = g else watch(g, false) }
+            val pick: (SportsGame, Boolean) -> Unit = { g, hold ->
+                Sports.lastGame = g.league + "-" + g.id
+                if (hold || g.state == GameState.Final) detail = g else watch(g, false)
+            }
+            val grid: @Composable (List<Pair<League, List<SportsGame>>>, Boolean) -> Unit = { groups, headers ->
+                GameGrid(groups, headers, finding, gridState, firstCard, onRestoreFailed = { runCatching { entry?.requestFocus() } }, onPick = pick)
+            }
             when {
                 leagues.isEmpty() -> Centered("All leagues are switched off. Turn some on in Settings > Sports.")
                 selected == FAV -> {
                     val groups = leagues.map { l -> l to Sports.games(l.id).filter { Sports.isFavorite(it) } }.filter { it.second.isNotEmpty() }
                     when {
                         Prefs.sportsFavorites.isEmpty() -> Centered("No teams yet. Hold OK on a game and star your teams.")
-                        groups.isNotEmpty() -> GameGrid(groups, showHeaders = true, finding, pick)
+                        groups.isNotEmpty() -> grid(groups, true)
                         else -> Centered("Your teams don't play ${if (day == 0) "today" else "tomorrow"}")
                     }
                 }
                 current != null -> {
                     val g = Sports.sortedForYou(Sports.games(current.id))
                     when {
-                        g.isNotEmpty() -> GameGrid(listOf(current to g), showHeaders = false, finding, pick)
+                        g.isNotEmpty() -> grid(listOf(current to g), false)
                         Sports.hasFailed(current.id) -> Centered("Couldn't load ${current.name} scores. Trying again shortly.")
                         !Sports.isLoaded(current.id) -> Centered("Loading scores…")
                         current.tsdb.isNotEmpty() && Prefs.sportsDbKey.isBlank() ->
@@ -189,7 +208,7 @@ fun SportsScreen(
                 else -> {
                     val groups = leagues.map { it to Sports.sortedForYou(Sports.games(it.id)) }.filter { it.second.isNotEmpty() }
                     when {
-                        groups.isNotEmpty() -> GameGrid(groups, showHeaders = true, finding, pick)
+                        groups.isNotEmpty() -> grid(groups, true)
                         leagues.all { Sports.isLoaded(it.id) || Sports.hasFailed(it.id) } ->
                             Centered("No games ${if (day == 0) "today" else "tomorrow"} in your leagues")
                         else -> Centered("Loading scores…")
@@ -213,7 +232,7 @@ fun SportsScreen(
 }
 
 @Composable
-private fun LeagueSidebar(leagues: List<League>, selected: String, onSelect: (String) -> Unit) {
+private fun LeagueSidebar(leagues: List<League>, selected: String, onRight: () -> Boolean, onSelect: (String) -> Unit) {
     val entry = LocalGroupEntry.current
     Column(Modifier.width(200.dp).fillMaxHeight().card(radius = 20.dp).padding(vertical = 12.dp)) {
         Caption("Leagues", Modifier.padding(start = 18.dp, bottom = 8.dp))
@@ -230,6 +249,7 @@ private fun LeagueSidebar(leagues: List<League>, selected: String, onSelect: (St
                 val on = id == selected
                 // Resting on a league shows its games, like the groups elsewhere.
                 Focusable({ onSelect(id) }, Modifier.fillMaxWidth().height(34.dp)
+                    .onPreviewKeyEvent { e -> e.type == KeyEventType.KeyDown && e.key == Key.DirectionRight && onRight() }
                     .then(if (on && entry != null) Modifier.focusRequester(entry) else Modifier),
                     selected = on, radius = 10.dp, onFocus = { if (it) onSelect(id) }) { f ->
                     Row(Modifier.fillMaxSize().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -355,9 +375,29 @@ internal fun DayPill(text: String, on: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun GameGrid(groups: List<Pair<League, List<SportsGame>>>, showHeaders: Boolean, finding: String?, onPick: (SportsGame, Boolean) -> Unit) {
+private fun GameGrid(
+    groups: List<Pair<League, List<SportsGame>>>, showHeaders: Boolean, finding: String?,
+    state: androidx.compose.foundation.lazy.grid.LazyGridState, firstCard: FocusRequester,
+    onRestoreFailed: () -> Unit, onPick: (SportsGame, Boolean) -> Unit,
+) {
+    val firstKey = groups.firstOrNull()?.let { (l, g) -> g.firstOrNull()?.let { l.id + "-" + it.id } }
+    val back = remember { FocusRequester() }
+    // Back from a game: scroll to the card that was opened and focus it.
+    val restore = Sports.restoreFocus.value
+    LaunchedEffect(restore) {
+        if (!restore) return@LaunchedEffect
+        Sports.restoreFocus.value = false
+        val key = Sports.lastGame
+        var i = 0; var at = -1
+        for ((l, g) in groups) {
+            if (showHeaders) i++
+            for (game in g) { if (l.id + "-" + game.id == key) at = i; i++ }
+        }
+        kotlinx.coroutines.delay(150)
+        if (at < 0 || runCatching { state.scrollToItem(maxOf(0, at - 3)); kotlinx.coroutines.delay(60); back.requestFocus() }.isFailure) onRestoreFailed()
+    }
     LazyVerticalGrid(
-        GridCells.Fixed(3), Modifier.fillMaxSize(),
+        GridCells.Fixed(3), Modifier.fillMaxSize(), state = state,
         contentPadding = PaddingValues(top = 4.dp, bottom = 16.dp, start = 2.dp, end = 2.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -368,7 +408,11 @@ private fun GameGrid(groups: List<Pair<League, List<SportsGame>>>, showHeaders: 
                 }
             }
             items(games, key = { league.id + "-" + it.id }) { g ->
-                GameCard(g, finding == g.id, Sports.isFavorite(g), Sports.multi.any { it.id == g.id },
+                val key = league.id + "-" + g.id
+                val fr = Modifier
+                    .then(if (key == firstKey) Modifier.focusRequester(firstCard) else Modifier)
+                    .then(if (key == Sports.lastGame) Modifier.focusRequester(back) else Modifier)
+                GameCard(g, finding == g.id, Sports.isFavorite(g), Sports.multi.any { it.id == g.id }, fr,
                     onLongClick = { onPick(g, true) }) { onPick(g, false) }
             }
         }
@@ -376,9 +420,9 @@ private fun GameGrid(groups: List<Pair<League, List<SportsGame>>>, showHeaders: 
 }
 
 @Composable
-private fun GameCard(g: SportsGame, finding: Boolean, favorite: Boolean, inMulti: Boolean, onLongClick: () -> Unit, onClick: () -> Unit) {
+private fun GameCard(g: SportsGame, finding: Boolean, favorite: Boolean, inMulti: Boolean, modifier: Modifier, onLongClick: () -> Unit, onClick: () -> Unit) {
     val h24 = Fmt.is24()
-    Focusable(onClick, Modifier.fillMaxWidth(), radius = 14.dp, focusScale = 1.03f, onLongClick = onLongClick) { f ->
+    Focusable(onClick, Modifier.fillMaxWidth().then(modifier), radius = 14.dp, focusScale = 1.03f, onLongClick = onLongClick) { f ->
         Column(Modifier.fillMaxWidth().card(radius = 14.dp, highlighted = g.state == GameState.Live).padding(horizontal = 11.dp, vertical = 9.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (favorite) { Icon(Icons.Filled.Star, tint = Gold, size = 11.dp); SpacerW(3.dp) }

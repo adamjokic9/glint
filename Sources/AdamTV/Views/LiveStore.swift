@@ -5,7 +5,9 @@ import Combine
 final class LiveStore: ObservableObject {
     let api: XtreamAPI
     @Published var categories: [Category] = []
-    @Published var channels: [Channel] = []
+    @Published var channels: [Channel] = [] { didSet { channelsVersion &+= 1 } }
+    /// Bumped whenever the channel list is replaced, so cached lists know they're stale.
+    private var channelsVersion = 0
     @Published var selectedCategory: String = LiveStore.allId
     @Published var search = ""
     /// Channels to open together in Multiview (from Sports).
@@ -115,9 +117,37 @@ final class LiveStore: ObservableObject {
         return Set(categories.filter { st.isHidden("live:" + $0.id) || isLocked($0) }.map(\.id))
     }
 
+    /// The last list `visible` built and what it was built from. Views ask for the list on every
+    /// redraw (each guide row that loads its schedule causes one), and filtering and sorting a big
+    /// playlist each time made scrolling the guide stutter.
+    private struct VisibleKey: Equatable {
+        let version: Int, category: String, search: String, sort: String
+        let favorites: Set<String>?, blocked: Set<String>
+    }
+    private var visibleCache: (key: VisibleKey, list: [Channel])?
+    private var countsCache: (version: Int, counts: [String: Int])?
+
+    /// Channels per group, for the sidebar.
+    var categoryCounts: [String: Int] {
+        if let c = countsCache, c.version == channelsVersion { return c.counts }
+        let counts = Dictionary(grouping: channels, by: \.categoryId).mapValues(\.count)
+        countsCache = (channelsVersion, counts)
+        return counts
+    }
+
     func visible(favorites: Set<String>) -> [Channel] {
-        var list: [Channel]
         let blocked = blockedCategoryIds
+        let key = VisibleKey(version: channelsVersion, category: selectedCategory, search: search,
+                             sort: AppSettings.shared.channelSort,
+                             favorites: selectedCategory == Self.favId ? favorites : nil, blocked: blocked)
+        if let c = visibleCache, c.key == key { return c.list }
+        let list = buildVisible(favorites: favorites, blocked: blocked)
+        visibleCache = (key, list)
+        return list
+    }
+
+    private func buildVisible(favorites: Set<String>, blocked: Set<String>) -> [Channel] {
+        var list: [Channel]
         switch selectedCategory {
         case Self.allId: list = blocked.isEmpty ? channels : channels.filter { !blocked.contains($0.categoryId) }
         case Self.favId: list = channels.filter { favorites.contains($0.id) }
@@ -246,9 +276,21 @@ final class LiveStore: ObservableObject {
         AppSettings.shared.lastEPGUpdate = Date()
     }
 
+    private var scheduleInFlight: Set<String> = []
+
+    /// Full schedule for a guide row. Waits a moment first: rows that scroll past quickly are
+    /// cancelled before they send anything, so fast scrolling doesn't fire dozens of downloads.
     func loadSchedule(_ ch: Channel) async {
-        guard schedules[ch.id] == nil else { return }
-        schedules[ch.id] = await guide(for: ch)
+        guard schedules[ch.id] == nil, !scheduleInFlight.contains(ch.id) else { return }
+        try? await Task.sleep(for: .milliseconds(250))
+        guard !Task.isCancelled, schedules[ch.id] == nil, !scheduleInFlight.contains(ch.id) else { return }
+        scheduleInFlight.insert(ch.id)
+        defer { scheduleInFlight.remove(ch.id) }
+        let list = await guide(for: ch)
+        // A row that scrolled away mid-download gets a cancelled (empty) answer: don't keep that,
+        // or the row would stay blank until the next guide update.
+        guard !Task.isCancelled else { return }
+        schedules[ch.id] = list
     }
 
     func loadEPG(_ ch: Channel) {

@@ -41,6 +41,9 @@ extension LiveStore {
     /// Puts a channel that is actually streaming first: checks the likely channels in order (at
     /// most four) and stops at the first one on the air. Channels found off the air go last.
     func verifyStreams(_ matches: [GameMatch]) async -> [GameMatch] {
+        // With a one-stream account the check takes the only connection: the provider then refuses
+        // or delays the real stream, which made Watch slow. Rely on the 15 s fallback instead.
+        if maxConnections <= 1 { return matches }
         var out = matches
         var checked = 0
         for i in out.indices {
@@ -77,26 +80,45 @@ extension LiveStore {
 
         // When to look in the guide: now for a game that's on, shortly after kick-off otherwise.
         let at = game.state == .live ? Date() : max(Date(), game.start.addingTimeInterval(10 * 60))
-        var i = 0
-        while i < candidates.count {
-            let batch = Array(candidates[i..<min(i + 8, candidates.count)])
-            await withTaskGroup(of: (Channel, Int, [Programme]?).self) { group in
-                for (ch, base) in batch {
-                    if let cached = nowNext[ch.id], cached.contains(where: { $0.start <= at && $0.end > at }) {
-                        group.addTask { (ch, base, cached) }
-                    } else {
-                        group.addTask { [api] in (ch, base, try? await api.shortEPG(ch.id, limit: 4)) }
-                    }
-                }
-                for await (ch, base, list) in group {
-                    if let list, nowNext[ch.id] == nil { nowNext[ch.id] = list }
-                    let p = list?.first { $0.start <= at && $0.end > at }
-                    let n = p.map { hits($0.title + " " + $0.description) } ?? 0
-                    let score = n == 2 ? 100 : (n == 1 ? 70 : base)
-                    if score > 0 { found[ch.id] = GameMatch(channel: ch, score: score, programme: p?.title) }
-                }
+        // Guide lookups: 12 at a time (a new one starts as each finishes), and at most 5 seconds in
+        // all. Waiting for every batch of 8 in turn is what made Watch take 10+ seconds.
+        func use(_ ch: Channel, _ base: Int, _ list: [Programme]?) {
+            if let list, nowNext[ch.id] == nil { nowNext[ch.id] = list }
+            let p = list?.first { $0.start <= at && $0.end > at }
+            let n = p.map { hits($0.title + " " + $0.description) } ?? 0
+            let score = n == 2 ? 100 : (n == 1 ? 70 : base)
+            if score > found[ch.id]?.score ?? 0 { found[ch.id] = GameMatch(channel: ch, score: score, programme: p?.title) }
+        }
+        var lookups: [(Channel, Int)] = []
+        for (ch, base) in candidates {
+            if let cached = nowNext[ch.id], cached.contains(where: { $0.start <= at && $0.end > at }) { use(ch, base, cached) }
+            else { lookups.append((ch, base)) }
+        }
+        let deadline = Date().addingTimeInterval(5)
+        await withTaskGroup(of: (Channel, Int, [Programme]?)?.self) { group in
+            guard !lookups.isEmpty else { return }
+            var next = 0, running = 0
+            let api = self.api
+            while next < lookups.count && running < 12 {
+                let (ch, base) = lookups[next]; next += 1; running += 1
+                group.addTask { (ch, base, try? await api.shortEPG(ch.id, limit: 4)) }
             }
-            i += 8
+            group.addTask { try? await Task.sleep(for: .seconds(5)); return nil }   // the time limit
+            while let r = await group.next() {
+                guard let r else { break }   // time's up
+                running -= 1
+                use(r.0, r.1, r.2)
+                if next < lookups.count && Date() < deadline {
+                    let (ch, base) = lookups[next]; next += 1; running += 1
+                    group.addTask { (ch, base, try? await api.shortEPG(ch.id, limit: 4)) }
+                }
+                if running == 0 { break }
+            }
+            group.cancelAll()
+        }
+        // Channels never looked up (time ran out) still count by name.
+        for (ch, base) in lookups where found[ch.id] == nil && base > 0 {
+            found[ch.id] = GameMatch(channel: ch, score: base, programme: nil)
         }
 
         let order = Dictionary(pool.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
@@ -141,34 +163,56 @@ extension LiveStore {
             // package groups also short names ("NHL 05: TOR @ MTL").
             let words = Set(ch.name.uppercased().split { !$0.isLetter && !$0.isNumber }.map(String.init))
             if hits(ch.name) == 2 || (packages.contains(ch.categoryId) && words.contains(abbrs.0) && words.contains(abbrs.1)) {
-                found[ch.id] = GameMatch(channel: ch, score: 90, programme: nil)
+                found[ch.id] = GameMatch(channel: ch, score: Self.eventScore(ch.name), programme: nil)
             }
         }
 
         // Channels to check in the guide: the league's package channels, the game's networks,
         // then the big sports channels.
-        let nets = game.networks.map(Self.compact).filter { $0.count >= 2 }
-        var candidates: [(Channel, Int)] = []
+        // Streaming-only services ("ESPN+", "Peacock") aren't TV channels: never a sure match.
+        let nets = game.networks.map { (Self.compact($0), $0.contains("+")) }.filter { $0.0.count >= 2 }
+        var netHits: [(Channel, Int)] = [], pkgHits: [(Channel, Int)] = [], bigHits: [(Channel, Int)] = []
         for ch in pool where found[ch.id] == nil {
             let c = Self.compact(ch.name)
-            if packages.contains(ch.categoryId) {
-                candidates.append((ch, 40))
-            } else if let n = nets.first(where: { c.contains($0) }) {
-                candidates.append((ch, Self.stripNoise(ch.name) == n ? 30 : 20))
+            let words = Self.words(ch.name)
+            // The network must start a word: "NBC 4 New York" is NBC, "CNBC" and "MSNBC" are not.
+            if let n = nets.first(where: { n in words.contains { $0.hasPrefix(n.0) } || words.joined().hasPrefix(n.0) }) {
+                if !n.1 && Self.stripNoise(ch.name) == n.0 {
+                    // The national network the game is listed on ("NBC", "US: NBC HD"): it's on there.
+                    found[ch.id] = GameMatch(channel: ch, score: 95, programme: nil)
+                } else {
+                    netHits.append((ch, 20))
+                }
+            } else if packages.contains(ch.categoryId) {
+                pkgHits.append((ch, 40))
             } else if Self.sportsNetworks.contains(where: { c.contains($0) }) {
-                candidates.append((ch, 0))
+                bigHits.append((ch, 0))
             }
         }
-        candidates.sort { $0.1 > $1.1 }
-        candidates = Array(candidates.prefix(60))
+        // A big league package group used to fill all 60 guide checks, so the network the game is
+        // on never got looked at. Give each kind its own share.
+        var candidates = Array(netHits.prefix(24)) + Array(pkgHits.prefix(28))
+        candidates += bigHits.prefix(max(0, 60 - candidates.count))
 
         return NameMatches(found: found, candidates: candidates, pool: pool, away: away, home: home)
     }
 
-    nonisolated private static func stripNoise(_ name: String) -> String {
-        let words = name.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)
-        return words.filter { !noise.contains($0) }.joined()
+    /// A channel named after both teams. Placeholder event channels ("Next | Capitals vs Stars …",
+    /// replays) often show a slate, so they rank below the network on the card (95); PPV event
+    /// channels rank just below it too.
+    nonisolated private static func eventScore(_ name: String) -> Int {
+        let w = Set(name.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init))
+        if !w.isDisjoint(with: ["next", "replay", "replays", "upcoming", "soon"]) { return 35 }
+        if w.contains("ppv") { return 85 }
+        return 90
     }
+
+    /// Lower-case words of a channel name without country and quality tags ("US: NBC HD" → nbc).
+    nonisolated private static func words(_ name: String) -> [String] {
+        name.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init).filter { !noise.contains($0) }
+    }
+
+    nonisolated private static func stripNoise(_ name: String) -> String { words(name).joined() }
 
     /// Prefer HD versions of the same channel.
     nonisolated private static func qualityRank(_ name: String) -> Int {

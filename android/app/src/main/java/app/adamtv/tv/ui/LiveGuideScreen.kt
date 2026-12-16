@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -82,6 +83,7 @@ fun LiveGuide(
     onCancel: () -> Unit = {},
 ) {
     val pick = mode is GuideMode.Pick
+    val groupEntry = LocalGroupEntry.current
     var category by rememberSaveable(pick) { mutableStateOf(LiveStore.ALL) }
     var search by rememberSaveable(pick) { mutableStateOf("") }
     var unlock by remember { mutableStateOf<Category?>(null) }
@@ -221,10 +223,18 @@ fun LiveGuide(
                         list.isEmpty() -> Centered(if (category == LiveStore.FAV) "No favorites yet. Long-press OK on a channel to add it." else "No channels")
                         else -> LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             items(list, key = { it.id }) { ch ->
-                                LaunchedEffect(ch.id) { store.loadSchedule(ch) }
+                                // Short wait first: rows the cursor races past are dropped before they download anything.
+                                LaunchedEffect(ch.id) { delay(250); store.loadSchedule(ch) }
                                 val playing = current?.id == ch.id
                                 val isFirst = ch.id == list.first().id
                                 val fr: Modifier = Modifier
+                                    // ◀ from a channel goes to its own group in the sidebar. Left to
+                                    // itself, focus jumped to whichever group sat level with the row
+                                    // (and previewed it).
+                                    .onPreviewKeyEvent { e ->
+                                        e.type == KeyEventType.KeyDown && e.key == Key.DirectionLeft &&
+                                            groupEntry != null && runCatching { groupEntry.requestFocus() }.isSuccess
+                                    }
                                     .then(if (playing) Modifier.focusRequester(currentFr) else Modifier)
                                     .then(if (isFirst) Modifier.focusRequester(firstFr) else Modifier)
                                 GuideRow(
@@ -301,7 +311,7 @@ private fun GuideRow(
         ) {
             // One compact line per channel so more fit on screen.
             Row(Modifier.fillMaxSize().background(if (playing) Color.Transparent else C.surface).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (Prefs.showNumbers && ch.num.isNotBlank()) { T(ch.num, Modifier.width(28.dp), size = 11.sp, color = C.dim, weight = FontWeight.SemiBold) }
+                if (Prefs.showNumbers && ch.num.isNotBlank()) { T(ch.num, Modifier.widthIn(min = 28.dp), size = 11.sp, color = C.dim, weight = FontWeight.SemiBold) }
                 if (Prefs.showLogos) { RemoteImage(ch.logo, Modifier.size(24.dp), sizePx = 64); SpacerW(6.dp) }
                 Box(Modifier.weight(1f).clipToBounds()) { T(ch.name, marquee(focusedCell), size = 12.sp, weight = FontWeight.SemiBold) }
                 if (Library.isFavorite(ch.id)) { SpacerW(3.dp); Icon(Icons.Filled.Star, tint = C.warn, size = 10.dp) }
