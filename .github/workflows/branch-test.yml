@@ -5,7 +5,12 @@ on:
   workflow_dispatch:
 jobs:
   mac:
-    runs-on: ${{ vars.MAC_RUNNER || 'macos-15' }}
+    # Mac runners are scarce today: try three pools, any one finishing proves the build.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
       - name: Build AdamTV.app
@@ -19,7 +24,7 @@ jobs:
           if kill -0 $PID 2>/dev/null; then echo "running"; kill $PID; else cat launch.log; exit 1; fi
       - uses: actions/upload-artifact@v5
         with:
-          name: mac-branch
+          name: mac-branch-${{ matrix.os }}
           path: dist/AdamTV.zip
   android:
     runs-on: ubuntu-latest
