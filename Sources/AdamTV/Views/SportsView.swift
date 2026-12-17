@@ -487,7 +487,7 @@ struct SportsView: View {
             }
         } else if selected == Self.favId {
             message(store.favorites.isEmpty ? "No teams yet" : "None of your teams play \(dayWord(store.dayOffset))",
-                    "Open a game's stats and press the star next to a team to add it.")
+                    "Pick your teams in Settings > Sports > My teams.")
         } else if let current {
             if store.hasFailed(current.id) {
                 message("Couldn't load \(current.name) scores", "Check your internet connection. Trying again shortly.")

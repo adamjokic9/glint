@@ -267,7 +267,7 @@ fun SportsScreen(
                                 else -> watch(g, false)
                             }
                         }
-                        selected == FAV -> Centered(if (Prefs.sportsFavorites.isEmpty()) "No teams yet. Hold OK on a game and star your teams."
+                        selected == FAV -> Centered(if (Prefs.sportsFavorites.isEmpty()) "No teams yet. Pick your teams in Settings > Sports > My teams."
                             else "Your teams don't play ${dayWord(day)}")
                         current != null -> when {
                             Sports.hasFailed(current.id) -> Centered("Couldn't load ${current.name} scores. Trying again shortly.")

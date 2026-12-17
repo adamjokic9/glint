@@ -164,6 +164,19 @@ private fun str(v: Any?): String? = when (v) {
 object Espn {
     private fun base(l: League) = "https://site.api.espn.com/apis/site/v2/sports/${l.path}"
 
+    /** Every team in a league, for picking My teams in Settings (ids match the score feed). */
+    fun teams(league: League): List<SportsTeam> {
+        if (league.tsdb.isNotEmpty()) return SportsDb.teams(league)
+        val root = getJson(base(league) + "/teams?limit=1000")
+        val lg = root.optJSONArray("sports")?.optJSONObject(0)?.optJSONArray("leagues")?.optJSONObject(0)
+        return lg?.optJSONArray("teams").objects().mapNotNull { it.optJSONObject("team") }.mapNotNull { t ->
+            val id = str(t.opt("id")) ?: return@mapNotNull null
+            val abbr = t.optString("abbreviation")
+            SportsTeam(abbr, t.optString("displayName").ifBlank { t.optString("shortDisplayName").ifBlank { abbr } }, null, null,
+                t.optJSONArray("logos")?.optJSONObject(0)?.optString("href")?.ifBlank { null }, t.optString("color").ifBlank { null }, id = id)
+        }.sortedBy { it.name.lowercase() }
+    }
+
     /** League logos seen in the feeds (league id -> image URL). */
     val logos = java.util.concurrent.ConcurrentHashMap<String, String>()
 
@@ -402,6 +415,16 @@ object Espn {
  */
 object SportsDb {
     private val key get() = Prefs.sportsDbKey.trim().ifEmpty { "123" }
+
+    /** Every team in an OHL / QMJHL league (ids match the games' idHomeTeam / idAwayTeam). */
+    fun teams(league: League): List<SportsTeam> =
+        getJson("https://www.thesportsdb.com/api/v1/json/$key/lookup_all_teams.php?id=${league.tsdb}").optJSONArray("teams").objects()
+            .mapNotNull { t ->
+                val id = t.optString("idTeam").ifBlank { return@mapNotNull null }
+                val name = t.optString("strTeam").ifBlank { return@mapNotNull null }
+                SportsTeam(t.optString("strTeamShort").ifBlank { name.take(3).uppercase() }, name, null, null,
+                    t.optString("strBadge").ifBlank { null }, null, id = id)
+            }.sortedBy { it.name.lowercase() }
 
     private fun events(path: String): List<JSONObject> =
         getJson("https://www.thesportsdb.com/api/v1/json/$key/$path").optJSONArray("events").objects()

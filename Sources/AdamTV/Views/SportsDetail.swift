@@ -96,12 +96,10 @@ struct GameDetailView: View {
             TeamLogoBig(team: t).frame(width: 56, height: 56)
             Text(t.name).font(.system(size: 15, weight: .bold)).lineLimit(1)
             if let r = t.record { Text(r).font(.caption).foregroundStyle(Theme.textDim) }
-            Button { store.toggleFavorite(t, league: g.league) } label: {
-                Image(systemName: store.isFavorite(t, league: g.league) ? "star.fill" : "star")
-                    .foregroundStyle(store.isFavorite(t, league: g.league) ? Color.yellow : Theme.textDim)
+            // My teams are picked in Settings > Sports; here the star only shows it.
+            if store.isFavorite(t, league: g.league) {
+                Image(systemName: "star.fill").foregroundStyle(Color.yellow).help("In My teams (Settings > Sports)")
             }
-            .buttonStyle(.plain)
-            .help(store.isFavorite(t, league: g.league) ? "Remove from My teams" : "Add to My teams")
         }
         .frame(width: 150)
     }

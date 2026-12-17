@@ -440,7 +440,40 @@ private fun VodPane() {
 }
 
 @Composable
-private fun SportsPane() = Pane {
+private fun SportsPane() {
+    // My teams: choose a league, then OK on a team stars it. (Moved here from the game screen,
+    // where holding OK to open a game could star the first team by accident.)
+    val enabled = app.adamtv.tv.data.Leagues.filter { it.id !in Prefs.sportsOff }
+    var league by rememberSaveable { mutableStateOf(enabled.firstOrNull()?.id ?: "nhl") }
+    if (enabled.none { it.id == league }) enabled.firstOrNull()?.let { league = it.id }
+    var teams by remember { mutableStateOf<List<app.adamtv.tv.data.SportsTeam>?>(null) }
+    var failed by remember { mutableStateOf(false) }
+    LaunchedEffect(league) {
+        teams = null; failed = false
+        val l = app.adamtv.tv.data.LeagueById[league] ?: return@LaunchedEffect
+        val r = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { app.adamtv.tv.data.Espn.teams(l) }.getOrNull() }
+        if (r == null) failed = true
+        teams = r.orEmpty()
+    }
+    val favs = Prefs.sportsFavorites
+    Pane {
+    item { Caption("My teams") }
+    item { T("Star the teams you follow. They're pinned first in Sports, shown in the score strip, and get alerts. ${favs.size} starred.", size = 12.sp, color = C.dim, maxLines = 3) }
+    if (enabled.isNotEmpty()) item {
+        ChoiceRow("League", enabled.map { l ->
+            val n = favs.count { it.startsWith(l.id + ":") }
+            l.id to (if (n > 0) "${l.name} ($n)" else l.name)
+        }, league, "Choose a league, then OK on a team to star it") { league = it }
+    }
+    val list = teams
+    when {
+        list == null -> item { T("Loading teams…", Modifier.padding(8.dp), size = 12.sp, color = C.dim) }
+        list.isEmpty() -> item { T(if (failed) "Couldn't load the teams. Check your connection." else "No teams listed for this league.", Modifier.padding(8.dp), size = 12.sp, color = C.dim) }
+        else -> for (t in list) item(key = "team-$league-${t.id}") {
+            val on = "$league:${t.id}" in favs
+            SettingRow(t.name, if (on) "★ My team" else "☆") { app.adamtv.tv.data.Sports.toggleFavorite(t, league) }
+        }
+    }
     item { Caption("Alerts") }
     item {
         ChoiceRow("Sports alerts", listOf(
@@ -459,6 +492,7 @@ private fun SportsPane() = Pane {
             Prefs.sportsOff = if (on) Prefs.sportsOff - l.id else Prefs.sportsOff + l.id
         }
     }
+}
 }
 
 @Composable
