@@ -14,6 +14,7 @@ struct PlayerOverlay: View {
     @State private var visible = true
     @State private var hideTask: Task<Void, Never>?
     @State private var scrubbing: Double?
+    @State private var subsOpen = false
 
     var body: some View {
         ZStack {
@@ -110,6 +111,9 @@ struct PlayerOverlay: View {
                 Spacer()
                 Image(systemName: player.volume == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill").font(.caption)
                 Slider(value: $player.volume, in: 0...130).frame(width: 100).tint(.white)
+                button("captions.bubble") { subsOpen.toggle() }
+                    .help("Subtitles and timing")
+                    .popover(isPresented: $subsOpen, arrowEdge: .top) { SubtitleControls(player: player) }
                 if let onExpand { button("rectangle.expand.vertical") { onExpand() } }
                 button("arrow.up.left.and.arrow.down.right") { toggleFullScreen() }
             }
@@ -132,7 +136,7 @@ struct PlayerOverlay: View {
         hideTask?.cancel()
         hideTask = Task {
             try? await Task.sleep(for: .seconds(3))
-            if !Task.isCancelled { visible = false }
+            if !Task.isCancelled && !subsOpen { visible = false }
         }
     }
 

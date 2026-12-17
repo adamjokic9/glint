@@ -466,6 +466,7 @@ struct LiveFullscreen: View {
     @State private var chrome = true
     @State private var hideTask: Task<Void, Never>?
     @State private var hoverButton: String?
+    @State private var subsOpen = false
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -479,6 +480,10 @@ struct LiveFullscreen: View {
             PlayerStatus(player: store.player)
             if listOpen {
                 channelList(list).transition(.move(edge: .leading).combined(with: .opacity))
+            } else if subsOpen {
+                SubtitleControls(player: store.player) { subsOpen = false; focused = true }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                    .padding(.bottom, 40)
             } else {
                 bottomChrome.opacity(chrome ? 1 : 0).allowsHitTesting(chrome).animation(.easeOut(duration: 0.2), value: chrome)
             }
@@ -500,14 +505,17 @@ struct LiveFullscreen: View {
             return .handled
         }
         .onKeyPress(.leftArrow) {
+            if subsOpen { store.player.setSubtitleDelay(AppSettings.shared.subtitleDelay - SubtitleControls.step); return .handled }
             if listOpen { switchGroup(-1) } else { store.lastChannel(); poke() }
             return .handled
         }
         .onKeyPress(.rightArrow) {
+            if subsOpen { store.player.setSubtitleDelay(AppSettings.shared.subtitleDelay + SubtitleControls.step); return .handled }
             if listOpen { switchGroup(1) } else { openList(list) }
             return .handled
         }
         .onKeyPress(.return) {
+            if subsOpen { subsOpen = false; return .handled }
             if listOpen {
                 if list.indices.contains(cursor) { store.play(list[cursor]) }
                 closeList()
@@ -515,7 +523,7 @@ struct LiveFullscreen: View {
             return .handled
         }
         .onKeyPress(.escape) {
-            if listOpen { closeList() } else { exit() }
+            if subsOpen { subsOpen = false } else if listOpen { closeList() } else { exit() }
             return .handled
         }
     }
@@ -676,6 +684,7 @@ struct LiveFullscreen: View {
             roundButton("Channels", "list.bullet") { openList(store.visible(favorites: library.favorites)) }
             roundButton("Audio", "headphones") { toast = store.player.cycleAudio() }
             roundButton("Subtitles", "captions.bubble") { toast = store.player.cycleSubtitles() }
+            roundButton("Subtitle timing", "timer") { listOpen = false; subsOpen = true; focused = true }
             roundButton("Multiview", "rectangle.split.2x2") { onMultiview() }
             if let ch {
                 let fav = library.isFavorite(ch.id)

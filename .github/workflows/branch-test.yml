@@ -1,0 +1,22 @@
+name: Branch test (temporary, remove before merging)
+on:
+  push:
+    branches: [claude/project-thread-v29gg6]
+jobs:
+  mac:
+    runs-on: ${{ vars.MAC_RUNNER || 'macos-26' }}
+    steps:
+      - uses: actions/checkout@v5
+      - run: bash scripts/bundle.sh
+        env:
+          BUILD: ${{ github.run_number }}
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - run: cd android && chmod +x gradlew && ./gradlew --no-daemon assembleDebug
