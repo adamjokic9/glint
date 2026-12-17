@@ -188,7 +188,10 @@ private fun MainScreen(account: Account) {
     LaunchedEffect(ch?.id, gameWatch) {
         val w = gameWatch ?: return@LaunchedEffect
         if (ch == null || ch.id != w.first || fullscreen == null) { gameWatch = null; return@LaunchedEffect }
-        delay(15_000)
+        // Moves on as soon as the stream fails (e.g. an event channel's pre-game slate in a
+        // format the player can't show), not only after 15 s.
+        delay(1_000); var waited = 1_000   // let the new stream start (clears the old error)
+        while (waited < 15_000 && !PlayerHost.playing.value && PlayerHost.error.value == null) { delay(250); waited += 250 }
         if (PlayerHost.playing.value || live.current.value?.id != w.first) { gameWatch = null; return@LaunchedEffect }
         val next = w.second.firstOrNull()
         if (next == null) { gameWatch = null; return@LaunchedEffect }

@@ -85,7 +85,8 @@ private fun <T> VodBrowser(
     onSort: (String) -> Unit,
     filter: (List<T>, String, String, Set<String>) -> List<T>,
     key: (T) -> String,
-    trending: List<Pair<String, List<T>>> = emptyList(),
+    /** Null while the rows are still being worked out (shows "Loading…", not "none in your playlist"). */
+    trending: List<Pair<String, List<T>>>? = emptyList(),
     poster: @Composable (T, rank: Int) -> Unit,
 ) {
     var category by rememberSaveable { mutableStateOf(ALL) }
@@ -94,7 +95,7 @@ private fun <T> VodBrowser(
     var picking by remember { mutableStateOf(false) }
     val items by store.items
     val blocked = remember(store.categories.value, Prefs.hiddenCategories, Prefs.lockedCategories, Prefs.unlocked.value) { store.blockedIds() }
-    val list = remember(items, category, search, sort, blocked) { filter(items, category, search, blocked) }
+    val list = remember(items, category, search, sort, blocked) { filter(items, if (search.isNotBlank()) ALL else category, search, blocked) }
     LaunchedEffect(Unit) { store.load() }
     val gridState = rememberLazyGridState()
     val scope = androidx.compose.runtime.rememberCoroutineScope()
@@ -131,11 +132,11 @@ private fun <T> VodBrowser(
                     contentPadding = PaddingValues(4.dp),
                 ) {
                     // "Trending in Canada" on top of the full list (All, no search).
-                    val rows = trending.filter { it.second.isNotEmpty() }
+                    val rows = trending.orEmpty().filter { it.second.isNotEmpty() }
                     val showRows = category == ALL && search.isBlank() && Prefs.showTrending
                     val rowFocus = showRows && rows.isNotEmpty()
                     if (showRows && rows.isEmpty()) item(key = "__trending", span = { GridItemSpan(maxLineSpan) }) {
-                        TrendingRow(Trending.listTitle("top"), emptyList(), null, key, poster)
+                        TrendingRow(Trending.listTitle("top"), emptyList(), null, key, poster, loading = trending == null)
                     }
                     if (rowFocus) rows.forEachIndexed { i, (title, row) ->
                         item(key = "__trending$i", span = { GridItemSpan(maxLineSpan) }) {
@@ -162,7 +163,7 @@ private fun <T> VodBrowser(
 }
 
 @Composable
-private fun <T> TrendingRow(title: String, items: List<T>, firstFr: FocusRequester?, key: (T) -> String, poster: @Composable (T, Int) -> Unit) {
+private fun <T> TrendingRow(title: String, items: List<T>, firstFr: FocusRequester?, key: (T) -> String, poster: @Composable (T, Int) -> Unit, loading: Boolean = false) {
     Column(Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.Bottom) {
             T(title, size = 18.sp, weight = FontWeight.Bold)
@@ -171,7 +172,7 @@ private fun <T> TrendingRow(title: String, items: List<T>, firstFr: FocusRequest
         }
         SpacerH(8.dp)
         if (items.isEmpty()) {
-            T(Trending.emptyMessage(), Modifier.fillMaxWidth().card(radius = 12.dp).padding(14.dp), size = 13.sp, color = C.dim, maxLines = 2)
+            T(if (loading && Trending.hasKey()) "Loading what's popular in ${Trending.regionName()}…" else Trending.emptyMessage(), Modifier.fillMaxWidth().card(radius = 12.dp).padding(14.dp), size = 13.sp, color = C.dim, maxLines = 2)
         } else {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)) {
                 itemsIndexed(items, key = { _, it -> "t-" + key(it) }) { i, item ->
@@ -193,7 +194,7 @@ private val POSTER_W = 108.dp
 private fun <T> rememberTrending(
     kind: String, store: VodStore<T>,
     id: (T) -> String, tmdb: (T) -> String, name: (T) -> String, year: (T) -> Int, cat: (T) -> String,
-): List<Pair<String, List<T>>> {
+): List<Pair<String, List<T>>>? {
     val items by store.items
     val charts by Trending.charts
     val on = Prefs.showTrending
@@ -202,7 +203,13 @@ private fun <T> rememberTrending(
     val services = Prefs.trendingServices
     val blocked = remember(store.categories.value, Prefs.hiddenCategories, Prefs.lockedCategories, Prefs.unlocked.value) { store.blockedIds() }
     LaunchedEffect(on, key, region, services) { if (on && key.isNotBlank()) Trending.ensure(kind) }
-    return produceState(emptyList<Pair<String, List<T>>>(), items, charts, blocked, on, services) {
+    return produceState<List<Pair<String, List<T>>>?>(null, items, charts, blocked, on, services) {
+        // Still loading (playlist or today's chart not here yet): keep saying so instead of
+        // flashing "none of today's popular titles are in your playlist".
+        val waiting = on && Trending.hasKey() &&
+            (items.isEmpty() || Trending.enabledLists().none { !charts["$kind:$it"].isNullOrEmpty() }) &&
+            !Trending.status.value.let { it.isNotEmpty() && !it.startsWith("Updated") }
+        if (waiting) { value = null; return@produceState }
         value = if (!on) emptyList() else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
             Trending.enabledLists().map { list ->
                 Trending.listTitle(list, region) to
@@ -292,7 +299,9 @@ private fun MovieDetail(api: XtreamApi, m: Movie, play: PlayVod, onBack: () -> U
             }
         }
     }
-    LaunchedEffect(Unit) { runCatching { fr.requestFocus() } }
+    // On open, and again when the player closes: focus Play/Resume (it went to the side menu).
+    val closed = Library.playerClosed.intValue
+    LaunchedEffect(closed) { kotlinx.coroutines.delay(if (closed > 0) 150 else 0); runCatching { fr.requestFocus() } }
 }
 
 // MARK: Series
@@ -379,7 +388,8 @@ private fun SeriesDetail(api: XtreamApi, s: Series, play: PlayVod, onBack: () ->
                     }
                     if (picking) ChoiceDialog("Season", seasons.map { it.toString() to "Season $it  ·  ${i.seasons[it]!!.size} episodes" },
                         season?.toString(), { season = it.toInt() }) { picking = false }
-                    LaunchedEffect(Unit) { runCatching { fr.requestFocus() } }
+                    val closed = Library.playerClosed.intValue
+                    LaunchedEffect(closed) { kotlinx.coroutines.delay(if (closed > 0) 150 else 0); runCatching { fr.requestFocus() } }
                 }
             }
         }

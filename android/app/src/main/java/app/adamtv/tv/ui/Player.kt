@@ -192,6 +192,16 @@ private fun LiveFullscreenBody(store: LiveStore, list: List<Channel>, onMultivie
     Box(
         Modifier.fillMaxSize().background(Color.Black)
             .onPreviewKeyEvent { e ->
+                // Back with the buttons or the channel list open closes them, handled here before
+                // anything else sees the key: left to the back dispatcher it sometimes closed full
+                // screen instead (Back pressed on a focused round button).
+                if ((e.key == Key.Back || e.key == Key.Escape) && (controls || listOpen)) {
+                    if (e.type == KeyEventType.KeyUp) {
+                        if (listOpen) listOpen = false else controls = false
+                        runCatching { fr.requestFocus() }
+                    }
+                    return@onPreviewKeyEvent true
+                }
                 val ok = e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter
                 if (!ok || !swallowOk) return@onPreviewKeyEvent false
                 if (e.type == KeyEventType.KeyUp) swallowOk = false
@@ -432,7 +442,7 @@ private fun VodPlayerBody(req: VodRequest, onClose: () -> Unit) {
         }
     }
     LaunchedEffect(poke) { showUi = true; delay(4000); if (playing) showUi = false }
-    DisposableEffect(Unit) { onDispose { save(); PlayerHost.stop() } }
+    DisposableEffect(Unit) { onDispose { save(); PlayerHost.stop(); Library.playerClosed.intValue++ } }
     BackHandler { if (showUi && playing) showUi = false else { save(); onClose() } }
 
     Box(
