@@ -65,6 +65,9 @@ final class AppSettings: ObservableObject {
     @Published var trendingRegion: String { didSet { d.set(trendingRegion, forKey: "trendingRegion") } }
     /// Extra rows per streaming service: "netflix", "prime".
     @Published var trendingServices: Set<String> { didSet { d.set(Array(trendingServices), forKey: "trendingServices") } }
+    /// Netflix-style preview above Movies/Series: hovering a poster plays its trailer (muted unless trailerSound).
+    @Published var trailerPreviews: Bool { didSet { d.set(trailerPreviews, forKey: "trailerPreviews") } }
+    @Published var trailerSound: Bool { didSet { d.set(trailerSound, forKey: "trailerSound") } }
 
     // MARK: Guide
     @Published var epgShiftHours: Double { didSet { d.set(epgShiftHours, forKey: "epgShiftHours") } }
@@ -151,6 +154,8 @@ final class AppSettings: ObservableObject {
         tmdbKey = d.string(forKey: "tmdbKey") ?? ""
         trendingRegion = d.string(forKey: "trendingRegion") ?? "CA"
         trendingServices = Set(d.stringArray(forKey: "trendingServices") ?? ["netflix", "prime"])
+        trailerPreviews = d.object(forKey: "trailerPreviews") as? Bool ?? true
+        trailerSound = d.bool(forKey: "trailerSound")
     }
 
     // MARK: Parental helpers

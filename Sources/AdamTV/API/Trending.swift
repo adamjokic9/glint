@@ -227,6 +227,20 @@ final class Trending: ObservableObject {
         }
     }
 
+    /// One TMDB v3 call returning the whole JSON object (used by trailer previews). Nil on any failure.
+    nonisolated static func tmdbJSON(_ path: String, key: String) async -> [String: Any]? {
+        let bearer = key.count > 60 && key.filter { $0 == "." }.count == 2
+        var url = "https://api.themoviedb.org/3/" + path + (path.contains("?") ? "&" : "?") + "language=en-US"
+        if !bearer { url += "&api_key=" + (key.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? key) }
+        guard let u = URL(string: url) else { return nil }
+        var req = URLRequest(url: u, timeoutInterval: 15)
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        if bearer { req.setValue("Bearer " + key, forHTTPHeaderField: "Authorization") }
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              (resp as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+    }
+
     private nonisolated static func fetchPage(_ path: String, page: Int, key: String) async throws -> [[String: Any]]? {
         // A v4 "read access token" is a long JWT and goes in a header; a v3 API key goes in the URL.
         let bearer = key.count > 60 && key.filter { $0 == "." }.count == 2

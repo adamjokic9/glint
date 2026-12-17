@@ -79,6 +79,9 @@ object Prefs {
     var trendingRegion by Pref("trendingRegion", "CA")
     /** Extra rows per streaming service: netflix, prime. */
     var trendingServices by Pref("trendingServices", setOf("netflix", "prime"))
+    /** Netflix-style preview at the top of Movies/Series: resting on a poster plays its trailer. */
+    var trailerPreviews by Pref("trailerPreviews", true)
+    var trailerSound by Pref("trailerSound", false)
 
     // Sports: leagues switched off are hidden and never downloaded.
     var sportsOff by Pref("sportsOff", emptySet<String>())

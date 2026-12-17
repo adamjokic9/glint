@@ -425,6 +425,10 @@ private fun VodPane() {
                 Prefs.trendingServices = if (it) Prefs.trendingServices + "prime" else Prefs.trendingServices - "prime"
             }
         }
+        item { Caption("Previews") }
+        item { ToggleRow("Trailer previews", Prefs.trailerPreviews, "Rest on a poster for a moment and its trailer plays at the top") { Prefs.trailerPreviews = it } }
+        item { ToggleRow("Trailer sound", Prefs.trailerSound, "Off: trailers play muted") { Prefs.trailerSound = it } }
+        item { Caption("TMDB") }
         item { TextRow("Your own TMDB key (optional)", Prefs.tmdbKey, if (app.adamtv.tv.data.Trending.builtInKey.isNotEmpty()) "Leave empty to use the built-in key" else "API key (or read access token)") { Prefs.tmdbKey = it; app.adamtv.tv.data.Trending.reset() } }
         item {
             SettingRow("Refresh trending now", app.adamtv.tv.data.Trending.status.value.ifEmpty { null },
