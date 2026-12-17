@@ -470,6 +470,13 @@ private fun PlayerPane() = Pane {
     item { ChoiceRow("Preferred audio language", langs, Prefs.audioLanguage) { Prefs.audioLanguage = it; PlayerHost.reset() } }
     item { ChoiceRow("Preferred subtitle language", langs, Prefs.subtitleLanguage) { Prefs.subtitleLanguage = it; PlayerHost.reset() } }
     item { ToggleRow("Show subtitles by default", Prefs.subtitlesOn) { Prefs.subtitlesOn = it; PlayerHost.reset() } }
+    item {
+        val steps = listOf(-5000, -3000, -2000, -1500, -1000, -750, -500, -250, 0, 250, 500, 750, 1000, 1500, 2000, 3000, 5000)
+        val cur = Prefs.subtitleDelayMs
+        val opts = (steps + cur).distinct().sorted().map { "$it" to app.adamtv.tv.player.SubtitleDelay.label(it) }
+        ChoiceRow("Subtitle timing", opts, cur.toString(),
+            "Also in the player: ▼ in movies, the timing button in Live TV") { app.adamtv.tv.player.SubtitleDelay.set(it.toInt()) }
+    }
     item { ChoiceRow("Skip back", listOf(5, 10, 15, 30).map { "$it" to "$it seconds" }, Prefs.seekBack.toString()) { Prefs.seekBack = it.toInt(); PlayerHost.reset() } }
     item { ChoiceRow("Skip forward", listOf(10, 15, 30, 60).map { "$it" to "$it seconds" }, Prefs.seekForward.toString()) { Prefs.seekForward = it.toInt(); PlayerHost.reset() } }
     item {

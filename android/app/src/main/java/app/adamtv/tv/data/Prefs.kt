@@ -103,6 +103,8 @@ object Prefs {
     var audioLanguage by Pref("audioLanguage", "")
     var subtitleLanguage by Pref("subtitleLanguage", "")
     var subtitlesOn by Pref("subtitlesOn", false)
+    /** Subtitle / closed caption timing in ms: + shows them later, - earlier. */
+    var subtitleDelayMs by Pref("subtitleDelayMs", 0)
     var userAgent by Pref("userAgent", "")
     var externalPlayer by Pref("externalPlayer", "builtin") // builtin | ask
     var seekBack by Pref("seekBack", 10)

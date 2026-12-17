@@ -75,7 +75,8 @@ object PlayerHost {
 
     /** A configured ExoPlayer. [light] = small buffer, used for extra multiview screens. */
     fun newPlayer(light: Boolean = false): ExoPlayer {
-        val renderers = DefaultRenderersFactory(appContext)
+        // Text renderer follows the subtitle timing setting (SubtitleDelay).
+        val renderers = SubtitleDelay.renderersFactory(appContext)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
             .setEnableDecoderFallback(true)
         val extractors = DefaultExtractorsFactory()
@@ -213,6 +214,18 @@ object PlayerHost {
     fun cycleAudio(): String = cycle(C.TRACK_TYPE_AUDIO, "Audio")
     /** Next subtitle track, then off. Returns a short label for a toast. */
     fun cycleSubtitles(): String = cycle(C.TRACK_TYPE_TEXT, "Subtitles")
+
+    /** The subtitle track that's showing, e.g. "English (1/2)", "Off" or "None in this stream". */
+    fun subtitleLabel(): String {
+        val p = _player ?: return "Nothing playing"
+        val groups = p.currentTracks.groups.filter { it.type == C.TRACK_TYPE_TEXT && it.isSupported }
+        if (groups.isEmpty()) return "None in this stream"
+        val cur = groups.indexOfFirst { it.isSelected }
+        if (cur < 0) return "Off"
+        val f = groups[cur].getTrackFormat(0)
+        val name = f.label ?: f.language?.let { java.util.Locale(it).displayLanguage.ifBlank { it } } ?: "Track ${cur + 1}"
+        return "$name (${cur + 1}/${groups.size})"
+    }
 
     private fun cycle(type: Int, label: String): String {
         val p = _player ?: return "$label: nothing playing"
