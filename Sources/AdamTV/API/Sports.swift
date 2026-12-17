@@ -511,13 +511,29 @@ enum SportsDB {
 
     /// Every team in an OHL / QMJHL league (ids match the games' idHomeTeam / idAwayTeam).
     static func teams(_ league: League) async throws -> [SportsTeam] {
-        let list = try await events("lookup_all_teams.php?id=\(league.tsdb)", "teams")
-        return list.compactMap { t in
-            guard let id = t["idTeam"] as? String, let name = t["strTeam"] as? String else { return nil }
+        var out: [String: SportsTeam] = [:]
+        // A personal key lists the whole league. The free key answers this with another league's
+        // teams, so those are dropped and the teams come from this season's games instead.
+        for t in (try? await events("lookup_all_teams.php?id=\(league.tsdb)", "teams")) ?? [] {
+            guard t["idLeague"] as? String == league.tsdb, let id = t["idTeam"] as? String, let name = t["strTeam"] as? String else { continue }
             let abbr = (t["strTeamShort"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? String(name.prefix(3)).uppercased()
-            return SportsTeam(id: id, abbr: abbr, name: name, logo: t["strBadge"] as? String)
+            out[id] = SportsTeam(id: id, abbr: abbr, name: name, logo: t["strBadge"] as? String)
         }
-        .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        if out.isEmpty {
+            let season = ((try? await events("lookupleague.php?id=\(league.tsdb)", "leagues"))?.first?["strCurrentSeason"] as? String) ?? ""
+            var paths = ["eventspastleague.php?id=\(league.tsdb)", "eventsnextleague.php?id=\(league.tsdb)"]
+            if !season.isEmpty { paths.insert("eventsseason.php?id=\(league.tsdb)&s=\(season)", at: 0) }
+            for p in paths {
+                for e in (try? await events(p)) ?? [] {
+                    for side in ["Home", "Away"] {
+                        guard let id = e["id\(side)Team"] as? String, !id.isEmpty, out[id] == nil,
+                              let name = e["str\(side)Team"] as? String, !name.isEmpty else { continue }
+                        out[id] = SportsTeam(id: id, abbr: String(name.prefix(3)).uppercased(), name: name, logo: e["str\(side)TeamBadge"] as? String)
+                    }
+                }
+            }
+        }
+        return out.values.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
     private static let badgeLock = NSLock()
 

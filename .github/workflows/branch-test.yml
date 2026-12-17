@@ -5,7 +5,6 @@ on:
   workflow_dispatch:
 jobs:
   mac:
-    if: false
     # Mac runners are scarce today: try three pools, any one finishing proves the build.
     strategy:
       fail-fast: false
@@ -28,7 +27,6 @@ jobs:
           name: mac-branch-${{ matrix.os }}
           path: dist/AdamTV.zip
   android:
-    if: false
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -45,20 +43,3 @@ jobs:
         with:
           name: android-branch
           path: android/app/build/outputs/apk/release/*.apk
-  feeds:
-    runs-on: ubuntu-latest
-    steps:
-      - name: TheSportsDB OHL/QMJHL team lists
-        continue-on-error: true
-        run: |
-          B=https://www.thesportsdb.com/api/v1/json/123
-          for q in "search_all_teams.php?l=Ontario%20Hockey%20League" "search_all_teams.php?l=Ontario_Hockey_League" "search_all_teams.php?l=Quebec%20Major%20Junior%20Hockey%20League" "lookupleague.php?id=5159" "eventspastleague.php?id=5159" "eventsnextleague.php?id=5159" "eventsseason.php?id=5159&s=2026-2027" "lookuptable.php?l=5159&s=2026-2027"; do
-            echo "--- $q"; curl -s "$B/$q" | python3 -c "
-          import json,sys
-          d=json.load(sys.stdin)
-          for k,v in d.items():
-              if isinstance(v,list):
-                  print(k,len(v)); print([ (x.get('idTeam') or x.get('idHomeTeam'), x.get('strTeam') or x.get('strHomeTeam') or x.get('strLeague'), x.get('strCurrentSeason')) for x in v[:4]])
-              else: print(k,v)
-          "
-          done

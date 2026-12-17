@@ -417,14 +417,34 @@ object SportsDb {
     private val key get() = Prefs.sportsDbKey.trim().ifEmpty { "123" }
 
     /** Every team in an OHL / QMJHL league (ids match the games' idHomeTeam / idAwayTeam). */
-    fun teams(league: League): List<SportsTeam> =
-        getJson("https://www.thesportsdb.com/api/v1/json/$key/lookup_all_teams.php?id=${league.tsdb}").optJSONArray("teams").objects()
-            .mapNotNull { t ->
-                val id = t.optString("idTeam").ifBlank { return@mapNotNull null }
-                val name = t.optString("strTeam").ifBlank { return@mapNotNull null }
-                SportsTeam(t.optString("strTeamShort").ifBlank { name.take(3).uppercase() }, name, null, null,
-                    t.optString("strBadge").ifBlank { null }, null, id = id)
-            }.sortedBy { it.name.lowercase() }
+    fun teams(league: League): List<SportsTeam> {
+        val out = LinkedHashMap<String, SportsTeam>()
+        // A personal key lists the whole league. The free key answers this with another league's
+        // teams, so those are dropped and the teams come from this season's games instead.
+        runCatching {
+            getJson("https://www.thesportsdb.com/api/v1/json/$key/lookup_all_teams.php?id=${league.tsdb}").optJSONArray("teams").objects()
+                .filter { it.optString("idLeague") == league.tsdb }
+                .forEach { t ->
+                    val id = t.optString("idTeam"); val name = t.optString("strTeam")
+                    if (id.isNotBlank() && name.isNotBlank()) out[id] = SportsTeam(t.optString("strTeamShort").ifBlank { name.take(3).uppercase() },
+                        name, null, null, t.optString("strBadge").ifBlank { null }, null, id = id)
+                }
+        }
+        if (out.isEmpty()) {
+            val season = runCatching {
+                getJson("https://www.thesportsdb.com/api/v1/json/$key/lookupleague.php?id=${league.tsdb}")
+                    .optJSONArray("leagues")?.optJSONObject(0)?.optString("strCurrentSeason").orEmpty()
+            }.getOrDefault("")
+            val paths = listOfNotNull(season.takeIf { it.isNotBlank() }?.let { "eventsseason.php?id=${league.tsdb}&s=$it" },
+                "eventspastleague.php?id=${league.tsdb}", "eventsnextleague.php?id=${league.tsdb}")
+            for (p in paths) for (e in runCatching { events(p) }.getOrDefault(emptyList())) for (side in listOf("Home", "Away")) {
+                val id = e.optString("id${side}Team"); val name = e.optString("str${side}Team")
+                if (id.isNotBlank() && name.isNotBlank() && id !in out)
+                    out[id] = SportsTeam(name.take(3).uppercase(), name, null, null, e.optString("str${side}TeamBadge").ifBlank { null }, null, id = id)
+            }
+        }
+        return out.values.sortedBy { it.name.lowercase() }
+    }
 
     private fun events(path: String): List<JSONObject> =
         getJson("https://www.thesportsdb.com/api/v1/json/$key/$path").optJSONArray("events").objects()
