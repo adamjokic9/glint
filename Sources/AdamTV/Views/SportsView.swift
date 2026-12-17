@@ -67,7 +67,9 @@ struct SportsView: View {
                 header(width: w).padding(.top, 14).padding(.bottom, 12)
                 HStack(alignment: .top, spacing: 16) {
                     VStack(spacing: 8) {
-                        content(showInfo: w - bugW >= 820, showRecords: w - bugW >= 640)
+                        // Cards at least ~232 pt wide: 3 across in a normal window, 4+ in a big one.
+                        let listW = max(0, w - bugW - 16 - 40)
+                        content(cols: max(1, Int((listW + 10) / 242)), showRecords: true)
                         if picking || !store.multi.isEmpty { multiBar }
                     }
                     .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
@@ -426,18 +428,21 @@ struct SportsView: View {
 
     // MARK: List
 
-    @ViewBuilder private func content(showInfo: Bool, showRecords: Bool) -> some View {
+    /// Games as cards; [cols] across, from the list's width.
+    @ViewBuilder private func content(cols: Int, showRecords: Bool) -> some View {
         let secs = sections
         if leagues.isEmpty {
             message("All leagues are switched off", "Turn some on in Settings > Sports.")
         } else if !secs.isEmpty {
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 6) {
+                    LazyVStack(alignment: .leading, spacing: 10) {
                         ForEach(secs) { s in
                             sectionHeader(s.title, league: s.league, count: s.games.count, star: s.id == "fav")
+                            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10, alignment: .top), count: cols),
+                                      alignment: .leading, spacing: 10) {
                             ForEach(s.games) { g in
-                                GameRow(game: g, selected: g.id == focusGame?.id, showInfo: showInfo, showRecords: showRecords,
+                                GameRow(game: g, selected: g.id == focusGame?.id, showInfo: false, showRecords: showRecords,
                                         finding: finding == g.id, favorite: store.isFavorite(g),
                                         inMulti: store.multi.contains { $0.id == g.id }, reminder: store.hasReminder(g),
                                         picking: picking,
@@ -449,8 +454,10 @@ struct SportsView: View {
                                         onRemind: { store.toggleReminder(g) }) { choose in watch(g, choose: choose) }
                                     .id(s.id + ":" + g.id)
                             }
+                            }
                         }
                     }
+                    .padding(2)
                     .padding(.bottom, 12)
                 }
                 .scrollIndicators(.never)
@@ -459,8 +466,10 @@ struct SportsView: View {
                 .focused($listFocused)
                 .onMoveCommand { dir in
                     switch dir {
-                    case .up: move(-1)
-                    case .down: move(1)
+                    case .left: move(-1)
+                    case .right: move(1)
+                    case .up: move(-cols)
+                    case .down: move(cols)
                     default: break
                     }
                 }
@@ -648,31 +657,31 @@ struct GameRow: View {
     @State private var hover = false
 
     var body: some View {
-        HStack(spacing: 12) {
-            status.frame(width: 84, alignment: .leading)
-            VStack(alignment: .leading, spacing: 4) {
-                team(game.away, game.home, star: favorite, multi: inMulti)
-                team(game.home, game.away, star: false, multi: false)
+        // A square-ish card: league and time or clock, both teams with scores, then channel and buttons.
+        VStack(alignment: .leading, spacing: 7) {
+            HStack {
+                Text(League.byId[game.league]?.short ?? "").font(.system(size: 10.5, weight: .heavy)).tracking(0.6)
+                    .foregroundStyle(Theme.textDim)
+                Spacer(minLength: 4)
+                status
             }
-            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-            if game.state != .pre {
-                VStack(alignment: .trailing, spacing: 4) {
-                    score(game.away, game.home)
-                    score(game.home, game.away)
-                }
-                .frame(width: 46, alignment: .trailing)
-            }
-            if showInfo {
-                Label(game.networks.isEmpty ? "No TV listed" : game.networks.joined(separator: " · "), systemImage: "tv")
+            team(game.away, game.home, star: favorite, multi: inMulti)
+            team(game.home, game.away, star: false, multi: false)
+            Spacer(minLength: 0)
+            Rectangle().fill(Theme.text.opacity(0.09)).frame(height: 1)
+            HStack(spacing: 6) {
+                Label(game.networks.first ?? "No TV listed", systemImage: "tv")
                     .font(.system(size: 11.5)).foregroundStyle(Theme.textDim).lineLimit(1)
-                    .frame(minWidth: 0, maxWidth: 220, alignment: .leading)
+                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                    .help(game.networks.joined(separator: " · "))
+                buttons
             }
-            buttons.frame(width: game.state == .pre ? 136 : 100, alignment: .trailing)
         }
-        .padding(.horizontal, 14).padding(.vertical, 9)
-        .glass(radius: 18, on: selected)
-        .background(hover && !selected ? RoundedRectangle(cornerRadius: 18).fill(Theme.text.opacity(0.04)) : nil)
-        .contentShape(RoundedRectangle(cornerRadius: 18))
+        .padding(.horizontal, 14).padding(.top, 13).padding(.bottom, 11)
+        .frame(maxWidth: .infinity, minHeight: 150, alignment: .topLeading)
+        .glass(radius: 22, on: selected)
+        .background(hover && !selected ? RoundedRectangle(cornerRadius: 22).fill(Theme.text.opacity(0.04)) : nil)
+        .contentShape(RoundedRectangle(cornerRadius: 22))
         .onHover { hover = $0 }
         .onTapGesture(perform: onSelect)
         .contextMenu {
@@ -687,34 +696,32 @@ struct GameRow: View {
     }
 
     private var status: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 4) {
-                if game.state == .live { Circle().fill(LiveDot.red).frame(width: 5, height: 5) }
-                Text(game.state == .pre ? StatusBadgeText.pre(game) : game.detail)
-            }
-            .font(.system(size: 12, weight: .bold))
-            .foregroundStyle(game.state == .live ? LiveDot.red : Theme.text.opacity(game.state == .final ? 0.6 : 0.85))
-            .lineLimit(1).minimumScaleFactor(0.8)
-            if game.state != .final, !game.networks.isEmpty, !showInfo {
-                Text(game.networks.joined(separator: " · ")).font(.system(size: 10)).foregroundStyle(Theme.textDim).lineLimit(1)
-            }
+        HStack(spacing: 4) {
+            if game.state == .live { Circle().fill(LiveDot.red).frame(width: 5, height: 5) }
+            Text(game.state == .pre ? StatusBadgeText.pre(game) : (game.state == .final ? "Final" : game.detail))
         }
+        .font(.system(size: 10.5, weight: .bold)).lineLimit(1)
+        .foregroundStyle(game.state == .live ? LiveDot.red : Theme.text.opacity(0.8))
+        .padding(.horizontal, 8).padding(.vertical, 3)
+        .background(game.state == .live ? LiveDot.red.opacity(0.18) : Theme.text.opacity(0.1), in: RoundedRectangle(cornerRadius: 9))
     }
 
     private func team(_ t: SportsTeam, _ o: SportsTeam, star: Bool, multi: Bool) -> some View {
-        HStack(spacing: 8) {
-            SportsTeamLogo(team: t).frame(width: 22, height: 22)
-            Text(t.name).font(.system(size: 15, weight: .bold)).lineLimit(1)
+        let lo = losing(t, o, game)
+        return HStack(spacing: 9) {
+            SportsTeamLogo(team: t).frame(width: 28, height: 28)
+            Text(t.name).font(.system(size: 15.5, weight: .bold)).lineLimit(1).layoutPriority(1)
             if showRecords, let r = t.record { Text(r).font(.system(size: 11)).foregroundStyle(Theme.textDim).lineLimit(1).layoutPriority(-1) }
             if star { Image(systemName: "star.fill").font(.system(size: 10)).foregroundStyle(.yellow) }
             if multi { Image(systemName: "rectangle.split.2x2.fill").font(.system(size: 10)).foregroundStyle(Theme.accent) }
+            Spacer(minLength: 4)
+            if game.state != .pre {
+                Text(t.score ?? "").font(.system(size: 24, weight: lo ? .semibold : .heavy).monospacedDigit())
+                    .opacity(lo ? 0.45 : 1).lineLimit(1).minimumScaleFactor(0.7).layoutPriority(2)
+            }
         }
-        .opacity(losing(t, o, game) ? 0.55 : 1)
-    }
-
-    private func score(_ t: SportsTeam, _ o: SportsTeam) -> some View {
-        Text(t.score ?? "").font(.system(size: 21, weight: .heavy).monospacedDigit())
-            .frame(height: 22).opacity(losing(t, o, game) ? 0.45 : 1).lineLimit(1).minimumScaleFactor(0.7)
+        .frame(height: 32)
+        .opacity(lo ? 0.6 : 1)
     }
 
     @ViewBuilder private var buttons: some View {
@@ -735,15 +742,15 @@ struct GameRow: View {
                     }
                     .font(.system(size: 12, weight: .bold))
                     .foregroundStyle(inMulti ? Theme.background : Theme.text.opacity(game.state == .final ? 0.5 : 1))
-                    .frame(width: 92, height: 30)
+                    .frame(width: 84, height: 30)
                     .background(inMulti ? AnyShapeStyle(Theme.text) : AnyShapeStyle(Theme.text.opacity(0.12)), in: RoundedRectangle(cornerRadius: 10))
                 }
                 .buttonStyle(.plain)
                 .disabled(game.state == .final)
             } else if game.state == .final {
                 Button(action: onStats) {
-                    Text("Stats").font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.text.opacity(0.8))
-                        .frame(width: 92, height: 30).glass(radius: 10)
+                    Label("Stats", systemImage: "list.bullet").font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.text.opacity(0.8))
+                        .frame(width: 84, height: 30).glass(radius: 10)
                 }
                 .buttonStyle(.plain)
             } else {
@@ -754,7 +761,7 @@ struct GameRow: View {
                     }
                     .font(.system(size: 12, weight: .bold))
                     .foregroundStyle(selected ? Theme.background : Theme.text)
-                    .frame(width: 92, height: 30)
+                    .frame(width: 84, height: 30)
                     .background(selected ? AnyShapeStyle(Theme.text) : AnyShapeStyle(Theme.text.opacity(0.12)), in: RoundedRectangle(cornerRadius: 10))
                     .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.text.opacity(selected ? 0 : 0.2)))
                 }

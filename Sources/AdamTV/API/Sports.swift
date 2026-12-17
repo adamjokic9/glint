@@ -16,7 +16,7 @@ struct League: Identifiable, Hashable {
     /// Words that identify this league's package groups in a playlist ("NHL Center Ice", "NBA League Pass").
     var packageKeys: [String] {
         switch id {
-        case "ncaab", "ncaaf": return ["ncaa", "college"]
+        case "ncaab", "ncaaf", "ncaah": return ["ncaa", "college"]
         case "epl": return ["premierleague", "epl"]
         case "ucl": return ["championsleague", "ucl"]
         case "uel": return ["europaleague", "uel"]
@@ -38,6 +38,7 @@ struct League: Identifiable, Hashable {
         League(id: "qmjhl", name: "QMJHL", short: "QMJHL", sport: "Hockey", path: "", icon: "hockey.puck.fill", tsdb: "5161"),
         League(id: "ncaab", name: "College Basketball", short: "NCAAB", sport: "Basketball", path: "basketball/mens-college-basketball", icon: "basketball.fill"),
         League(id: "ncaaf", name: "College Football", short: "NCAAF", sport: "Football", path: "football/college-football", icon: "football.fill"),
+        League(id: "ncaah", name: "College Hockey", short: "NCAAH", sport: "Hockey", path: "hockey/mens-college-hockey", icon: "hockey.puck.fill"),
         League(id: "wnba", name: "WNBA", short: "WNBA", sport: "Basketball", path: "basketball/wnba", icon: "basketball.fill"),
         League(id: "mls", name: "MLS", short: "MLS", sport: "Soccer", path: "soccer/usa.1", icon: "soccerball"),
         League(id: "epl", name: "Premier League", short: "EPL", sport: "Soccer", path: "soccer/eng.1", icon: "soccerball"),

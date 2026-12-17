@@ -19,6 +19,11 @@ on:
         type: choice
         options: [both, firestick]
         default: both
+      mac_runner:
+        description: "Mac machine type to build on (empty = default)"
+        type: choice
+        options: ['', macos-26, macos-15, macos-15-intel]
+        default: ''
 
 permissions:
   contents: write
@@ -48,7 +53,7 @@ jobs:
     if: inputs.platforms != 'firestick'
     # GitHub's Mac runner pools take turns being short on capacity (queued jobs get cancelled
     # unstarted). Either pool builds the same universal app; switch here or set vars.MAC_RUNNER.
-    runs-on: ${{ vars.MAC_RUNNER || 'macos-26' }}
+    runs-on: ${{ inputs.mac_runner || vars.MAC_RUNNER || 'macos-26' }}
     steps:
       - uses: actions/checkout@v5
 

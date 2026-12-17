@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -18,6 +19,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -138,7 +144,7 @@ fun SportsScreen(
     /** Game in the score bug (follows the focus in the list). */
     var focusId by Sports.focusedGame
     val boxes = remember { mutableStateMapOf<String, BoxScore>() }
-    val listState = remember(selected, day) { LazyListState() }
+    val listState = remember(selected, day) { LazyGridState() }
     val firstRow = remember { FocusRequester() }
     val entry = LocalGroupEntry.current
     fun watch(g: SportsGame, choose: Boolean) {
@@ -462,7 +468,7 @@ private suspend fun focusWhenReady(fr: FocusRequester): Boolean {
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 private fun GameList(
-    sections: List<GameSection>, finding: String?, focused: String?, picking: Boolean, state: LazyListState, firstRow: FocusRequester,
+    sections: List<GameSection>, finding: String?, focused: String?, picking: Boolean, state: LazyGridState, firstRow: FocusRequester,
     onRestoreFailed: () -> Unit, onFocusGame: (SportsGame) -> Unit, onPick: (SportsGame, Boolean) -> Unit,
 ) {
     val firstKey = sections.firstOrNull()?.let { s -> s.games.firstOrNull()?.let { s.id + "-" + it.id } }
@@ -495,17 +501,20 @@ private fun GameList(
         Sports.restoreFocus.value = false
     }
     val h24 = Fmt.is24()
-    LazyColumn(
-        // Focus arriving from outside (the tabs) lands on the first game, not whichever row is level.
+    // Games as cards, two across (sizes follow the screen width).
+    LazyVerticalGrid(
+        GridCells.Fixed(2),
+        // Focus arriving from outside (the tabs) lands on the first game, not whichever card is level.
         Modifier.fillMaxSize().focusProperties {
             enter = { if (Sports.restoreFocus.value) back else if (state.firstVisibleItemIndex <= 1) firstRow else FocusRequester.Default }
         },
         state = state,
-        contentPadding = PaddingValues(top = 2.dp, bottom = 16.dp, start = 2.dp, end = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(5.dp),
+        contentPadding = PaddingValues(top = 4.dp, bottom = 16.dp, start = 4.dp, end = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(7.dp),
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
     ) {
         for (s in sections) {
-            item(key = "h-" + s.id) {
+            item(key = "h-" + s.id, span = { GridItemSpan(maxLineSpan) }) {
                 Row(Modifier.padding(top = 4.dp, start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (s.league != null) { LeagueMark(s.league, 15.dp); SpacerW(6.dp) } else { Icon(Icons.Filled.Star, tint = Gold, size = 11.dp); SpacerW(5.dp) }
                     T("${s.title.uppercase()} · ${s.games.size} ${if (s.games.size == 1) "GAME" else "GAMES"}", size = 9.5.sp, weight = FontWeight.Bold, color = C.dim)
@@ -516,7 +525,7 @@ private fun GameList(
                 val fr = Modifier
                     .then(if (key == firstKey) Modifier.focusRequester(firstRow) else Modifier)
                     .then(if (g.league + "-" + g.id == Sports.lastGame) Modifier.focusRequester(back) else Modifier)
-                GameRow(g, g.id == focused, finding == g.id, Sports.isFavorite(g), Sports.multi.any { it.id == g.id },
+                GameCard(g, g.id == focused, finding == g.id, Sports.isFavorite(g), Sports.multi.any { it.id == g.id },
                     Sports.hasReminder(g), h24, picking, fr, onFocus = { onFocusGame(g) }, onLongClick = { onPick(g, true) }) { onPick(g, false) }
             }
         }
@@ -524,62 +533,67 @@ private fun GameList(
 }
 
 @Composable
-private fun GameRow(
+private fun GameCard(
     g: SportsGame, selected: Boolean, finding: Boolean, favorite: Boolean, inMulti: Boolean, reminder: Boolean, h24: Boolean,
     picking: Boolean, modifier: Modifier, onFocus: () -> Unit, onLongClick: () -> Unit, onClick: () -> Unit,
 ) {
-    Focusable(onClick, Modifier.fillMaxWidth().height(52.dp).then(modifier), radius = 14.dp, focusScale = 1.015f,
+    Focusable(onClick, Modifier.fillMaxWidth().height(108.dp).then(modifier), radius = 16.dp, focusScale = 1.02f,
         onLongClick = onLongClick, onFocus = { if (it) onFocus() }) { f ->
-        Row(Modifier.fillMaxSize().glass(14.dp, on = selected).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.width(64.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (g.state == GameState.Live) { Box(Modifier.size(5.dp).clip(CircleShape).background(LiveRed)); SpacerW(3.dp) }
-                    T(if (g.state == GameState.Pre) preText(g, h24) else g.detail, size = 9.5.sp, weight = FontWeight.Bold,
-                        color = when (g.state) { GameState.Live -> LiveRed; GameState.Final -> C.dim; else -> C.text.copy(alpha = 0.85f) })
-                }
-                if (g.state != GameState.Final && g.networks.isNotEmpty()) T(g.networks.first(), size = 8.sp, color = C.dim)
-            }
-            Column(Modifier.weight(1f)) {
-                RowTeam(g.away, g.home, g, favorite, inMulti)
-                RowTeam(g.home, g.away, g, false, false)
-            }
-            if (g.state != GameState.Pre) {
-                Column(Modifier.width(34.dp), horizontalAlignment = Alignment.End) {
-                    T(g.away.score.orEmpty(), size = 14.sp, weight = FontWeight.ExtraBold, color = C.text.copy(alpha = if (losing(g.away, g.home, g)) 0.45f else 1f))
-                    T(g.home.score.orEmpty(), size = 14.sp, weight = FontWeight.ExtraBold, color = C.text.copy(alpha = if (losing(g.home, g.away, g)) 0.45f else 1f))
+        Column(Modifier.fillMaxSize().glass(16.dp, on = selected).padding(horizontal = 10.dp, vertical = 7.dp)) {
+            // League and the time, live clock or Final.
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                T(LeagueById[g.league]?.short.orEmpty(), Modifier.weight(1f), size = 8.sp, weight = FontWeight.ExtraBold, color = C.dim)
+                val live = g.state == GameState.Live
+                Row(Modifier.clip(RoundedCornerShape(7.dp)).background(if (live) LiveRed.copy(alpha = 0.18f) else C.text.copy(alpha = 0.1f))
+                    .padding(horizontal = 6.dp, vertical = 1.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (live) { Box(Modifier.size(4.dp).clip(CircleShape).background(LiveRed)); SpacerW(3.dp) }
+                    T(when (g.state) { GameState.Pre -> preText(g, h24); GameState.Final -> "Final"; else -> g.detail }, size = 8.sp,
+                        weight = FontWeight.Bold, color = if (live) LiveRed else C.text.copy(alpha = 0.8f))
                 }
             }
-            SpacerW(8.dp)
-            val (label, icon) = when {
-                picking && g.state == GameState.Final -> "Over" to Icons.Filled.ViewList
-                picking && inMulti -> "Added" to Icons.Filled.CheckCircle
-                picking -> "Add" to Icons.Filled.GridView
-                finding -> "Finding…" to Icons.Filled.PlayArrow
-                g.state == GameState.Final -> "Stats" to Icons.Filled.ViewList
-                else -> "Watch" to Icons.Filled.PlayArrow
-            }
-            val solid = if (picking) inMulti || f else f || selected
-            Row(Modifier.width(72.dp).height(26.dp).clip(RoundedCornerShape(9.dp))
-                .background(if (solid && g.state != GameState.Final) C.text else C.text.copy(alpha = 0.1f)),
-                horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                val fg = if (solid && g.state != GameState.Final) C.bg else C.text
-                if (g.state == GameState.Pre && reminder) { Icon(Icons.Filled.NotificationsActive, tint = if (solid) C.bg else Gold, size = 10.dp); SpacerW(3.dp) }
-                Icon(icon, tint = fg, size = 11.dp); SpacerW(3.dp)
-                T(label, size = 10.sp, weight = FontWeight.Bold, color = fg)
+            SpacerH(3.dp)
+            CardTeam(g.away, g.home, g, favorite, inMulti)
+            CardTeam(g.home, g.away, g, false, false)
+            Spacer(Modifier.weight(1f))
+            Box(Modifier.fillMaxWidth().height(1.dp).background(C.text.copy(alpha = 0.09f)))
+            SpacerH(4.dp)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.Tv, tint = C.dim, size = 10.dp); SpacerW(4.dp)
+                T(g.networks.firstOrNull() ?: "No TV listed", Modifier.weight(1f), size = 8.5.sp, color = C.dim)
+                val (label, icon) = when {
+                    picking && g.state == GameState.Final -> "Over" to Icons.Filled.ViewList
+                    picking && inMulti -> "Added" to Icons.Filled.CheckCircle
+                    picking -> "Add" to Icons.Filled.GridView
+                    finding -> "Finding…" to Icons.Filled.PlayArrow
+                    g.state == GameState.Final -> "Stats" to Icons.Filled.ViewList
+                    g.state == GameState.Pre && reminder -> "Reminder" to Icons.Filled.NotificationsActive
+                    else -> "Watch" to Icons.Filled.PlayArrow
+                }
+                val solid = if (picking) inMulti || f else (f || selected) && g.state != GameState.Final
+                Row(Modifier.height(21.dp).clip(RoundedCornerShape(8.dp)).background(if (solid) C.text else C.text.copy(alpha = 0.1f))
+                    .padding(horizontal = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+                    val fg = if (solid) C.bg else C.text
+                    Icon(icon, tint = fg, size = 10.dp); SpacerW(3.dp)
+                    T(label, size = 9.5.sp, weight = FontWeight.Bold, color = fg)
+                }
             }
         }
     }
 }
 
 @Composable
-private fun RowTeam(t: SportsTeam, o: SportsTeam, g: SportsGame, star: Boolean, multi: Boolean) {
-    val c = C.text.copy(alpha = if (losing(t, o, g)) 0.55f else 1f)
-    Row(Modifier.height(21.dp), verticalAlignment = Alignment.CenterVertically) {
-        TeamDot(t, 17.dp)
+private fun CardTeam(t: SportsTeam, o: SportsTeam, g: SportsGame, star: Boolean, multi: Boolean) {
+    val lo = losing(t, o, g)
+    val c = C.text.copy(alpha = if (lo) 0.55f else 1f)
+    Row(Modifier.fillMaxWidth().height(22.dp), verticalAlignment = Alignment.CenterVertically) {
+        TeamDot(t, 18.dp)
         SpacerW(6.dp)
-        T(t.name, Modifier.weight(1f, fill = false), size = 12.5.sp, weight = FontWeight.Bold, color = c)
+        T(t.name, Modifier.weight(1f, fill = false), size = 12.sp, weight = FontWeight.Bold, color = c)
         if (star) { SpacerW(4.dp); Icon(Icons.Filled.Star, tint = Gold, size = 10.dp) }
         if (multi) { SpacerW(4.dp); Icon(Icons.Filled.GridView, tint = C.cyan, size = 10.dp) }
+        Spacer(Modifier.weight(1f))
+        if (g.state != GameState.Pre) T(t.score.orEmpty(), size = 15.sp, weight = if (lo) FontWeight.SemiBold else FontWeight.ExtraBold,
+            color = C.text.copy(alpha = if (lo) 0.45f else 1f))
     }
 }
 
