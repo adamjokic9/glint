@@ -5,6 +5,7 @@ on:
   workflow_dispatch:
 jobs:
   mac:
+    if: false
     # Mac runners are scarce today: try three pools, any one finishing proves the build.
     strategy:
       fail-fast: false
@@ -27,6 +28,7 @@ jobs:
           name: mac-branch-${{ matrix.os }}
           path: dist/AdamTV.zip
   android:
+    if: false
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -46,10 +48,17 @@ jobs:
   feeds:
     runs-on: ubuntu-latest
     steps:
-      - name: Team lists for My teams
+      - name: TheSportsDB OHL/QMJHL team lists
         continue-on-error: true
         run: |
-          for p in hockey/nhl basketball/nba hockey/mens-college-hockey basketball/mens-college-basketball soccer/eng.1; do
-            curl -sf "https://site.api.espn.com/apis/site/v2/sports/$p/teams?limit=1000" | python3 -c "import json,sys;d=json.load(sys.stdin);t=d['sports'][0]['leagues'][0]['teams'];print('$p',len(t),[(x['team']['id'],x['team'].get('displayName')) for x in t[:2]])"
+          B=https://www.thesportsdb.com/api/v1/json/123
+          for q in "search_all_teams.php?l=Ontario%20Hockey%20League" "search_all_teams.php?l=Ontario_Hockey_League" "search_all_teams.php?l=Quebec%20Major%20Junior%20Hockey%20League" "lookupleague.php?id=5159" "eventspastleague.php?id=5159" "eventsnextleague.php?id=5159" "eventsseason.php?id=5159&s=2026-2027" "lookuptable.php?l=5159&s=2026-2027"; do
+            echo "--- $q"; curl -s "$B/$q" | python3 -c "
+          import json,sys
+          d=json.load(sys.stdin)
+          for k,v in d.items():
+              if isinstance(v,list):
+                  print(k,len(v)); print([ (x.get('idTeam') or x.get('idHomeTeam'), x.get('strTeam') or x.get('strHomeTeam') or x.get('strLeague'), x.get('strCurrentSeason')) for x in v[:4]])
+              else: print(k,v)
+          "
           done
-          for id in 5159 5161; do curl -s "https://www.thesportsdb.com/api/v1/json/123/lookup_all_teams.php?id=$id" | python3 -c "import json,sys;d=json.load(sys.stdin);t=d.get('teams') or [];print('$id',len(t),[(x['idTeam'],x['strTeam']) for x in t[:3]])"; done
