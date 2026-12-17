@@ -66,6 +66,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -115,8 +117,8 @@ private class GameSection(val id: String, val title: String, val league: League?
  * Sports, "Scoreboard" layout: today's scores across the top, league tabs (resting on one shows
  * its games), the games as rows grouped by league, and a score bug on the right that follows the
  * game in focus (period scores, key stat, win probability, latest scoring play). OK on a game =
- * Watch (the channel showing it, or a short list when it can't be sure). Hold OK, or Stats in the
- * score bug = every stat: box score, team stats, leaders, players, game info, your teams,
+ * Watch (the channel showing it, or a short list when it can't be sure). Hold OK = move to the
+ * score bug on the right (Watch, More streams, Multiview, Stats). Stats in the score bug = every stat: box score, team stats, leaders, players, game info, your teams,
  * reminders, Multiview, choose a channel. Sizes come from the screen, so nothing is cut off.
  */
 @Composable
@@ -146,6 +148,10 @@ fun SportsScreen(
     val boxes = remember { mutableStateMapOf<String, BoxScore>() }
     val listState = remember(selected, day) { LazyGridState() }
     val firstRow = remember { FocusRequester() }
+    /** Watch (or Stats for a finished game) in the score bug: where holding OK on a game lands. */
+    val bugEntry = remember { FocusRequester() }
+    /** OK is still held after a hold moved the focus: its repeats and release must not press Watch. */
+    var swallowOk by remember { mutableStateOf(false) }
     val entry = LocalGroupEntry.current
     fun watch(g: SportsGame, choose: Boolean) {
         if (finding != null) return
@@ -263,7 +269,9 @@ fun SportsScreen(
                             when {
                                 // Building a Multiview: OK only adds or removes the game; nothing plays yet.
                                 picking && !hold -> if (g.state != GameState.Final) Sports.toggleMulti(g)
-                                hold || g.state == GameState.Final -> detail = g
+                                // Hold OK: over to the score bug for this game (stats, More streams, Multiview).
+                                hold -> { focusId = g.id; swallowOk = true; scope.launch { focusWhenReady(bugEntry) } }
+                                g.state == GameState.Final -> detail = g
                                 else -> watch(g, false)
                             }
                         }
@@ -282,7 +290,21 @@ fun SportsScreen(
                 }
                 if (focusGame != null) {
                     SpacerW(12.dp)
-                    ScoreBug(focusGame, boxes[focusGame.id], finding == focusGame.id, Modifier.width(bugW).fillMaxHeight(),
+                    ScoreBug(focusGame, boxes[focusGame.id], finding == focusGame.id, bugEntry,
+                        Modifier.width(bugW).fillMaxHeight().onPreviewKeyEvent { e ->
+                            val ok = e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter
+                            if (ok) {
+                                // A fresh press works as usual; the held press that got us here does nothing.
+                                if (e.type == KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0) { swallowOk = false; return@onPreviewKeyEvent false }
+                                if (!swallowOk) return@onPreviewKeyEvent false
+                                if (e.type == KeyEventType.KeyUp) swallowOk = false
+                                return@onPreviewKeyEvent true
+                            }
+                            // Back from the score bug returns to the game it shows.
+                            if (e.key != Key.Back && e.key != Key.Escape) return@onPreviewKeyEvent false
+                            if (e.type == KeyEventType.KeyUp) Sports.restoreFocus.value = true
+                            true
+                        },
                         onWatch = { watch(focusGame, false) },
                         onChoose = { watch(focusGame, true) },
                         onMulti = { Sports.toggleMulti(focusGame) },
@@ -641,7 +663,7 @@ private fun periodsFor(g: SportsGame, box: BoxScore?): List<String> {
  */
 @Composable
 private fun ScoreBug(
-    g: SportsGame, box: BoxScore?, finding: Boolean, modifier: Modifier,
+    g: SportsGame, box: BoxScore?, finding: Boolean, entry: FocusRequester, modifier: Modifier,
     onWatch: () -> Unit, onChoose: () -> Unit, onMulti: () -> Unit, onRemind: () -> Unit, onStats: () -> Unit,
 ) {
     val h24 = Fmt.is24()
@@ -711,9 +733,10 @@ private fun ScoreBug(
         SpacerH(10.dp)
         if (g.state != GameState.Final) {
             BugButton(if (finding) "Finding the channel…" else "Watch" + (g.networks.firstOrNull()?.let { " · $it" } ?: ""),
-                Icons.Filled.PlayArrow, primary = true, onLongClick = onChoose, onClick = onWatch)
-            SpacerH(3.dp)
-            T("Hold OK to choose a channel", Modifier.fillMaxWidth(), size = 8.5.sp, color = C.dim, align = TextAlign.Center)
+                Icons.Filled.PlayArrow, Modifier.focusRequester(entry), primary = true, onLongClick = onChoose, onClick = onWatch)
+            SpacerH(6.dp)
+            // Every channel that might be showing the game, to pick another stream.
+            BugButton("More streams", Icons.Filled.Tv, onClick = onChoose)
             SpacerH(6.dp)
         }
         Row {
@@ -727,7 +750,8 @@ private fun ScoreBug(
                 BugButton(if (on) "In Multiview" else "Multiview", Icons.Filled.GridView, Modifier.weight(1f), onClick = onMulti)
                 SpacerW(6.dp)
             }
-            BugButton("Stats", Icons.Filled.ViewList, Modifier.weight(1f), stats = true, onClick = onStats)
+            BugButton("Stats", Icons.Filled.ViewList, Modifier.weight(1f).then(if (g.state == GameState.Final) Modifier.focusRequester(entry) else Modifier),
+                stats = true, onClick = onStats)
         }
     }
 }

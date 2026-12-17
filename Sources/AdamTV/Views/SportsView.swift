@@ -35,6 +35,8 @@ struct SportsView: View {
     @State private var picking = false
     /// Games Multiview couldn't find a channel for.
     @State private var multiNote: String?
+    /// Lights up the score bug after a long click on a game sends it there.
+    @State private var bugGlow = false
 
     struct GameChoice: Identifiable {
         let game: SportsGame
@@ -79,6 +81,8 @@ struct SportsView: View {
                                      inMulti: store.multi.contains { $0.id == g.id }, reminder: store.hasReminder(g),
                                      onWatch: { watch(g, choose: $0) }, onMulti: { toggleMulti(g) },
                                      onRemind: { store.toggleReminder(g) }, onStats: { detail = g })
+                                .overlay(RoundedRectangle(cornerRadius: 26).strokeBorder(Theme.accent, lineWidth: 2.5).opacity(bugGlow ? 1 : 0))
+                                .shadow(color: Theme.accent.opacity(bugGlow ? 0.5 : 0), radius: 14)
                                 .padding(.bottom, 12)
                         }
                         .scrollIndicators(.never)
@@ -207,6 +211,13 @@ struct SportsView: View {
     // MARK: Watch and Multiview
 
     /// Watch: play the channel showing the game, or offer a short list when we can't be sure.
+    /// Long click on a game: show it in the score bug (stats, More streams, Multiview) and light it up.
+    private func showInBug(_ g: SportsGame) {
+        focusId = g.id; listFocused = true
+        withAnimation(.easeOut(duration: 0.2)) { bugGlow = true }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { withAnimation(.easeIn(duration: 0.5)) { bugGlow = false } }
+    }
+
     private func watch(_ game: SportsGame, choose: Bool) {
         guard finding == nil else { return }
         finding = game.id
@@ -447,9 +458,12 @@ struct SportsView: View {
                                         inMulti: store.multi.contains { $0.id == g.id }, reminder: store.hasReminder(g),
                                         picking: picking,
                                         onSelect: {
+                                            // Click: play the game (finished games open their stats).
                                             focusId = g.id; listFocused = true
-                                            if picking, g.state != .final { toggleMulti(g) }
+                                            if picking { if g.state != .final { toggleMulti(g) } }
+                                            else if g.state == .final { detail = g } else { watch(g, choose: false) }
                                         },
+                                        onHold: { showInBug(g) },
                                         onStats: { detail = g }, onMulti: { toggleMulti(g) },
                                         onRemind: { store.toggleReminder(g) }) { choose in watch(g, choose: choose) }
                                     .id(s.id + ":" + g.id)
@@ -648,6 +662,8 @@ struct GameRow: View {
     /// Picking games for Multiview: the button adds or removes instead of playing.
     var picking = false
     var onSelect: () -> Void
+    /// Long click: show the game in the score bug.
+    var onHold: () -> Void = {}
     var onStats: () -> Void
     var onMulti: () -> Void
     var onRemind: () -> Void
@@ -684,6 +700,8 @@ struct GameRow: View {
         .contentShape(RoundedRectangle(cornerRadius: 22))
         .onHover { hover = $0 }
         .onTapGesture(perform: onSelect)
+        .onLongPressGesture(minimumDuration: 0.45, perform: onHold)
+        .help(game.state == .final ? "Click for stats" : "Click to watch · hold for stats and more streams")
         .contextMenu {
             Button("Stats and box score…", action: onStats)
             if game.state != .final {
@@ -960,9 +978,8 @@ struct ScoreBug: View {
                 }
                 .buttonStyle(.plain)
                 .contextMenu { Button("Choose channel…") { onWatch(true) } }
-                Text("Right-click Watch to choose a channel")
-                    .font(.system(size: 10.5)).foregroundStyle(Theme.textDim)
-                    .frame(maxWidth: .infinity).padding(.top, -3)
+                // Every channel that might be showing the game, to pick another stream.
+                small("More streams", "tv", action: { onWatch(true) })
             }
             HStack(spacing: 8) {
                 if game.state == .pre {
