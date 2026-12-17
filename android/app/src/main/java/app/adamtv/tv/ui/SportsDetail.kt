@@ -101,9 +101,9 @@ fun GameDetailDialog(g: SportsGame, onWatch: () -> Unit, onChoose: () -> Unit, o
                 T(status, size = 12.sp, weight = FontWeight.Bold, color = if (g.state == GameState.Live) LiveRed else C.dim)
             }
             SpacerH(8.dp)
-            TeamRow(g, g.away, g.home, Modifier.focusRequester(first))
+            TeamRow(g, g.away, g.home)
             SpacerH(4.dp)
-            TeamRow(g, g.home, g.away, Modifier)
+            TeamRow(g, g.home, g.away)
             if (g.networks.isNotEmpty()) {
                 SpacerH(6.dp)
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -114,7 +114,7 @@ fun GameDetailDialog(g: SportsGame, onWatch: () -> Unit, onChoose: () -> Unit, o
             SpacerH(12.dp)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (g.state != GameState.Final) {
-                    Pill("Watch", onWatch, icon = Icons.Filled.PlayArrow, primary = true)
+                    Pill("Watch", onWatch, Modifier.focusRequester(first), icon = Icons.Filled.PlayArrow, primary = true)
                     Pill("Choose channel", onChoose, icon = Icons.Filled.Tv)
                 }
                 if (g.state == GameState.Live || g.state == GameState.Pre) {
@@ -136,7 +136,8 @@ fun GameDetailDialog(g: SportsGame, onWatch: () -> Unit, onChoose: () -> Unit, o
                     if (g.state != GameState.Pre) T("Box scores aren't available for ${league.name}.", size = 12.sp, color = C.dim)
                 }
                 b == null -> if (g.state != GameState.Pre) T("Loading…", size = 12.sp, color = C.dim)
-                else -> StatsTabs(g, b)
+                // A finished game has no Watch button, so the focus starts on the stats tabs.
+                else -> StatsTabs(g, b, if (g.state == GameState.Final) first else null)
             }
 
             // Next games
@@ -155,28 +156,27 @@ fun GameDetailDialog(g: SportsGame, onWatch: () -> Unit, onChoose: () -> Unit, o
                 }
             }
         }
-        LaunchedEffect(Unit) { delay(100); runCatching { first.requestFocus() } }
+        LaunchedEffect(g.state == GameState.Final && box == null) { delay(100); runCatching { first.requestFocus() } }
     }
 }
 
-/** A team with its score; OK stars it (your teams are pinned first and get alerts). */
+/**
+ * A team with its score, and a star if it's one of your teams. Not pressable: holding OK to open
+ * a game used to star the first team by accident, so My teams are picked in Settings > Sports.
+ */
 @Composable
-private fun TeamRow(g: SportsGame, team: SportsTeam, other: SportsTeam, modifier: Modifier) {
+private fun TeamRow(g: SportsGame, team: SportsTeam, other: SportsTeam) {
     val fav = Sports.isFavorite(team, g.league)
-    Focusable({ Sports.toggleFavorite(team, g.league) }, modifier.fillMaxWidth().height(44.dp), radius = 10.dp) { f ->
-        Row(Modifier.fillMaxSize().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f)) { TeamLine(team, other, g) }
-            SpacerW(12.dp)
-            Icon(if (fav) Icons.Filled.Star else Icons.Filled.StarBorder, tint = if (fav) Gold else if (f) C.text else C.dim, size = 18.dp)
-            if (f) { SpacerW(4.dp); T(if (fav) "Unstar" else "Star", size = 10.sp, color = C.dim) }
-        }
+    Row(Modifier.fillMaxWidth().height(44.dp).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.weight(1f)) { TeamLine(team, other, g) }
+        if (fav) { SpacerW(12.dp); Icon(Icons.Filled.Star, tint = Gold, size = 18.dp) }
     }
 }
 
 private enum class StatTab { Box, Team, Leaders, Away, Home, Info }
 
 @Composable
-private fun StatsTabs(g: SportsGame, b: BoxScore) {
+private fun StatsTabs(g: SportsGame, b: BoxScore, focus: FocusRequester? = null) {
     val tabs = buildList {
         if (g.state != GameState.Pre) add(StatTab.Box)
         if (b.stats.isNotEmpty() || b.homeWin != null) add(StatTab.Team)
@@ -189,7 +189,7 @@ private fun StatsTabs(g: SportsGame, b: BoxScore) {
     var tab by remember(g.id) { mutableStateOf(tabs.first()) }
     if (tab !in tabs) tab = tabs.first()
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        for (t in tabs) {
+        for ((i, t) in tabs.withIndex()) {
             val label = when (t) {
                 StatTab.Box -> "Box score"
                 StatTab.Team -> "Team stats"
@@ -198,7 +198,7 @@ private fun StatsTabs(g: SportsGame, b: BoxScore) {
                 StatTab.Home -> "${g.home.abbr} players"
                 StatTab.Info -> "Game info"
             }
-            Pill(label, { tab = t }, primary = t == tab)
+            Pill(label, { tab = t }, if (i == 0 && focus != null) Modifier.focusRequester(focus) else Modifier, primary = t == tab)
         }
     }
     SpacerH(10.dp)
@@ -360,7 +360,7 @@ private fun NextGameRow(x: SportsGame, team: SportsTeam, h24: Boolean) {
     }
 }
 
-/** League table by conference / division. OK on a team stars it. */
+/** League table by conference / division (stars show My teams, set in Settings > Sports). */
 @Composable
 fun StandingsDialog(league: League, onDismiss: () -> Unit) {
     var groups by remember(league.id) { mutableStateOf<List<StandingsGroup>?>(null) }
@@ -387,9 +387,8 @@ fun StandingsDialog(league: League, onDismiss: () -> Unit) {
                         grp.rows.forEachIndexed { i, r ->
                             val fav = "${league.id}:${r.id}" in app.adamtv.tv.data.Prefs.sportsFavorites
                             val mod = if (!firstSet) { firstSet = true; Modifier.focusRequester(first) } else Modifier
-                            Focusable({
-                                Sports.toggleFavorite(SportsTeam(r.abbr, r.name, null, null, r.logo, null, id = r.id), league.id)
-                            }, mod.fillMaxWidth().height(30.dp), radius = 8.dp) {
+                            // Rows can take focus so the remote scrolls the table; stars are set in Settings > Sports.
+                            Focusable({}, mod.fillMaxWidth().height(30.dp), radius = 8.dp) {
                                 Row(Modifier.fillMaxSize().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                                     T("${i + 1}", Modifier.width(22.dp), size = 11.sp, color = C.dim)
                                     Box(Modifier.size(18.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.92f))) {

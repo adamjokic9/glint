@@ -183,7 +183,7 @@ struct MainView: View {
                     live.play(ch); section = .live
                 }
             }
-        case .settings: SettingsView(api: api, live: live)
+        case .settings: SettingsView(api: api, live: live).environmentObject(sports)
         }
     }
 

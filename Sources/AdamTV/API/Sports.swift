@@ -166,7 +166,7 @@ enum ESPN {
         return URLSession(configuration: cfg)
     }()
 
-    private static func json(_ url: String, _ query: [String: String] = [:]) async throws -> [String: Any] {
+    fileprivate static func json(_ url: String, _ query: [String: String] = [:]) async throws -> [String: Any] {
         var c = URLComponents(string: url)!
         if !query.isEmpty { c.queryItems = query.map { URLQueryItem(name: $0.key, value: $0.value) } }
         let (data, resp) = try await session.data(from: c.url!)
@@ -427,6 +427,24 @@ enum ESPN {
     }
 }
 
+extension ESPN {
+    /// Every team in a league, for picking My teams in Settings (ids match the score feed).
+    static func teams(_ league: League) async throws -> [SportsTeam] {
+        if !league.tsdb.isEmpty { return try await SportsDB.teams(league) }
+        let root = try await json("https://site.api.espn.com/apis/site/v2/sports/\(league.path)/teams", ["limit": "1000"])
+        let lg = ((root["sports"] as? [[String: Any]])?.first?["leagues"] as? [[String: Any]])?.first
+        let list = (lg?["teams"] as? [[String: Any]] ?? []).compactMap { $0["team"] as? [String: Any] }
+        return list.compactMap { t in
+            guard let id = t["id"] as? String ?? (t["id"] as? Int).map(String.init) else { return nil }
+            let abbr = t["abbreviation"] as? String ?? ""
+            let name = t["displayName"] as? String ?? t["shortDisplayName"] as? String ?? abbr
+            let logo = (t["logos"] as? [[String: Any]])?.first?["href"] as? String
+            return SportsTeam(id: id, abbr: abbr, name: name, logo: logo, color: t["color"] as? String)
+        }
+        .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+}
+
 /// TheSportsDB (thesportsdb.com), for OHL and QMJHL, which ESPN doesn't cover. The free key gives
 /// at most a few games per league per day and no box scores or standings; a personal key from
 /// Settings > Sports lifts that.
@@ -443,7 +461,7 @@ enum SportsDB {
         return k.isEmpty ? "123" : k
     }
 
-    private static func events(_ path: String, _ field: String = "events") async throws -> [[String: Any]] {
+    fileprivate static func events(_ path: String, _ field: String = "events") async throws -> [[String: Any]] {
         let url = URL(string: "https://www.thesportsdb.com/api/v1/json/\(key)/\(path)")!
         let (data, resp) = try await session.data(from: url)
         guard (resp as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
@@ -490,6 +508,33 @@ enum SportsDB {
         return b
     }
     nonisolated(unsafe) private static var badges: [String: String?] = [:]
+
+    /// Every team in an OHL / QMJHL league (ids match the games' idHomeTeam / idAwayTeam).
+    static func teams(_ league: League) async throws -> [SportsTeam] {
+        var out: [String: SportsTeam] = [:]
+        // A personal key lists the whole league. The free key answers this with another league's
+        // teams, so those are dropped and the teams come from this season's games instead.
+        for t in (try? await events("lookup_all_teams.php?id=\(league.tsdb)", "teams")) ?? [] {
+            guard t["idLeague"] as? String == league.tsdb, let id = t["idTeam"] as? String, let name = t["strTeam"] as? String else { continue }
+            let abbr = (t["strTeamShort"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? String(name.prefix(3)).uppercased()
+            out[id] = SportsTeam(id: id, abbr: abbr, name: name, logo: t["strBadge"] as? String)
+        }
+        if out.isEmpty {
+            let season = ((try? await events("lookupleague.php?id=\(league.tsdb)", "leagues"))?.first?["strCurrentSeason"] as? String) ?? ""
+            var paths = ["eventspastleague.php?id=\(league.tsdb)", "eventsnextleague.php?id=\(league.tsdb)"]
+            if !season.isEmpty { paths.insert("eventsseason.php?id=\(league.tsdb)&s=\(season)", at: 0) }
+            for p in paths {
+                for e in (try? await events(p)) ?? [] {
+                    for side in ["Home", "Away"] {
+                        guard let id = e["id\(side)Team"] as? String, !id.isEmpty, out[id] == nil,
+                              let name = e["str\(side)Team"] as? String, !name.isEmpty else { continue }
+                        out[id] = SportsTeam(id: id, abbr: String(name.prefix(3)).uppercased(), name: name, logo: e["str\(side)TeamBadge"] as? String)
+                    }
+                }
+            }
+        }
+        return out.values.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
     private static let badgeLock = NSLock()
 
     static func next(_ league: League, team: String) async throws -> [SportsGame] {
@@ -601,6 +646,7 @@ final class SportsStore: ObservableObject {
     func isFavorite(_ g: SportsGame) -> Bool { isFavorite(g.away, league: g.league) || isFavorite(g.home, league: g.league) }
 
     func toggleFavorite(_ team: SportsTeam, league: String) {
+        guard !team.id.isEmpty else { return }
         let k = "\(league):\(team.id)"
         if favorites.contains(k) { favorites.remove(k) } else { favorites.insert(k) }
         UserDefaults.standard.set(Array(favorites), forKey: "sportsFavorites")

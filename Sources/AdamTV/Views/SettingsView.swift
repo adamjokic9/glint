@@ -266,11 +266,84 @@ private struct VODPane: View {
 
 // MARK: - Sports
 
+/// My teams: pick a league, then star teams. Your teams are pinned first in Sports, shown in the
+/// score strip, and get kick-off and close-game alerts. (Starring moved here from the game screen,
+/// where opening a game could star a team by accident.)
+private struct MyTeamsCard: View {
+    @EnvironmentObject var settings: AppSettings
+    @EnvironmentObject var store: SportsStore
+    @State private var league = League.all.first?.id ?? "nhl"
+    @State private var teams: [SportsTeam] = []
+    @State private var loading = false
+    @State private var failed = false
+    @State private var search = ""
+
+    private var enabled: [League] { League.all.filter { !settings.sportsOff.contains($0.id) } }
+
+    var body: some View {
+        SettingsCard(title: "My teams", footer: "Star the teams you follow. They're pinned first in Sports, shown in the score strip, and get alerts.") {
+            HStack(spacing: 10) {
+                Picker("League", selection: $league) {
+                    ForEach(enabled) { l in
+                        let n = store.favorites.filter { $0.hasPrefix(l.id + ":") }.count
+                        Text(n > 0 ? "\(l.name) (\(n))" : l.name).tag(l.id)
+                    }
+                }
+                .labelsHidden().frame(width: 220)
+                TextField("Search teams", text: $search).textFieldStyle(.roundedBorder).frame(maxWidth: 220)
+                Spacer()
+                Text("\(store.favorites.count) starred").font(.caption).foregroundStyle(Theme.textDim)
+            }
+            .padding(.horizontal, 16).padding(.vertical, 10)
+            Divider().overlay(Theme.stroke)
+            Group {
+                if loading {
+                    ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(20)
+                } else if failed || teams.isEmpty {
+                    Text(failed ? "Couldn't load the teams. Check your connection." : "No teams listed for this league.")
+                        .font(.callout).foregroundStyle(Theme.textDim).frame(maxWidth: .infinity).padding(20)
+                } else {
+                    let shown = teams.filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) || $0.abbr.localizedCaseInsensitiveContains(search) }
+                    ScrollView {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 210), spacing: 6)], spacing: 6) {
+                            ForEach(shown, id: \.id) { t in
+                                let on = store.isFavorite(t, league: league)
+                                Button { store.toggleFavorite(t, league: league) } label: {
+                                    HStack(spacing: 8) {
+                                        if let l = t.logo { RemoteImage(url: l, maxPixel: 48).frame(width: 20, height: 20) }
+                                        Text(t.name).font(.system(size: 12.5, weight: on ? .bold : .regular)).lineLimit(1)
+                                        Spacer(minLength: 4)
+                                        Image(systemName: on ? "star.fill" : "star").foregroundStyle(on ? Color.yellow : Theme.textDim)
+                                    }
+                                    .padding(.horizontal, 10).frame(height: 32)
+                                    .background(on ? Theme.text.opacity(0.1) : .clear, in: RoundedRectangle(cornerRadius: 9))
+                                    .contentShape(RoundedRectangle(cornerRadius: 9))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(12)
+                    }
+                    .frame(maxHeight: 320)
+                }
+            }
+        }
+        .task(id: league) {
+            if !enabled.contains(where: { $0.id == league }), let f = enabled.first { league = f.id; return }
+            guard let l = League.byId[league] else { return }
+            loading = true; failed = false; teams = []
+            do { teams = try await ESPN.teams(l) } catch { failed = true }
+            loading = false
+        }
+    }
+}
+
 private struct SportsPane: View {
     @EnvironmentObject var settings: AppSettings
 
     var body: some View {
-        SettingsCard(title: "Alerts", footer: "Alerts show at the top of any screen with a Watch button. Star a team in a game's details to add it to My teams.") {
+        MyTeamsCard()
+        SettingsCard(title: "Alerts", footer: "Alerts show at the top of any screen with a Watch button.") {
             SettingRow(title: "Sports alerts", detail: "Kick-offs and close finishes", last: true) {
                 menu($settings.sportsAlerts, [("favorites", "My teams only"), ("all", "My teams + close games everywhere"), ("off", "Off")])
             }
