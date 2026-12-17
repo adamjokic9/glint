@@ -131,7 +131,11 @@ object Library {
         saveHistory()
     }
 
-    fun resumePosition(key: String): Long = sp.getLong("resume.$key", 0)
+    /** Bumped on every resume change so screens that show a Resume button (Movie page) redraw. */
+    private val resumeVersion = androidx.compose.runtime.mutableIntStateOf(0)
+    /** Bumped when a movie/episode player closes, so the page under it can take focus back. */
+    val playerClosed = androidx.compose.runtime.mutableIntStateOf(0)
+    fun resumePosition(key: String): Long { resumeVersion.intValue; return sp.getLong("resume.$key", 0) }
 
     fun saveResume(key: String, position: Long, duration: Long) {
         updateProgress(key, position, duration)
@@ -139,11 +143,13 @@ object Library {
         if (duration > 0 && position.toFloat() / duration > 0.95f) e.remove("resume.$key")
         else if (position > 10_000) e.putLong("resume.$key", position)
         e.apply()
+        resumeVersion.intValue++
     }
 
     fun remove(key: String) {
         history.removeAll { it.key == key }
         sp.edit().remove("resume.$key").apply()
+        resumeVersion.intValue++
         saveHistory()
     }
 
@@ -151,6 +157,7 @@ object Library {
         val e = sp.edit()
         history.forEach { e.remove("resume.${it.key}") }
         e.apply()
+        resumeVersion.intValue++
         history.clear()
         saveHistory()
     }

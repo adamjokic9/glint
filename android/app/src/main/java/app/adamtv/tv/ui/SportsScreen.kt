@@ -474,21 +474,31 @@ private fun GameList(
         // Cleared only at the end: clearing it first restarted this effect (its key changed) and
         // cancelled it before it could move the focus, so the menu kept it instead.
         val key = Sports.lastGame
-        var i = 0; var at = -1
+        var i = 0; var at = -1; var want: String? = null
         for (s in sections) {
             i++
-            for (g in s.games) { if (g.league + "-" + g.id == key && at < 0) at = i; i++ }
+            for (g in s.games) { if (g.league + "-" + g.id == key && at < 0) { at = i; want = g.id }; i++ }
         }
         delay(150)
         val ok = at >= 0 && runCatching { state.scrollToItem(maxOf(0, at - 3)) }.isSuccess && focusWhenReady(back)
         if (!ok) onRestoreFailed()
+        else {
+            // Closing the player can hand focus to the first game a moment later (the list's
+            // default entry), which is why Back still landed on the first game. Hold the
+            // watched game for a second and take the focus back if it moves on its own.
+            val firstId = sections.firstOrNull()?.games?.firstOrNull()?.id
+            repeat(8) {
+                delay(150)
+                if (firstId != want && Sports.focusedGame.value == firstId) runCatching { back.requestFocus() }
+            }
+        }
         Sports.restoreFocus.value = false
     }
     val h24 = Fmt.is24()
     LazyColumn(
         // Focus arriving from outside (the tabs) lands on the first game, not whichever row is level.
         Modifier.fillMaxSize().focusProperties {
-            enter = { if (state.firstVisibleItemIndex <= 1) firstRow else FocusRequester.Default }
+            enter = { if (Sports.restoreFocus.value) back else if (state.firstVisibleItemIndex <= 1) firstRow else FocusRequester.Default }
         },
         state = state,
         contentPadding = PaddingValues(top = 2.dp, bottom = 16.dp, start = 2.dp, end = 4.dp),

@@ -94,7 +94,8 @@ fun LiveGuide(
     val favs by Library.favorites
     val all by store.channels
     val list = remember(all, category, search, favs, Prefs.channelSort, Prefs.hiddenCategories, Prefs.unlocked.value, Prefs.lockedCategories) {
-        store.list(category, search)
+        // Search looks through every channel, not just the group that happens to be selected.
+        store.list(if (search.isNotBlank()) LiveStore.ALL else category, search)
     }
     val counts = remember(all) { all.groupingBy { it.categoryId }.eachCount() }
     val hours = Prefs.guideHours.coerceIn(1, 6)
@@ -207,7 +208,7 @@ fun LiveGuide(
             }
             SpacerH(8.dp)
             Row(verticalAlignment = Alignment.CenterVertically) {
-                TvTextField(search, { search = it }, "Search channels", Modifier.width(230.dp), leading = true)
+                TvTextField(search, { search = it }, "Search all channels", Modifier.width(230.dp), leading = true)
                 SpacerW(8.dp)
                 Pill("Earlier", { windowStart -= 3_600_000L }, icon = Icons.Filled.ChevronLeft)
                 SpacerW(6.dp)
