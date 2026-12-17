@@ -40,6 +40,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
@@ -100,6 +102,7 @@ fun AppRoot() {
     }
 }
 
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 private fun MainScreen(account: Account) {
     val api = remember(account.id) { XtreamApi(account.credentials) }
@@ -185,7 +188,10 @@ private fun MainScreen(account: Account) {
     LaunchedEffect(ch?.id, gameWatch) {
         val w = gameWatch ?: return@LaunchedEffect
         if (ch == null || ch.id != w.first || fullscreen == null) { gameWatch = null; return@LaunchedEffect }
-        delay(15_000)
+        // Moves on as soon as the stream fails (e.g. an event channel's pre-game slate in a
+        // format the player can't show), not only after 15 s.
+        delay(1_000); var waited = 1_000   // let the new stream start (clears the old error)
+        while (waited < 15_000 && !PlayerHost.playing.value && PlayerHost.error.value == null) { delay(250); waited += 250 }
         if (PlayerHost.playing.value || live.current.value?.id != w.first) { gameWatch = null; return@LaunchedEffect }
         val next = w.second.firstOrNull()
         if (next == null) { gameWatch = null; return@LaunchedEffect }
@@ -269,6 +275,10 @@ private fun MainScreen(account: Account) {
               Modifier.width(railW).fillMaxHeight()
                   .background(if (tabsFocused) Brush.horizontalGradient(listOf(C.bg, C.bg.copy(alpha = 0.97f)))
                       else Brush.horizontalGradient(listOf(C.bg.copy(alpha = 0.55f), Color.Transparent)))
+                  // Moving into the menu (Left from the groups) lands on the section you're in,
+                  // not on whichever icon happens to sit level with the group (often Sports, the first).
+                  .focusProperties { enter = { railFocus[section]!! } }
+                  .focusGroup()
                   .onFocusChanged { tabsFocused = it.hasFocus }
                   .holdBack {
                       // Hold Back on the menu while in the Live TV Guide: preview channel to full screen.

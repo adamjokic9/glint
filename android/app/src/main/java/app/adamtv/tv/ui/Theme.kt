@@ -13,7 +13,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
@@ -179,14 +179,11 @@ fun Focusable(
     content: @Composable BoxScope.(focused: Boolean) -> Unit,
 ) {
     val src = remember { MutableInteractionSource() }
-    val focused by src.collectIsFocusedAsState()
-    // Focus callback straight from the focus system. It used to start a coroutine per item
-    // (LaunchedEffect), which added up in the guide, where every row has several items.
-    val focusCb = if (onFocus == null) Modifier else {
-        val last = remember { booleanArrayOf(false) }
-        val cb by androidx.compose.runtime.rememberUpdatedState(onFocus)
-        Modifier.onFocusChanged { s -> if (s.isFocused != last[0]) { last[0] = s.isFocused; cb(s.isFocused) } }
-    }
+    // Focus straight from the focus system. collectIsFocusedAsState ran a coroutine per item, and
+    // the guide and the movie grid compose dozens of items per scroll step.
+    var focused by remember { mutableStateOf(false) }
+    val cb by androidx.compose.runtime.rememberUpdatedState(onFocus)
+    val focusCb = Modifier.onFocusChanged { s -> if (s.isFocused != focused) { focused = s.isFocused; cb?.invoke(s.isFocused) } }
     Box(
         modifier
             .then(focusCb)
@@ -201,14 +198,13 @@ fun Focusable(
                     else -> Modifier
                 }
             )
-            .border(
-                if (focused) 2.dp else 1.dp,
+            // No border at all on plain items (it was drawn transparent on every cell).
+            .then(
                 when {
-                    focused -> (LocalFg.current ?: C.text).copy(alpha = 0.9f)
-                    selected -> C.violet.copy(alpha = 0.55f)
-                    else -> Color.Transparent
-                },
-                shape,
+                    focused -> Modifier.border(2.dp, (LocalFg.current ?: C.text).copy(alpha = 0.9f), shape)
+                    selected -> Modifier.border(1.dp, C.violet.copy(alpha = 0.55f), shape)
+                    else -> Modifier
+                }
             )
             .then(if (onLongClick != null) Modifier.holdToLongClick(onLongClick) else Modifier)
             .combinedClickable(
@@ -297,7 +293,10 @@ fun GradientBar(value: Float, modifier: Modifier = Modifier, height: Dp = 3.dp) 
 /** Slowly scrolls text that doesn't fit, only while focused. */
 @OptIn(ExperimentalFoundationApi::class)
 fun marquee(on: Boolean): Modifier =
-    if (on) Modifier.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 700, velocity = 28.dp) else Modifier
+    // Measured on the Fire Stick: a scrolling title draws ~50 frames a second, and it was the only
+    // thing keeping the guide busy at rest (and it started on every row the cursor passed). So it
+    // waits until the cursor has rested 1.5 s, scrolls once, then stops.
+    if (on) Modifier.basicMarquee(iterations = 1, initialDelayMillis = 1500, repeatDelayMillis = 0, velocity = 40.dp) else Modifier
 
 /** Small uppercase label like the Mac app's section captions. */
 @Composable

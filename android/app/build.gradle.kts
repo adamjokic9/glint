@@ -9,6 +9,8 @@ plugins {
 
 val vCode = (findProperty("versionCode") as String?)?.toIntOrNull() ?: 1
 val vName = (findProperty("versionName") as String?) ?: "0.2.$vCode"
+/** Built-in TMDB key for the Trending rows, from the CI secret TMDB_API_KEY (never committed). */
+val tmdbKey = (System.getenv("TMDB_API_KEY") ?: "").filter { it.isLetterOrDigit() || it in "._-" }
 val updateRepo = ((findProperty("updateRepo") as String?) ?: "").ifBlank { "adamjokic9/glint" }
 
 // Release signing comes from CI secrets. Without them (test builds) the debug key is used,
@@ -27,6 +29,7 @@ android {
         versionCode = vCode
         versionName = vName
         buildConfigField("String", "UPDATE_REPO", "\"$updateRepo\"")
+        buildConfigField("String", "TMDB_KEY", "\"$tmdbKey\"")
         ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a") }
     }
 

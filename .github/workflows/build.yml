@@ -6,6 +6,7 @@ name: Build and release AdamTV
 # Optional settings (repo Settings > Secrets and variables > Actions):
 #   vars.RELEASE_REPO      owner/name to publish to (default: this repo)
 #   secrets.RELEASE_TOKEN  token that can write releases there (only needed if RELEASE_REPO is another repo)
+#   secrets.TMDB_API_KEY   built-in TMDB key for the Trending rows (optional; users can enter their own)
 #   secrets.ANDROID_KEYSTORE_B64 / ANDROID_KEYSTORE_PASSWORD / ANDROID_KEY_ALIAS / ANDROID_KEY_PASSWORD
 
 on:
@@ -47,7 +48,7 @@ jobs:
     if: inputs.platforms != 'firestick'
     # GitHub's Mac runner pools take turns being short on capacity (queued jobs get cancelled
     # unstarted). Either pool builds the same universal app; switch here or set vars.MAC_RUNNER.
-    runs-on: ${{ vars.MAC_RUNNER || 'macos-15' }}
+    runs-on: ${{ vars.MAC_RUNNER || 'macos-26' }}
     steps:
       - uses: actions/checkout@v5
 
@@ -56,6 +57,7 @@ jobs:
           BUILD: ${{ github.run_number }}
           MAC_SIGN_P12_B64: ${{ secrets.MAC_SIGN_P12_B64 }}
           MAC_SIGN_PASSWORD: ${{ secrets.MAC_SIGN_PASSWORD }}
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
         run: bash scripts/bundle.sh
 
       - name: Launch test
@@ -115,6 +117,7 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
         run: |
           cd android
           chmod +x gradlew

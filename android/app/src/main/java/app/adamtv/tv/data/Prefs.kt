@@ -73,6 +73,15 @@ object Prefs {
     // Movies / Series sort: default | added | yearNew | yearOld | rating | az | za
     var movieSort by Pref("movieSort", "default")
     var seriesSort by Pref("seriesSort", "default")
+    /** "Trending in <country>" row at the top of Movies and Series (needs the user's own TMDB key). */
+    var showTrending by Pref("showTrending", true)
+    var tmdbKey by Pref("tmdbKey", "")
+    var trendingRegion by Pref("trendingRegion", "CA")
+    /** Extra rows per streaming service: netflix, prime. */
+    var trendingServices by Pref("trendingServices", setOf("netflix", "prime"))
+    /** Netflix-style preview at the top of Movies/Series: resting on a poster plays its trailer. */
+    var trailerPreviews by Pref("trailerPreviews", true)
+    var trailerSound by Pref("trailerSound", false)
 
     // Sports: leagues switched off are hidden and never downloaded.
     var sportsOff by Pref("sportsOff", emptySet<String>())
@@ -97,6 +106,8 @@ object Prefs {
     var audioLanguage by Pref("audioLanguage", "")
     var subtitleLanguage by Pref("subtitleLanguage", "")
     var subtitlesOn by Pref("subtitlesOn", false)
+    /** Subtitle / closed caption timing in ms: + shows them later, - earlier. */
+    var subtitleDelayMs by Pref("subtitleDelayMs", 0)
     var userAgent by Pref("userAgent", "")
     var externalPlayer by Pref("externalPlayer", "builtin") // builtin | ask
     var seekBack by Pref("seekBack", 10)

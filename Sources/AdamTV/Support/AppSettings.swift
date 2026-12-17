@@ -58,6 +58,17 @@ final class AppSettings: ObservableObject {
     /// Optional personal TheSportsDB key (OHL, QMJHL); empty = the free key.
     @Published var sportsDBKey: String { didSet { d.set(sportsDBKey, forKey: "sportsDBKey") } }
 
+    // MARK: Movies & Series
+    /// "Trending in <country>" row at the top of Movies and Series. Needs the user's own TMDB key.
+    @Published var showTrending: Bool { didSet { d.set(showTrending, forKey: "showTrending") } }
+    @Published var tmdbKey: String { didSet { d.set(tmdbKey, forKey: "tmdbKey") } }
+    @Published var trendingRegion: String { didSet { d.set(trendingRegion, forKey: "trendingRegion") } }
+    /// Extra rows per streaming service: "netflix", "prime".
+    @Published var trendingServices: Set<String> { didSet { d.set(Array(trendingServices), forKey: "trendingServices") } }
+    /// Netflix-style preview above Movies/Series: hovering a poster plays its trailer (muted unless trailerSound).
+    @Published var trailerPreviews: Bool { didSet { d.set(trailerPreviews, forKey: "trailerPreviews") } }
+    @Published var trailerSound: Bool { didSet { d.set(trailerSound, forKey: "trailerSound") } }
+
     // MARK: Guide
     @Published var epgShiftHours: Double { didSet { d.set(epgShiftHours, forKey: "epgShiftHours") } }
     @Published var guideHours: Int { didSet { d.set(guideHours, forKey: "guideHours") } }
@@ -139,6 +150,12 @@ final class AppSettings: ObservableObject {
         sportsOff = Set(d.stringArray(forKey: "sportsOff") ?? [])
         sportsAlerts = d.string(forKey: "sportsAlerts") ?? "favorites"
         sportsDBKey = d.string(forKey: "sportsDBKey") ?? ""
+        showTrending = d.object(forKey: "showTrending") as? Bool ?? true
+        tmdbKey = d.string(forKey: "tmdbKey") ?? ""
+        trendingRegion = d.string(forKey: "trendingRegion") ?? "CA"
+        trendingServices = Set(d.stringArray(forKey: "trendingServices") ?? ["netflix", "prime"])
+        trailerPreviews = d.object(forKey: "trailerPreviews") as? Bool ?? true
+        trailerSound = d.bool(forKey: "trailerSound")
     }
 
     // MARK: Parental helpers

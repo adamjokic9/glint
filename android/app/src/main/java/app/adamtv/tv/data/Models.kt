@@ -32,6 +32,7 @@ data class Movie(
     val container: String,
     val added: Long,
     val year: Int,
+    val tmdb: String = "",   // TMDB id, when the provider lists it
 )
 
 @Serializable
@@ -44,6 +45,7 @@ data class Series(
     val rating: Double,
     val lastModified: Long,
     val year: Int,
+    val tmdb: String = "",
 )
 
 data class Episode(

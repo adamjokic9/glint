@@ -140,7 +140,7 @@ class XtreamApi(input: Credentials) {
     }
 
     suspend fun vodStreams(): List<Movie> = call(mapOf("action" to "get_vod_streams")) { r ->
-        readFlatArray(r, setOf("stream_id", "name", "stream_icon", "category_id", "rating", "container_extension", "added", "year", "release_date", "releaseDate")).map {
+        readFlatArray(r, setOf("stream_id", "name", "stream_icon", "category_id", "rating", "container_extension", "added", "year", "release_date", "releaseDate", "tmdb", "tmdb_id")).map {
             val name = it["name"].orEmpty()
             Movie(
                 id = it["stream_id"].orEmpty(), name = name, poster = it["stream_icon"].orEmpty(),
@@ -148,12 +148,13 @@ class XtreamApi(input: Credentials) {
                 container = it["container_extension"].orEmpty().ifBlank { "mp4" },
                 added = it["added"]?.toLongOrNull() ?: 0,
                 year = parseYear(it["year"].orEmpty(), it["release_date"].orEmpty(), it["releaseDate"].orEmpty(), title = name),
+                tmdb = it["tmdb"].orEmpty().ifBlank { it["tmdb_id"].orEmpty() },
             )
         }
     }
 
     suspend fun series(): List<Series> = call(mapOf("action" to "get_series")) { r ->
-        readFlatArray(r, setOf("series_id", "name", "cover", "category_id", "plot", "rating", "last_modified", "year", "release_date", "releaseDate")).map {
+        readFlatArray(r, setOf("series_id", "name", "cover", "category_id", "plot", "rating", "last_modified", "year", "release_date", "releaseDate", "tmdb", "tmdb_id")).map {
             val name = it["name"].orEmpty()
             Series(
                 id = it["series_id"].orEmpty(), name = name, cover = it["cover"].orEmpty(),
@@ -161,6 +162,7 @@ class XtreamApi(input: Credentials) {
                 rating = it["rating"]?.toDoubleOrNull() ?: 0.0,
                 lastModified = it["last_modified"]?.toLongOrNull() ?: 0,
                 year = parseYear(it["year"].orEmpty(), it["release_date"].orEmpty(), it["releaseDate"].orEmpty(), title = name),
+                tmdb = it["tmdb"].orEmpty().ifBlank { it["tmdb_id"].orEmpty() },
             )
         }
     }

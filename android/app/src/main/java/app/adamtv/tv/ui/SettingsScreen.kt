@@ -63,7 +63,7 @@ import java.util.Date
 
 private val sections = listOf(
     "playlists" to "Playlists", "general" to "General", "appearance" to "Appearance", "live" to "Live TV", "groups" to "Groups",
-    "guide" to "TV Guide", "sports" to "Sports", "player" to "Player", "parental" to "Parental control", "storage" to "Storage",
+    "vod" to "Movies & Series", "guide" to "TV Guide", "sports" to "Sports", "player" to "Player", "parental" to "Parental control", "storage" to "Storage",
     "about" to "About & updates",
 )
 
@@ -74,10 +74,12 @@ fun SettingsScreen(
 ) {
     var section by rememberSaveable { mutableStateOf("playlists") }
     Row(Modifier.fillMaxSize().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-        Column(Modifier.width(220.dp).fillMaxHeight().card(radius = 20.dp).padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            T("Settings", Modifier.padding(start = 10.dp, top = 6.dp, bottom = 10.dp), size = 22.sp, weight = FontWeight.Bold)
-            for ((id, name) in sections) {
-                Focusable({ section = id }, Modifier.fillMaxWidth().height(40.dp), selected = section == id, radius = 10.dp,
+        // Scrolls (and follows the focus) so the last sections are never cut off at the bottom of the TV.
+        LazyColumn(Modifier.width(220.dp).fillMaxHeight().card(radius = 20.dp), contentPadding = PaddingValues(10.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            item { T("Settings", Modifier.padding(start = 10.dp, top = 6.dp, bottom = 8.dp), size = 22.sp, weight = FontWeight.Bold) }
+            for ((id, name) in sections) item(key = id) {
+                Focusable({ section = id }, Modifier.fillMaxWidth().height(36.dp), selected = section == id, radius = 10.dp,
                     onFocus = { if (it) section = id }) {
                     T(name, Modifier.padding(horizontal = 12.dp), size = 14.sp, weight = if (section == id) FontWeight.Bold else FontWeight.Medium)
                 }
@@ -90,6 +92,7 @@ fun SettingsScreen(
                 "appearance" -> AppearancePane()
                 "live" -> LivePane(live)
                 "groups" -> GroupsPane(live, movies, series)
+                "vod" -> VodPane()
                 "guide" -> GuidePane(live)
                 "sports" -> SportsPane()
                 "player" -> PlayerPane()
@@ -396,6 +399,47 @@ private fun GuidePane(live: LiveStore) = Pane {
 }
 
 @Composable
+private fun VodPane() {
+    val scope = rememberCoroutineScope()
+    val region = app.adamtv.tv.data.Trending.regionName()
+    Pane {
+        item { Caption("Trending") }
+        item {
+            T("Rows at the top of Movies and Series show what people in $region are watching right now (overall, on Netflix " +
+                "and on Prime Video), only titles your playlist has. The charts come from TMDB once a day. ATV has a key built in; " +
+                "you only need your own (themoviedb.org > Settings > API) if you want to use a different one.", size = 12.sp, color = C.dim, maxLines = 4)
+        }
+        item { ToggleRow("Show Trending row", Prefs.showTrending) { Prefs.showTrending = it } }
+        item {
+            ChoiceRow("Country", app.adamtv.tv.data.Trending.regions, Prefs.trendingRegion) {
+                Prefs.trendingRegion = it; app.adamtv.tv.data.Trending.reset()
+            }
+        }
+        item {
+            ToggleRow("Top on Netflix row", "netflix" in Prefs.trendingServices) {
+                Prefs.trendingServices = if (it) Prefs.trendingServices + "netflix" else Prefs.trendingServices - "netflix"
+            }
+        }
+        item {
+            ToggleRow("Top on Prime Video row", "prime" in Prefs.trendingServices) {
+                Prefs.trendingServices = if (it) Prefs.trendingServices + "prime" else Prefs.trendingServices - "prime"
+            }
+        }
+        item { Caption("Previews") }
+        item { ToggleRow("Trailer previews", Prefs.trailerPreviews, "Rest on a poster for a moment and its trailer plays at the top") { Prefs.trailerPreviews = it } }
+        item { ToggleRow("Trailer sound", Prefs.trailerSound, "Off: trailers play muted") { Prefs.trailerSound = it } }
+        item { Caption("TMDB") }
+        item { TextRow("Your own TMDB key (optional)", Prefs.tmdbKey, if (app.adamtv.tv.data.Trending.builtInKey.isNotEmpty()) "Leave empty to use the built-in key" else "API key (or read access token)") { Prefs.tmdbKey = it; app.adamtv.tv.data.Trending.reset() } }
+        item {
+            SettingRow("Refresh trending now", app.adamtv.tv.data.Trending.status.value.ifEmpty { null },
+                if (!app.adamtv.tv.data.Trending.hasKey()) "Add a TMDB key first" else "Otherwise it refreshes once a day") {
+                scope.launch { app.adamtv.tv.data.Trending.ensure("vod", true); app.adamtv.tv.data.Trending.ensure("series", true) }
+            }
+        }
+    }
+}
+
+@Composable
 private fun SportsPane() = Pane {
     item { Caption("Alerts") }
     item {
@@ -430,6 +474,13 @@ private fun PlayerPane() = Pane {
     item { ChoiceRow("Preferred audio language", langs, Prefs.audioLanguage) { Prefs.audioLanguage = it; PlayerHost.reset() } }
     item { ChoiceRow("Preferred subtitle language", langs, Prefs.subtitleLanguage) { Prefs.subtitleLanguage = it; PlayerHost.reset() } }
     item { ToggleRow("Show subtitles by default", Prefs.subtitlesOn) { Prefs.subtitlesOn = it; PlayerHost.reset() } }
+    item {
+        val steps = listOf(-5000, -3000, -2000, -1500, -1000, -750, -500, -250, 0, 250, 500, 750, 1000, 1500, 2000, 3000, 5000)
+        val cur = Prefs.subtitleDelayMs
+        val opts = (steps + cur).distinct().sorted().map { "$it" to app.adamtv.tv.player.SubtitleDelay.label(it) }
+        ChoiceRow("Subtitle timing", opts, cur.toString(),
+            "Also in the player: ▼ in movies, the timing button in Live TV") { app.adamtv.tv.player.SubtitleDelay.set(it.toInt()) }
+    }
     item { ChoiceRow("Skip back", listOf(5, 10, 15, 30).map { "$it" to "$it seconds" }, Prefs.seekBack.toString()) { Prefs.seekBack = it.toInt(); PlayerHost.reset() } }
     item { ChoiceRow("Skip forward", listOf(10, 15, 30, 60).map { "$it" to "$it seconds" }, Prefs.seekForward.toString()) { Prefs.seekForward = it.toInt(); PlayerHost.reset() } }
     item {

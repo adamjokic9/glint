@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.ClosedCaption
+import androidx.compose.material.icons.filled.AvTimer
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -154,6 +155,7 @@ private fun LiveFullscreenBody(store: LiveStore, list: List<Channel>, onMultivie
     var groupIdx by remember { mutableIntStateOf(-1) }   // -1 = the list full screen was opened from
     var cursor by remember { mutableIntStateOf(0) }
     var toast by remember { mutableStateOf<String?>(null) }
+    val subs = remember { SubtitlePanelState() }
     val ch = store.current.value
     val groups = remember(store.categories.value) {
         listOf(Group(LiveStore.FAV, "Favourites"), Group(LiveStore.ALL, "All channels")) +
@@ -177,13 +179,14 @@ private fun LiveFullscreenBody(store: LiveStore, list: List<Channel>, onMultivie
     BackHandler {
         when {
             listOpen -> listOpen = false
+            subs.open -> subs.close()
             controls -> { controls = false; runCatching { fr.requestFocus() } }
             else -> onExit()
         }
     }
-    LaunchedEffect(poke, ch?.id, controls, listOpen) {
+    LaunchedEffect(poke, ch?.id, controls, listOpen, subs.open) {
         showInfo = true
-        if (listOpen) return@LaunchedEffect
+        if (listOpen || subs.open) return@LaunchedEffect
         delay(if (controls) 8000 else 4500); showInfo = false
         if (controls) { controls = false; runCatching { fr.requestFocus() } }
     }
@@ -192,6 +195,16 @@ private fun LiveFullscreenBody(store: LiveStore, list: List<Channel>, onMultivie
     Box(
         Modifier.fillMaxSize().background(Color.Black)
             .onPreviewKeyEvent { e ->
+                // Back with the buttons or the channel list open closes them, handled here before
+                // anything else sees the key: left to the back dispatcher it sometimes closed full
+                // screen instead (Back pressed on a focused round button).
+                if ((e.key == Key.Back || e.key == Key.Escape) && (controls || listOpen || subs.open)) {
+                    if (e.type == KeyEventType.KeyUp) {
+                        if (listOpen) listOpen = false else if (subs.open) subs.close() else controls = false
+                        runCatching { fr.requestFocus() }
+                    }
+                    return@onPreviewKeyEvent true
+                }
                 val ok = e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter
                 if (!ok || !swallowOk) return@onPreviewKeyEvent false
                 if (e.type == KeyEventType.KeyUp) swallowOk = false
@@ -201,6 +214,7 @@ private fun LiveFullscreenBody(store: LiveStore, list: List<Channel>, onMultivie
                 if (e.type != KeyEventType.KeyDown) return@onKeyEvent false
                 // Back must not count as activity, or it would keep re-showing the info bar.
                 if (e.key != Key.Back && e.key != Key.Escape) poke = System.nanoTime()
+                if (subs.open) return@onKeyEvent subs.key(e.key)
                 if (listOpen) return@onKeyEvent when (e.key) {
                     Key.DirectionUp -> { cursor = (cursor - 1).coerceAtLeast(0); true }
                     Key.DirectionDown -> { cursor = (cursor + 1).coerceAtMost((panelList.size - 1).coerceAtLeast(0)); true }
@@ -227,8 +241,10 @@ private fun LiveFullscreenBody(store: LiveStore, list: List<Channel>, onMultivie
         PlayerSurface(Modifier.fillMaxSize(), handoff = true)
         StatusOverlay()
         if (listOpen) ChannelPanel(store, panelList, panelName, cursor)
+        else if (subs.open) SubtitlePanel(subs)
         else if ((showInfo || controls) && ch != null) LiveInfoBar(store, ch, controls, firstFr, onMultiview,
-            onChannels = { openList() }, onToast = { toast = it })
+            onChannels = { openList() }, onToast = { toast = it },
+            onSubtitleTiming = { controls = false; subs.show(atRow = 1); runCatching { fr.requestFocus() } })
         toast?.let {
             Box(Modifier.fillMaxSize().padding(top = 24.dp), contentAlignment = Alignment.TopCenter) {
                 T(it, Modifier.clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.7f)).padding(horizontal = 16.dp, vertical = 8.dp),
@@ -295,7 +311,7 @@ private fun ChannelPanel(store: LiveStore, list: List<Channel>, name: String, cu
 @Composable
 private fun LiveInfoBar(
     store: LiveStore, ch: Channel, controls: Boolean, firstFr: FocusRequester, onMultiview: () -> Unit,
-    onChannels: () -> Unit, onToast: (String) -> Unit,
+    onChannels: () -> Unit, onToast: (String) -> Unit, onSubtitleTiming: () -> Unit,
 ) {
     val h24 = Fmt.is24()
     val epg = store.nowNext[ch.id].orEmpty()
@@ -306,7 +322,7 @@ private fun LiveInfoBar(
         // Top right: stream quality, ping, clock.
         Row(Modifier.align(Alignment.TopEnd).padding(top = 14.dp, end = 22.dp), verticalAlignment = Alignment.CenterVertically) {
             q?.let { T(it, Modifier.clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.45f)).padding(horizontal = 10.dp, vertical = 4.dp), size = 11.sp) }
-            store.probes[ch.id]?.let { ms ->
+            store.probe(ch.id)?.let { ms ->
                 SpacerW(8.dp)
                 T("● ${if (ms < 0) "no reply" else "$ms ms"}", Modifier.clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.45f)).padding(horizontal = 8.dp, vertical = 4.dp),
                     size = 11.sp, color = pingColor(ms))
@@ -350,6 +366,7 @@ private fun LiveInfoBar(
                         RoundButton("Channels", Icons.AutoMirrored.Filled.List, Modifier.focusRequester(firstFr)) { onChannels() }
                         RoundButton("Audio", Icons.Filled.Headphones) { onToast(PlayerHost.cycleAudio()) }
                         RoundButton("Subtitles", Icons.Filled.ClosedCaption) { onToast(PlayerHost.cycleSubtitles()) }
+                        RoundButton("Subtitle timing", Icons.Filled.AvTimer) { onSubtitleTiming() }
                         RoundButton("Multiview", Icons.Filled.GridView, onClick = onMultiview)
                         RoundButton(if (Library.isFavorite(ch.id)) "Unfavourite" else "Favourite", Icons.Filled.Star) { Library.toggleFavorite(ch.id) }
                         RoundButton("Last channel", Icons.Filled.History) { store.lastChannel() }
@@ -416,6 +433,7 @@ private fun VodPlayerBody(req: VodRequest, onClose: () -> Unit) {
     var dur by remember { mutableLongStateOf(0L) }
     val playing by PlayerHost.playing
     val p = PlayerHost.player
+    val subs = remember { SubtitlePanelState() }
 
     fun save() {
         val d = PlayerHost.duration()
@@ -432,14 +450,22 @@ private fun VodPlayerBody(req: VodRequest, onClose: () -> Unit) {
         }
     }
     LaunchedEffect(poke) { showUi = true; delay(4000); if (playing) showUi = false }
-    DisposableEffect(Unit) { onDispose { save(); PlayerHost.stop() } }
-    BackHandler { if (showUi && playing) showUi = false else { save(); onClose() } }
+    DisposableEffect(Unit) { onDispose { save(); PlayerHost.stop(); Library.playerClosed.intValue++ } }
+    BackHandler {
+        when {
+            subs.open -> subs.close()
+            showUi && playing -> showUi = false
+            else -> { save(); onClose() }
+        }
+    }
 
     Box(
         Modifier.fillMaxSize().background(Color.Black).focusRequester(fr).focusable()
             .onKeyEvent { e ->
                 if (e.type != KeyEventType.KeyDown) return@onKeyEvent false
+                if (subs.open) return@onKeyEvent subs.key(e.key)
                 when (e.key) {
+                    Key.DirectionDown -> { subs.show(); true }
                     Key.DirectionCenter, Key.Enter, Key.MediaPlayPause, Key.Spacebar -> {
                         if (p.isPlaying) p.pause() else p.play(); poke = System.nanoTime(); true
                     }
@@ -447,14 +473,15 @@ private fun VodPlayerBody(req: VodRequest, onClose: () -> Unit) {
                     Key.MediaPause -> { p.pause(); poke = System.nanoTime(); true }
                     Key.DirectionLeft, Key.MediaRewind -> { p.seekBack(); poke = System.nanoTime(); true }
                     Key.DirectionRight, Key.MediaFastForward -> { p.seekForward(); poke = System.nanoTime(); true }
-                    Key.DirectionUp, Key.DirectionDown -> { poke = System.nanoTime(); true }
+                    Key.DirectionUp -> { poke = System.nanoTime(); true }
                     else -> false
                 }
             }
     ) {
         PlayerSurface(Modifier.fillMaxSize())
         StatusOverlay()
-        if (showUi || !playing) {
+        if (subs.open) SubtitlePanel(subs)
+        else if (showUi || !playing) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
                 Column(
                     Modifier.fillMaxWidth()
@@ -473,7 +500,7 @@ private fun VodPlayerBody(req: VodRequest, onClose: () -> Unit) {
                         T(clock(dur), size = 14.sp, color = C.dim)
                     }
                     SpacerH(8.dp)
-                    T("OK play/pause   ◀ ${Prefs.seekBack}s   ${Prefs.seekForward}s ▶", size = 12.sp, color = C.dim)
+                    T("OK play/pause   ◀ ${Prefs.seekBack}s   ${Prefs.seekForward}s ▶   ▼ subtitles", size = 12.sp, color = C.dim)
                 }
             }
         }
