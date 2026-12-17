@@ -293,9 +293,10 @@ fun GradientBar(value: Float, modifier: Modifier = Modifier, height: Dp = 3.dp) 
 /** Slowly scrolls text that doesn't fit, only while focused. */
 @OptIn(ExperimentalFoundationApi::class)
 fun marquee(on: Boolean): Modifier =
-    // Scrolls a long title twice, then stops: an endless marquee kept the Fire TV drawing frames
-    // non-stop (about 30% of the main thread) while the cursor rested on a long title.
-    if (on) Modifier.basicMarquee(iterations = 2, initialDelayMillis = 900, velocity = 28.dp) else Modifier
+    // Measured on the Fire Stick: a scrolling title draws ~50 frames a second, and it was the only
+    // thing keeping the guide busy at rest (and it started on every row the cursor passed). So it
+    // waits until the cursor has rested 1.5 s, scrolls once, then stops.
+    if (on) Modifier.basicMarquee(iterations = 1, initialDelayMillis = 1500, repeatDelayMillis = 0, velocity = 40.dp) else Modifier
 
 /** Small uppercase label like the Mac app's section captions. */
 @Composable
