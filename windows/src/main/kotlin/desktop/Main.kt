@@ -147,7 +147,11 @@ private fun Scaled(content: @Composable () -> Unit) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val base = LocalDensity.current
         val scale = (maxWidth.value / 1100f).coerceIn(0.85f, 2.2f)
-        CompositionLocalProvider(LocalDensity provides Density(base.density * scale, base.fontScale)) { content() }
+        CompositionLocalProvider(
+            LocalDensity provides Density(base.density * scale, base.fontScale),
+            androidx.compose.ui.platform.LocalConfiguration provides
+                androidx.compose.ui.platform.Configuration((maxWidth.value / scale).toInt(), (maxHeight.value / scale).toInt()),
+        ) { content() }
     }
 }
 

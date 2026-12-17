@@ -14,7 +14,7 @@ private fun ui(block: () -> Unit) = SwingUtilities.invokeLater(block)
  * State changes arrive on mpv's thread and are moved to the UI thread.
  */
 class MpvPlayer(val light: Boolean) {
-    val mpv: Mpv? = runCatching { Mpv(light, options(light)) }.getOrNull()
+    val mpv: Mpv? = runCatching { Mpv(light, options(light)) }.getOrNull().also { if (it != null) PlayerHost.allPlayers.add(this) }
     val playing = mutableStateOf(false)
     val buffering = mutableStateOf(false)
     val error = mutableStateOf<String?>(if (mpv == null) "The video engine (libmpv) is missing. Reinstall ATV." else null)
@@ -150,6 +150,19 @@ class MpvPlayer(val light: Boolean) {
         return "$label: ${tracks[next].name} (${next + 1}/${tracks.size})"
     }
 
+    /** The subtitle track that's showing, e.g. "English (1/2)", "Off" or "None in this stream". */
+    fun subtitleLabel(): String {
+        val m = mpv ?: return "Nothing playing"
+        val n = m.get("track-list/count")?.toIntOrNull() ?: 0
+        val subs = (0 until n).filter { m.get("track-list/$it/type") == "sub" }
+        if (subs.isEmpty()) return "None in this stream"
+        val cur = subs.indexOfFirst { m.get("track-list/$it/selected") == "yes" }
+        if (cur < 0) return "Off"
+        val i = subs[cur]
+        val name = m.get("track-list/$i/title") ?: m.get("track-list/$i/lang")?.let { Locale(it).displayLanguage.ifBlank { it } } ?: "Track ${cur + 1}"
+        return "$name (${cur + 1}/${subs.size})"
+    }
+
     fun setAspect(mode: String) {
         val m = mpv ?: return
         when (mode) {
@@ -159,7 +172,7 @@ class MpvPlayer(val light: Boolean) {
         }
     }
 
-    fun release() { url = null; mpv?.destroy() }
+    fun release() { url = null; PlayerHost.allPlayers.remove(this); mpv?.destroy() }
 
     companion object {
         fun options(light: Boolean): Map<String, String> {
@@ -170,6 +183,7 @@ class MpvPlayer(val light: Boolean) {
             if (Prefs.subtitleLanguage.isNotBlank()) o["slang"] = Prefs.subtitleLanguage
             if (light || !Prefs.subtitlesOn) o["sid"] = "no"
             if (light) { o["vd-lavc-threads"] = "2"; o["mute"] = "yes" }
+            SubtitleDelay.ms.takeIf { it != 0 }?.let { o["sub-delay"] = (it / 1000.0).toString() }
             return o
         }
     }
@@ -259,6 +273,10 @@ object PlayerHost {
 
     fun cycleAudio(): String = _player?.cycle("audio", "Audio") ?: "Audio: nothing playing"
     fun cycleSubtitles(): String = _player?.cycle("sub", "Subtitles") ?: "Subtitles: nothing playing"
+    fun subtitleLabel(): String = _player?.subtitleLabel() ?: "Nothing playing"
+
+    /** Every mpv playing right now (main player and multiview tiles), for settings that apply live. */
+    internal val allPlayers = java.util.Collections.newSetFromMap(java.util.WeakHashMap<MpvPlayer, Boolean>())
 
     fun position() = _player?.currentPosition ?: 0L
     fun duration() = _player?.duration?.takeIf { it > 0 } ?: 0L
