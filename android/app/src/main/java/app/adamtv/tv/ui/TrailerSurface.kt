@@ -1,0 +1,145 @@
+package app.adamtv.tv.ui
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Color as AColor
+import android.os.Handler
+import android.os.Looper
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.JavascriptInterface
+import android.webkit.WebChromeClient
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.compose.ui.platform.LocalLifecycleOwner
+
+/**
+ * Plays a YouTube trailer muted behind the browse preview (Android only; Windows has its own).
+ * One WebView with YouTube's embed player is kept for the whole app and reused for every title:
+ * switching trailers is a JavaScript call, not a page load. It never takes D-pad focus.
+ * [videos] null = stopped. [onPlaying] says when frames are actually showing, so the still image
+ * stays up until then.
+ */
+@Composable
+fun TrailerSurface(videos: List<String>?, muted: Boolean, modifier: Modifier = Modifier, onPlaying: (Boolean) -> Unit) {
+    val ctx = LocalContext.current
+    val cb by rememberUpdatedState(onPlaying)
+    val web = remember { TrailerWeb.get(ctx.applicationContext) }
+    DisposableEffect(web) {
+        web.listener = { cb(it) }
+        onDispose { web.stop(); web.listener = null; (web.view.parent as? ViewGroup)?.removeView(web.view) }
+    }
+    LaunchedEffect(videos) { if (videos.isNullOrEmpty()) web.stop() else web.play(videos, muted) }
+    LaunchedEffect(muted) { web.setMuted(muted) }
+    // Stop when the app goes to the background (Home button, screensaver).
+    val owner = LocalLifecycleOwner.current
+    DisposableEffect(owner) {
+        val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_STOP) { web.stop(); cb(false) } }
+        owner.lifecycle.addObserver(obs)
+        onDispose { owner.lifecycle.removeObserver(obs) }
+    }
+    AndroidView(
+        factory = { c ->
+            FrameLayout(c).apply {
+                descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+                isFocusable = false
+                (web.view.parent as? ViewGroup)?.removeView(web.view)
+                addView(web.view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            }
+        },
+        modifier = modifier,
+    )
+}
+
+/** The shared WebView and the little page that drives YouTube's IFrame player. */
+@SuppressLint("SetJavaScriptEnabled")
+private class TrailerWeb private constructor(ctx: Context) {
+    val view: WebView = WebView(ctx)
+    var listener: ((Boolean) -> Unit)? = null
+    private val main = Handler(Looper.getMainLooper())
+
+    init {
+        view.isFocusable = false
+        view.isFocusableInTouchMode = false
+        view.setBackgroundColor(AColor.BLACK)
+        view.isVerticalScrollBarEnabled = false
+        view.isHorizontalScrollBarEnabled = false
+        view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        view.settings.apply {
+            javaScriptEnabled = true
+            mediaPlaybackRequiresUserGesture = false
+            domStorageEnabled = true
+            cacheMode = WebSettings.LOAD_DEFAULT
+            loadWithOverviewMode = true
+            useWideViewPort = true
+        }
+        view.webChromeClient = WebChromeClient()
+        view.webViewClient = WebViewClient()
+        view.addJavascriptInterface(object {
+            @JavascriptInterface fun state(s: String) { main.post { listener?.invoke(s == "playing") } }
+        }, "ATV")
+        // YouTube's embed refuses pages without an origin/referrer (error 153), so give the page one.
+        view.loadDataWithBaseURL(ORIGIN + "/", PAGE, "text/html", "utf-8", null)
+    }
+
+    fun play(ids: List<String>, muted: Boolean) {
+        view.onResume()
+        val arr = ids.joinToString(",", "[", "]") { "'" + it.filter { c -> c.isLetterOrDigit() || c == '-' || c == '_' } + "'" }
+        view.evaluateJavascript("play($arr,$muted)", null)
+    }
+
+    fun stop() {
+        view.evaluateJavascript("stop()", null)
+        listener?.invoke(false)
+    }
+
+    fun setMuted(m: Boolean) = view.evaluateJavascript("setMuted($m)", null)
+
+    companion object {
+        private var one: TrailerWeb? = null
+        fun get(ctx: Context): TrailerWeb = one ?: TrailerWeb(ctx).also { one = it }
+
+        private const val ORIGIN = "https://atv.app"
+
+        // The iframe is drawn taller than its box and cropped, so YouTube's title bar and logo fall
+        // outside: the 16:9 video sits in the middle, exactly filling the box.
+        private val PAGE = """
+<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#w{position:absolute;left:0;right:0;top:-30%;bottom:-30%;pointer-events:none}#p{width:100%;height:100%}</style></head>
+<body><div id="w"><div id="p"></div></div>
+<script>
+var player=null,ready=false,pending=null,list=[],idx=0;
+function onYouTubeIframeAPIReady(){
+  player=new YT.Player('p',{width:'100%',height:'100%',
+    playerVars:{autoplay:1,controls:0,disablekb:1,fs:0,iv_load_policy:3,modestbranding:1,playsinline:1,rel:0,cc_load_policy:0,origin:'$ORIGIN'},
+    events:{
+      onReady:function(){ready=true;if(pending){var p=pending;pending=null;play(p.ids,p.m);}},
+      onStateChange:function(e){if(e.data==1){ATV.state('playing');}else if(e.data==0){ATV.state('ended');}},
+      onError:function(e){idx++;if(idx<list.length){player.loadVideoById(list[idx]);}else{ATV.state('error');}}
+    }});
+}
+function play(ids,m){list=ids;idx=0;if(!ready){pending={ids:ids,m:m};return;}
+  if(m){player.mute();}else{player.unMute();player.setVolume(70);}
+  player.loadVideoById(ids[0]);}
+function stop(){pending=null;if(ready){player.stopVideo();}}
+function setMuted(m){if(!ready)return;if(m){player.mute();}else{player.unMute();}}
+</script>
+<script src="https://www.youtube.com/iframe_api"></script>
+</body></html>
+""".trimIndent()
+    }
+}

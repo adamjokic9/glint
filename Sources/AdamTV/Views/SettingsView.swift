@@ -238,6 +238,14 @@ private struct VODPane: View {
                 .disabled(!Trending.hasKey)
             }
         }
+        SettingsCard(title: "Previews", footer: "Rest the pointer on a poster for a moment and its trailer (from TMDB, via YouTube) plays at the top of Movies and Series.") {
+            SettingRow(title: "Trailer previews") {
+                Toggle("", isOn: $settings.trailerPreviews).labelsHidden().toggleStyle(.switch)
+            }
+            SettingRow(title: "Trailer sound", detail: "Off: trailers play muted", last: true) {
+                Toggle("", isOn: $settings.trailerSound).labelsHidden().toggleStyle(.switch)
+            }
+        }
         .onAppear { key = settings.tmdbKey }
     }
 

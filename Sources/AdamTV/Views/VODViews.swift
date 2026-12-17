@@ -8,6 +8,7 @@ struct PosterCard: View {
     let image: String
     let subtitle: String
     var rank = 0          // position in Trending (0 = none)
+    var onHover: ((Bool) -> Void)? = nil   // drives the trailer preview
 
     @State private var hover = false
 
@@ -31,7 +32,7 @@ struct PosterCard: View {
             Text(title).lineLimit(2).font(.system(size: 12, weight: .medium)).frame(width: 150, alignment: .leading)
             if !subtitle.isEmpty { Text(subtitle).font(.caption2).foregroundStyle(Theme.textDim) }
         }
-        .onHover { h in withAnimation(.easeOut(duration: 0.12)) { hover = h } }
+        .onHover { h in withAnimation(.easeOut(duration: 0.12)) { hover = h }; onHover?(h) }
     }
 }
 
@@ -296,6 +297,8 @@ struct MoviesView: View {
     @State private var error: String?
     @ObservedObject private var trending = Trending.shared
     @State private var trendingRows: [TrendingMatch<Movie>] = []
+    @State private var hovered: Movie?
+    @State private var inGrid = false
 
     private var cacheKey: String { "vod-" + api.credentials.username + "-" + api.credentials.server }
 
@@ -307,7 +310,7 @@ struct MoviesView: View {
         } label: {
             PosterCard(title: m.name, image: m.poster,
                        subtitle: library.resumePosition("movie." + m.id) > 0 ? "Resume" : meta(year: m.year, rating: m.rating),
-                       rank: rank)
+                       rank: rank, onHover: { if $0 { hovered = m } })
         }
         .buttonStyle(.plain)
     }
@@ -323,6 +326,13 @@ struct MoviesView: View {
         BrowseLayout(title: "Movies", kind: "vod", categories: categories,
                      counts: Dictionary(grouping: movies, by: \.categoryId).mapValues(\.count),
                      total: movies.count, selected: $category, search: $search, sort: $settings.vodSort) {
+          VStack(spacing: 12) {
+            if settings.trailerPreviews && Trending.hasKey && !shown.isEmpty {
+                let m = hovered ?? trendingRows.first(where: { !$0.items.isEmpty })?.items.first ?? shown.first
+                PreviewHero(title: m.map { PreviewTitle(kind: "vod", id: $0.id, tmdb: $0.tmdb, name: $0.name, year: $0.year,
+                                                        meta: meta(year: $0.year, rating: $0.rating), poster: $0.poster) },
+                            active: inGrid && hovered != nil)
+            }
             ScrollView {
                 Color.clear.frame(height: 0).id(browseTopId)
                 if category.isEmpty && search.isEmpty && settings.showTrending {
@@ -333,6 +343,8 @@ struct MoviesView: View {
                 }
                 .padding(.horizontal, 8).padding(.vertical, 10)
             }
+            .onHover { inGrid = $0 }
+          }
         }
         .overlay { if movies.isEmpty && error == nil { ProgressView() } }
         .overlay { if let error { Text(error).foregroundStyle(Theme.textDim) } }
@@ -373,6 +385,8 @@ struct SeriesView: View {
     @State private var error: String?
     @ObservedObject private var trending = Trending.shared
     @State private var trendingRows: [TrendingMatch<Series>] = []
+    @State private var hovered: Series?
+    @State private var inGrid = false
 
     private var cacheKey: String { "series-" + api.credentials.username + "-" + api.credentials.server }
 
@@ -391,12 +405,20 @@ struct SeriesView: View {
                 BrowseLayout(title: "Series", kind: "series", categories: categories,
                              counts: Dictionary(grouping: items, by: \.categoryId).mapValues(\.count),
                              total: items.count, selected: $category, search: $search, sort: $settings.seriesSort) {
+                  VStack(spacing: 12) {
+                    if settings.trailerPreviews && Trending.hasKey && !shown.isEmpty {
+                        let s = hovered ?? trendingRows.first(where: { !$0.items.isEmpty })?.items.first ?? shown.first
+                        PreviewHero(title: s.map { PreviewTitle(kind: "series", id: $0.id, tmdb: $0.tmdb, name: $0.name, year: $0.year,
+                                                                meta: meta(year: $0.year, rating: $0.rating), poster: $0.cover, plot: $0.plot) },
+                                    active: inGrid && hovered != nil)
+                    }
                     ScrollView {
                         Color.clear.frame(height: 0).id(browseTopId)
                         if category.isEmpty && search.isEmpty && settings.showTrending {
                             TrendingRows(kindLabel: "series", rows: trendingRows) { s, rank in
                                 Button { open = s } label: {
-                                    PosterCard(title: s.name, image: s.cover, subtitle: meta(year: s.year, rating: s.rating), rank: rank)
+                                    PosterCard(title: s.name, image: s.cover, subtitle: meta(year: s.year, rating: s.rating), rank: rank,
+                                               onHover: { if $0 { hovered = s } })
                                 }
                                 .buttonStyle(.plain)
                             }
@@ -404,13 +426,16 @@ struct SeriesView: View {
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 170), spacing: 20)], spacing: 24) {
                             ForEach(shown) { s in
                                 Button { open = s } label: {
-                                    PosterCard(title: s.name, image: s.cover, subtitle: meta(year: s.year, rating: s.rating))
+                                    PosterCard(title: s.name, image: s.cover, subtitle: meta(year: s.year, rating: s.rating),
+                                               onHover: { if $0 { hovered = s } })
                                 }
                                 .buttonStyle(.plain)
                             }
                         }
                         .padding(.horizontal, 8).padding(.vertical, 10)
                     }
+                    .onHover { inGrid = $0 }
+                  }
                 }
                 .overlay { if items.isEmpty && error == nil { ProgressView() } }
                 .overlay { if let error { Text(error).foregroundStyle(Theme.textDim) } }

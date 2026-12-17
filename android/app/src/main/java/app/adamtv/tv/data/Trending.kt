@@ -115,7 +115,7 @@ object Trending {
         charts.value = emptyMap(); status.value = ""
     }
 
-    private class TmdbException(msg: String) : Exception(msg)
+    class TmdbException(msg: String) : Exception(msg)
 
     /**
      * Mixes several TMDB lists into one ranking. "Popular on streaming in <country>" counts most,
@@ -214,18 +214,25 @@ object Trending {
     }
 
     private fun fetchPage(path: String, page: Int, key: String): JsonArray? {
-        // A v4 "read access token" is a long JWT and goes in a header; a v3 API key goes in the URL.
+        val sep = if ('?' in path) "&" else "?"
+        return tmdbJson("$path${sep}page=$page", key)?.get("results")?.jsonArray
+    }
+
+    /**
+     * One TMDB v3 call (blocking; call off the main thread). A v4 "read access token" is a long JWT
+     * and goes in a header; a v3 API key goes in the URL. Null on any failure but a rejected key.
+     */
+    fun tmdbJson(path: String, key: String = apiKey()): JsonObject? {
         val bearer = key.length > 60 && key.count { it == '.' } == 2
         val sep = if ('?' in path) "&" else "?"
-        var url = "https://api.themoviedb.org/3/$path${sep}page=$page&language=en-US"
+        var url = "https://api.themoviedb.org/3/$path${sep}language=en-US"
         if (!bearer) url += "&api_key=$key"
         val req = Request.Builder().url(url.toHttpUrl()).header("Accept", "application/json")
             .apply { if (bearer) header("Authorization", "Bearer $key") }.build()
         XtreamApi.http.newCall(req).execute().use { resp ->
             if (resp.code == 401) throw TmdbException("TMDB didn't accept that key. Check it in Settings > Movies & Series.")
             if (!resp.isSuccessful) return null
-            val root = storeJson.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject
-            return root["results"]?.jsonArray
+            return storeJson.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject
         }
     }
 

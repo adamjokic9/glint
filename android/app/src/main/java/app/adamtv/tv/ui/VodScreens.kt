@@ -43,6 +43,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -59,6 +61,7 @@ import app.adamtv.tv.data.Prefs
 import app.adamtv.tv.data.Series
 import app.adamtv.tv.data.SeriesInfo
 import app.adamtv.tv.data.TitleMatch
+import app.adamtv.tv.data.Trailers
 import app.adamtv.tv.data.Trending
 import app.adamtv.tv.data.VodStore
 import app.adamtv.tv.data.XtreamApi
@@ -87,6 +90,8 @@ private fun <T> VodBrowser(
     key: (T) -> String,
     /** Null while the rows are still being worked out (shows "Loading…", not "none in your playlist"). */
     trending: List<Pair<String, List<T>>>? = emptyList(),
+    /** What the preview at the top shows for a title. */
+    preview: (T) -> PreviewTitle,
     poster: @Composable (T, rank: Int) -> Unit,
 ) {
     var category by rememberSaveable { mutableStateOf(ALL) }
@@ -101,6 +106,12 @@ private fun <T> VodBrowser(
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val firstFr = remember { FocusRequester() }
     var jump by remember { mutableStateOf(0) }
+    // The poster the cursor rests on, and whether the cursor is in the grid at all (trailers stop when it leaves).
+    var focused by remember { mutableStateOf<T?>(null) }
+    var inGrid by remember { mutableStateOf(false) }
+    val track: @Composable (T, @Composable () -> Unit) -> Unit = { item, content ->
+        Box(Modifier.onFocusChanged { if (it.hasFocus) focused = item }) { content() }
+    }
     LaunchedEffect(jump) {
         if (jump > 0) { kotlinx.coroutines.delay(120); runCatching { gridState.scrollToItem(0) }; kotlinx.coroutines.delay(80); runCatching { firstFr.requestFocus() } }
     }
@@ -122,7 +133,13 @@ private fun <T> VodBrowser(
                 Pill(sortOptions.first { it.first == sort }.second, { picking = true }, icon = Icons.AutoMirrored.Filled.Sort)
             }
             SpacerH(12.dp)
-            when {
+            val showPreview = Prefs.trailerPreviews && Trending.hasKey() && !store.loading.value && list.isNotEmpty()
+            if (showPreview) {
+                val f = focused?.takeIf { inGrid } ?: focused ?: trending.orEmpty().firstOrNull { it.second.isNotEmpty() }?.second?.firstOrNull() ?: list.firstOrNull()
+                PreviewHero(f?.let(preview), active = inGrid && focused != null)
+                SpacerH(10.dp)
+            }
+            Box(Modifier.weight(1f).onFocusChanged { inGrid = it.hasFocus }) { when {
                 store.loading.value -> Centered("Loading $kindLabel…")
                 store.error.value != null -> Centered(store.error.value!!)
                 list.isEmpty() -> Centered("Nothing here")
@@ -140,17 +157,17 @@ private fun <T> VodBrowser(
                     }
                     if (rowFocus) rows.forEachIndexed { i, (title, row) ->
                         item(key = "__trending$i", span = { GridItemSpan(maxLineSpan) }) {
-                            TrendingRow(title, row, if (i == 0) firstFr else null, key, poster)
+                            TrendingRow(title, row, if (i == 0) firstFr else null, key) { item, rank -> track(item) { poster(item, rank) } }
                         }
                     }
                     if (showRows) item(key = "__all", span = { GridItemSpan(maxLineSpan) }) {
                         T("All $kindLabel", Modifier.padding(top = 4.dp), size = 15.sp, weight = FontWeight.SemiBold, color = C.label)
                     }
                     items(list, key = key) { item ->
-                        Box(if (!rowFocus && key(item) == key(list.first())) Modifier.focusRequester(firstFr) else Modifier) { poster(item, 0) }
+                        Box(if (!rowFocus && key(item) == key(list.first())) Modifier.focusRequester(firstFr) else Modifier) { track(item) { poster(item, 0) } }
                     }
                 }
-            }
+            } }
         }
     }
     if (picking) ChoiceDialog("Sort by", sortOptions, sort, onSort) { picking = false }
@@ -238,6 +255,58 @@ private fun Poster(title: String, image: String, meta: String, progress: Float, 
     }
 }
 
+/** One title as the browse preview needs it. */
+data class PreviewTitle(
+    val kind: String, val id: String, val tmdb: String, val name: String, val year: Int,
+    val meta: String, val poster: String, val plot: String = "",
+)
+
+/**
+ * Netflix-style preview above the grid: the title the cursor rests on, with its TMDB backdrop, and
+ * after about 1.5 s on the same poster its trailer, muted unless Settings says otherwise. Moving the
+ * cursor stops it at once; a quick scroll never starts one (nothing is fetched until it settles).
+ */
+@Composable
+private fun PreviewHero(t: PreviewTitle?, active: Boolean) {
+    val id = t?.let { it.kind + ":" + it.id }
+    var info by remember(id) { mutableStateOf(t?.let { Trailers.cached(it.kind, it.id) }) }
+    var videos by remember { mutableStateOf<List<String>?>(null) }
+    var playing by remember { mutableStateOf(false) }
+    LaunchedEffect(id, active) {
+        videos = null; playing = false
+        if (t == null) return@LaunchedEffect
+        val t0 = System.currentTimeMillis()
+        kotlinx.coroutines.delay(300)
+        info = Trailers.lookup(t.kind, t.id, t.tmdb, t.name, t.year)
+        if (!active) return@LaunchedEffect
+        kotlinx.coroutines.delay((1500 - (System.currentTimeMillis() - t0)).coerceAtLeast(0))
+        videos = info?.youtube?.takeIf { it.isNotEmpty() }
+    }
+    val videoAlpha by androidx.compose.animation.core.animateFloatAsState(if (playing && videos != null) 1f else 0f, label = "trailer")
+    Box(Modifier.fillMaxWidth().height(HERO_H).clip(RoundedCornerShape(14.dp)).background(C.bg)) {
+        // Right: the picture (backdrop, then the trailer once frames are showing).
+        Box(Modifier.align(Alignment.CenterEnd).fillMaxHeight().aspectRatio(16f / 9f)) {
+            TrailerSurface(videos, muted = !Prefs.trailerSound, Modifier.fillMaxSize()) { playing = it }
+            val still = info?.backdrop.orEmpty()
+            if (videoAlpha < 1f) Box(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - videoAlpha }.background(C.bg)) {
+                if (still.isNotBlank()) RemoteImage(still, Modifier.fillMaxSize(), ContentScale.Crop, sizePx = 780)
+                else if (t != null && t.poster.isNotBlank()) RemoteImage(t.poster, Modifier.align(Alignment.CenterEnd).fillMaxHeight().aspectRatio(2f / 3f), ContentScale.Crop, sizePx = 300)
+            }
+            // Fade the picture's left edge into the panel so the text stays readable.
+            Box(Modifier.fillMaxHeight().width(120.dp).background(Brush.horizontalGradient(listOf(C.bg, Color.Transparent))))
+        }
+        if (t != null) Column(Modifier.fillMaxHeight().fillMaxWidth(0.55f).padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.Center) {
+            T(t.name, size = 20.sp, weight = FontWeight.Bold, maxLines = 2)
+            if (t.meta.isNotEmpty()) { SpacerH(2.dp); T(t.meta, size = 12.sp, color = C.label) }
+            SpacerH(6.dp)
+            T(info?.overview.orEmpty().ifBlank { t.plot }, size = 12.sp, color = C.text.copy(alpha = 0.8f), maxLines = 4)
+            if (playing && videos != null && !Prefs.trailerSound) { SpacerH(6.dp); T("Trailer · muted", size = 10.sp, color = C.dim) }
+        }
+    }
+}
+
+private val HERO_H = 160.dp
+
 // MARK: Movies
 
 @Composable
@@ -255,6 +324,7 @@ fun MoviesScreen(api: XtreamApi, store: VodStore<Movie>, play: PlayVod) {
         },
         key = { it.id },
         trending = trending,
+        preview = { PreviewTitle("vod", it.id, it.tmdb, it.name, it.year, metaLine(it.year, it.rating), it.poster) },
     ) { m, rank ->
         val prog = history.firstOrNull { it.key == "movie.${m.id}" }?.takeIf { it.inProgress }?.progress ?: 0f
         Poster(m.name, m.poster, metaLine(m.year, m.rating), prog, rank) { open = m }
@@ -323,6 +393,7 @@ fun SeriesScreen(api: XtreamApi, store: VodStore<Series>, play: PlayVod, openId:
         },
         key = { it.id },
         trending = trending,
+        preview = { PreviewTitle("series", it.id, it.tmdb, it.name, it.year, metaLine(it.year, it.rating), it.cover, it.plot) },
     ) { s, rank -> Poster(s.name, s.cover, metaLine(s.year, s.rating), 0f, rank) { open = s } }
 }
 
