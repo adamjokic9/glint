@@ -157,7 +157,7 @@ private fun <T> VodBrowser(
                     }
                     if (rowFocus) rows.forEachIndexed { i, (title, row) ->
                         item(key = "__trending$i", span = { GridItemSpan(maxLineSpan) }) {
-                            TrendingRow(title, row, if (i == 0) firstFr else null, key) { item, rank -> track(item) { poster(item, rank) } }
+                            TrendingRow(title, row, if (i == 0) firstFr else null, key, poster = { item, rank -> track(item) { poster(item, rank) } })
                         }
                     }
                     if (showRows) item(key = "__all", span = { GridItemSpan(maxLineSpan) }) {
