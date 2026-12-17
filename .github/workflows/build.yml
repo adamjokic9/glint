@@ -1,6 +1,6 @@
 name: Build and release AdamTV
 
-# One push to main builds the Mac app and the Fire Stick app and publishes them together
+# One push to main builds the Mac, Fire Stick and Windows apps and publishes them together
 # as a single versioned release. Both apps check that release feed for updates.
 #
 # Optional settings (repo Settings > Secrets and variables > Actions):
@@ -15,9 +15,9 @@ on:
   workflow_dispatch:
     inputs:
       platforms:
-        description: "Which apps to release"
+        description: "Which apps to release (both = Mac + Fire Stick; all = Mac + Fire Stick + Windows; windows = Fire Stick + Windows)"
         type: choice
-        options: [both, firestick]
+        options: [both, all, firestick, windows]
         default: both
 
 permissions:
@@ -45,7 +45,7 @@ jobs:
 
   mac:
     needs: secret-scan
-    if: inputs.platforms != 'firestick'
+    if: inputs.platforms != 'firestick' && inputs.platforms != 'windows'
     # GitHub's Mac runner pools take turns being short on capacity (queued jobs get cancelled
     # unstarted). Either pool builds the same universal app; switch here or set vars.MAC_RUNNER.
     runs-on: ${{ vars.MAC_RUNNER || 'macos-26' }}
@@ -132,15 +132,66 @@ jobs:
           name: android
           path: android/app/build/outputs/apk/release/AdamTV-firestick.apk
 
+  windows:
+    needs: secret-scan
+    # Pushes always build and test it; a manual release builds it only when it's being published.
+    if: github.event_name != 'workflow_dispatch' || inputs.platforms == 'all' || inputs.platforms == 'windows'
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+
+      - name: Get libmpv
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: ./windows/scripts/get-libmpv.ps1
+
+      - name: Build ATV for Windows
+        working-directory: windows
+        run: >-
+          ./gradlew.bat --no-daemon createDistributable packageMsi
+          -PversionCode=${{ github.run_number }} -PversionName=${{ env.VERSION }} -PupdateRepo=${{ env.UPDATE_REPO }}
+
+      - name: Video self test
+        run: |
+          python -m pip install --quiet imageio-ffmpeg
+          $ff = python -c "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())"
+          & $ff -loglevel error -f lavfi -i testsrc2=size=1280x720:rate=30 -f lavfi -i sine=frequency=440 -t 10 -c:v libx264 -pix_fmt yuv420p -c:a aac -f mpegts test.ts
+          $exe = Get-ChildItem windows/build/compose/binaries -Recurse -Filter ATV.exe | Select-Object -First 1
+          $env:ADAMTV_SELFTEST = "$PWD\test.ts"
+          $env:ADAMTV_SELFTEST_LOG = "$PWD\selftest.log"
+          $p = Start-Process -FilePath $exe.FullName -PassThru
+          if (-not $p.WaitForExit(90000)) { $p.Kill() }
+          Get-Content selftest.log -ErrorAction SilentlyContinue
+          if (-not (Select-String -Path selftest.log -Pattern "SELFTEST PASS" -Quiet)) { exit 1 }
+
+      - name: Collect installer
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Get-ChildItem windows/build/compose/binaries -Recurse -Filter *.msi | Select-Object -First 1 | Copy-Item -Destination dist/AdamTV-windows.msi
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: windows
+          path: dist/AdamTV-windows.msi
+
   publish:
-    needs: [secret-scan, mac, android]
+    needs: [secret-scan, mac, android, windows]
     # Releases are on hold at Adam's request (waiting for the redesign). Pushes still build and test;
     # to publish, run this workflow by hand (Actions > Build and release AdamTV > Run workflow).
     # platforms=firestick releases the Fire Stick app alone (the Mac app ignores a release without its zip).
     if: >-
       always() && github.event_name == 'workflow_dispatch' &&
       needs.secret-scan.result == 'success' && needs.android.result == 'success' &&
-      (needs.mac.result == 'success' || inputs.platforms == 'firestick')
+      (needs.mac.result == 'success' || inputs.platforms == 'firestick' || inputs.platforms == 'windows') &&
+      (needs.windows.result == 'success' || inputs.platforms == 'both' || inputs.platforms == 'firestick')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -165,7 +216,8 @@ jobs:
             --notes "${NOTES}
 
           **Mac:** download AdamTV-mac.zip, unzip, move AdamTV to Applications. After that, updates install from inside the app.
-          **Fire Stick:** in Downloader, enter the AdamTV-firestick.apk link." \
+          **Fire Stick:** in Downloader, enter the AdamTV-firestick.apk link.
+          **Windows:** download AdamTV-windows.msi and open it (SmartScreen: More info > Run anyway). After that, updates install from inside the app." \
             --latest
           # Remove the old rolling prerelease from before versioned releases.
           gh release delete latest --repo "${UPDATE_REPO}" --yes --cleanup-tag 2>/dev/null || true
