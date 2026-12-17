@@ -480,9 +480,6 @@ private struct PlayerPane: View {
             SettingRow(title: "Preferred audio language") { menu($settings.audioLanguage, langs) }
             SettingRow(title: "Preferred subtitle language") { menu($settings.subtitleLanguage, langs) }
             SettingRow(title: "Show subtitles by default") { Toggle("", isOn: $settings.subtitlesOn).labelsHidden().toggleStyle(.switch) }
-            SettingRow(title: "Subtitle timing", detail: "\(SubtitleControls.label(settings.subtitleDelay)). Shift captions if they come before or after the speech. Also in the player's subtitles button.") {
-                Stepper("", value: $settings.subtitleDelay, in: -10...10, step: SubtitleControls.step).labelsHidden()
-            }
             SettingRow(title: "Starting volume", detail: "\(Int(settings.defaultVolume))%", last: true) {
                 Slider(value: $settings.defaultVolume, in: 0...130, step: 5).frame(width: 180)
             }

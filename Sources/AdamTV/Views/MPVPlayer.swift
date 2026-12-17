@@ -104,7 +104,6 @@ final class MPVPlayer: ObservableObject {
         prop("alang", st.audioLanguage)
         prop("slang", st.subtitleLanguage)
         prop("sid", st.subtitlesOn ? "auto" : "no")
-        setDouble("sub-delay", st.subtitleDelay)
         prop("user-agent", st.userAgent.isEmpty ? "AdamTV/1.0" : st.userAgent)
     }
 
@@ -136,27 +135,6 @@ final class MPVPlayer: ObservableObject {
     func cycleAudio() -> String { cycle("aid", kind: "audio", label: "Audio") }
     /// Next subtitle track (or off); returns a short label for a toast.
     func cycleSubtitles() -> String { cycle("sid", kind: "sub", label: "Subtitles") }
-
-    /// The subtitle track that's showing, e.g. "English (1/2)", "Off" or "None in this stream".
-    func subtitleLabel() -> String {
-        let count = Int(string("track-list/count") ?? "") ?? 0
-        var total = 0, index = 0
-        for i in 0..<count where string("track-list/\(i)/type") == "sub" {
-            total += 1
-            if string("track-list/\(i)/selected") == "yes" { index = total }
-        }
-        if total == 0 { return "None in this stream" }
-        guard index > 0 else { return "Off" }
-        let name = string("current-tracks/sub/lang") ?? string("current-tracks/sub/title") ?? "Track"
-        return "\(name.isEmpty ? "Track" : name) (\(index)/\(total))"
-    }
-
-    /// Subtitle timing in seconds (+ later, - earlier). Applies right away and is remembered.
-    func setSubtitleDelay(_ seconds: Double) {
-        let v = (min(10, max(-10, seconds)) * 100).rounded() / 100
-        AppSettings.shared.subtitleDelay = v
-        setDouble("sub-delay", v)
-    }
 
     private func cycle(_ prop: String, kind: String, label: String) -> String {
         command("cycle", [prop])

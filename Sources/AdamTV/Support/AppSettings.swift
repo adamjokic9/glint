@@ -80,8 +80,6 @@ final class AppSettings: ObservableObject {
     @Published var audioLanguage: String { didSet { d.set(audioLanguage, forKey: "audioLanguage") } }
     @Published var subtitleLanguage: String { didSet { d.set(subtitleLanguage, forKey: "subtitleLanguage") } }
     @Published var subtitlesOn: Bool { didSet { d.set(subtitlesOn, forKey: "subtitlesOn") } }
-    /// Subtitle / closed caption timing in seconds: + shows them later, - earlier (mpv sub-delay).
-    @Published var subtitleDelay: Double { didSet { d.set(subtitleDelay, forKey: "subtitleDelay") } }
     @Published var defaultVolume: Double { didSet { d.set(defaultVolume, forKey: "defaultVolume") } }
     @Published var userAgent: String { didSet { d.set(userAgent, forKey: "userAgent") } }
     @Published var externalPlayer: String { didSet { d.set(externalPlayer, forKey: "externalPlayer") } }
@@ -101,7 +99,7 @@ final class AppSettings: ObservableObject {
             "timeFormat": "system", "streamFormat": "ts", "channelSort": "provider", "showNumbers": true,
             "showLogos": true, "showProgress": true, "showBadges": true, "zapDelay": 250,
             "epgShiftHours": 0.0, "guideHours": 2, "hwdec": true, "bufferSeconds": 10, "deinterlace": "auto", "matchFrameRate": "fullscreen",
-            "aspect": "auto", "audioLanguage": "", "subtitleLanguage": "", "subtitlesOn": false, "subtitleDelay": 0.0,
+            "aspect": "auto", "audioLanguage": "", "subtitleLanguage": "", "subtitlesOn": false,
             "defaultVolume": 100.0, "userAgent": "", "externalPlayer": "builtin", "seekBack": 10,
             "seekForward": 30, "pinHash": "", "lockAdult": false, "autoUpdateCheck": true, "collapseSidebars": true, "vodSort": "provider", "seriesSort": "provider",
         ])
@@ -138,7 +136,6 @@ final class AppSettings: ObservableObject {
         audioLanguage = d.string(forKey: "audioLanguage")!
         subtitleLanguage = d.string(forKey: "subtitleLanguage")!
         subtitlesOn = d.bool(forKey: "subtitlesOn")
-        subtitleDelay = d.double(forKey: "subtitleDelay")
         defaultVolume = d.double(forKey: "defaultVolume")
         userAgent = d.string(forKey: "userAgent")!
         externalPlayer = d.string(forKey: "externalPlayer")!
