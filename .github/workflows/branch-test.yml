@@ -15,6 +15,10 @@ jobs:
       - name: Build APK
         env:
           TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           cd android
           chmod +x gradlew
@@ -28,4 +32,4 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - name: Compile
-        run: swift build -c debug 2>&1 | grep -E "error|warning: .*Trailer|Compiling|Build complete" | tail -40; swift build -c debug
+        run: swift build -c debug
