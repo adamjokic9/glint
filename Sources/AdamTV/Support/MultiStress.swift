@@ -12,7 +12,7 @@ enum MultiStress {
     static func run(live: LiveStore, section: @escaping () -> String, open: @escaping ([Channel]) -> Void) async {
         guard server != nil, !started else { return }
         started = true
-        while live.channels.isEmpty { try? await Task.sleep(for: .milliseconds(200)) }
+        while live.channels.isEmpty { log("waiting: loading=\(live.loading) error=\(live.error ?? "-")"); await live.load(force: true); try? await Task.sleep(for: .seconds(2)) }
         log("channels \(live.channels.count)")
         for i in 0..<36 {
             let n = 2 + i % 3
