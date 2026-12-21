@@ -4,7 +4,9 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -526,7 +528,7 @@ object Sports {
     /** Game shown in the score bug and highlighted. Kept here so it survives a trip to full screen. */
     val focusedGame = androidx.compose.runtime.mutableStateOf<String?>(null)
     /** Game card last opened ("league-gameId"); Back from the game puts focus back on it. */
-    var lastGame: String? = null
+    var lastGame: String? by mutableStateOf(null)
     /** Set when returning from a game: Sports focuses [lastGame] instead of the league list. */
     val restoreFocus = androidx.compose.runtime.mutableStateOf(false)
     /** Sports is on screen. */

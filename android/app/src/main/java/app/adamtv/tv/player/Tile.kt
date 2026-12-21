@@ -32,18 +32,26 @@ class TilePlayer(val url: String) {
             }
         })
         player.volume = 0f
+        start()
+    }
+
+    private fun start() {
         player.setMediaItem(PlayerHost.item(url, true))
         player.prepare()
         player.playWhenReady = true
     }
 
+    private var suspended = false
+
+    /** App went to the background: free the decoder and the connection. */
+    fun suspend() { suspended = true; main.removeCallbacksAndMessages(null); player.stop() }
+
+    /** Back in the app: play again. */
+    fun resume() { if (suspended) { suspended = false; retries = 0; start() } }
+
     private fun retry() {
         retries++
-        main.postDelayed({
-            player.setMediaItem(PlayerHost.item(url, true))
-            player.prepare()
-            player.play()
-        }, 1500L * retries)
+        main.postDelayed({ start() }, 1500L * retries)
     }
 
     fun setAudio(on: Boolean) { player.volume = if (on) 1f else 0f }

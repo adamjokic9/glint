@@ -13,13 +13,13 @@ final class MPVPlayer: ObservableObject {
     @Published private(set) var duration: Double = 0
     @Published private(set) var paused = false
     @Published private(set) var buffering = false
-    @Published private(set) var playing = false
+    @Published fileprivate(set) var playing = false
     @Published var error: String?
     @Published var volume: Double = 100 { didSet { setDouble("volume", volume) } }
     @Published private(set) var stats = StreamStats()
 
     nonisolated(unsafe) let handle: OpaquePointer
-    private let queue = DispatchQueue(label: "glint.mpv.events")
+    private let events: MPVEvents
     weak var renderView: MPVGLView?
 
     /// The one video view for this player. It's moved between screens (preview, full screen)
@@ -33,6 +33,7 @@ final class MPVPlayer: ObservableObject {
 
     init() {
         handle = mpv_create()
+        events = MPVEvents(handle: handle)
         opt("vo", "libmpv")
         opt("hwdec", "auto-safe")
         opt("ytdl", "no")
@@ -68,18 +69,25 @@ final class MPVPlayer: ObservableObject {
 
         mpv_set_wakeup_callback(handle, { ctx in
             guard let ctx else { return }
-            Unmanaged<MPVPlayer>.fromOpaque(ctx).takeUnretainedValue().wake()
-        }, Unmanaged.passUnretained(self).toOpaque())
+            Unmanaged<MPVEvents>.fromOpaque(ctx).takeUnretainedValue().wake()
+        }, Unmanaged.passUnretained(events).toOpaque())
+        events.player = self
     }
 
+    /// mpv must be shut down in this order: no more callbacks, then the render context (on the main
+    /// thread; mpv aborts the whole app if it's still there), then mpv itself. The last step waits
+    /// for the stream to close, so it runs in the background instead of freezing the window.
     deinit {
-        mpv_set_wakeup_callback(handle, nil, nil)
-        queue.sync {}
-        let h = handle
-        if Thread.isMainThread {
-            MainActor.assumeIsolated { renderView?.freeRenderContext() }
+        let h = handle, events = events, view = renderView
+        mpv_set_wakeup_callback(h, nil, nil)
+        let finish = {
+            MainActor.assumeIsolated { view?.freeRenderContext() }
+            DispatchQueue.global(qos: .utility).async {
+                events.drain()
+                mpv_terminate_destroy(h)
+            }
         }
-        mpv_terminate_destroy(h)
+        if Thread.isMainThread { finish() } else { DispatchQueue.main.async(execute: finish) }
     }
 
     // MARK: Control
@@ -184,42 +192,7 @@ final class MPVPlayer: ObservableObject {
         }
     }
 
-    nonisolated private func wake() {
-        let h = handle
-        queue.async { [weak self] in
-            while true {
-                guard let ev = mpv_wait_event(h, 0)?.pointee, ev.event_id != MPV_EVENT_NONE else { break }
-                switch ev.event_id {
-                case MPV_EVENT_PROPERTY_CHANGE:
-                    guard let p = UnsafePointer<mpv_event_property>(OpaquePointer(ev.data))?.pointee else { continue }
-                    let name = String(cString: p.name)
-                    var dbl: Double?
-                    var flag: Bool?
-                    if p.format == MPV_FORMAT_DOUBLE, let d = p.data { dbl = d.assumingMemoryBound(to: Double.self).pointee }
-                    if p.format == MPV_FORMAT_FLAG, let d = p.data { flag = d.assumingMemoryBound(to: Int32.self).pointee != 0 }
-                    var str: String?
-                    if p.format == MPV_FORMAT_STRING, let d = p.data,
-                       let c = d.assumingMemoryBound(to: UnsafePointer<CChar>?.self).pointee { str = String(cString: c) }
-                    Task { @MainActor in self?.apply(name, dbl, flag, str) }
-                case MPV_EVENT_FILE_LOADED:
-                    Task { @MainActor in self?.playing = true; self?.error = nil }
-                case MPV_EVENT_END_FILE:
-                    if let e = UnsafePointer<mpv_event_end_file>(OpaquePointer(ev.data))?.pointee,
-                       e.reason == MPV_END_FILE_REASON_ERROR {
-                        let msg = String(cString: mpv_error_string(e.error))
-                        Task { @MainActor in
-                            self?.playing = false
-                            self?.error = "This stream couldn't be played (\(msg))."
-                        }
-                    }
-                default:
-                    break
-                }
-            }
-        }
-    }
-
-    private func apply(_ name: String, _ dbl: Double?, _ flag: Bool?, _ str: String?) {
+    fileprivate func apply(_ name: String, _ dbl: Double?, _ flag: Bool?, _ str: String?) {
         switch name {
         case "video-params/w": stats.width = Int(dbl ?? 0)
         case "video-params/h": stats.height = Int(dbl ?? 0)
@@ -234,6 +207,55 @@ final class MPVPlayer: ObservableObject {
         case "paused-for-cache": buffering = flag ?? false
         case "core-idle": if flag == true && playing && !paused { buffering = true } else if flag == false { buffering = false }
         default: break
+        }
+    }
+}
+
+/// Reads mpv's events. mpv's own threads call this, never the player: a call that arrived while a
+/// Multiview screen was closing used to hold the player for a moment, so the player could end up
+/// being torn down on mpv's thread, which hangs or aborts the app.
+private final class MPVEvents: @unchecked Sendable {
+    private let handle: OpaquePointer
+    private let queue = DispatchQueue(label: "glint.mpv.events")
+    /// Set once, before any event is read; read only on the main actor.
+    nonisolated(unsafe) weak var player: MPVPlayer?
+
+    init(handle: OpaquePointer) { self.handle = handle }
+
+    /// Waits for events already being read.
+    func drain() { queue.sync {} }
+
+    func wake() { queue.async { self.read() } }
+
+    private func read() {
+        while true {
+            guard let ev = mpv_wait_event(handle, 0)?.pointee, ev.event_id != MPV_EVENT_NONE else { break }
+            switch ev.event_id {
+            case MPV_EVENT_PROPERTY_CHANGE:
+                guard let p = UnsafePointer<mpv_event_property>(OpaquePointer(ev.data))?.pointee else { continue }
+                let name = String(cString: p.name)
+                var dbl: Double?
+                var flag: Bool?
+                var str: String?
+                if p.format == MPV_FORMAT_DOUBLE, let d = p.data { dbl = d.assumingMemoryBound(to: Double.self).pointee }
+                if p.format == MPV_FORMAT_FLAG, let d = p.data { flag = d.assumingMemoryBound(to: Int32.self).pointee != 0 }
+                if p.format == MPV_FORMAT_STRING, let d = p.data,
+                   let c = d.assumingMemoryBound(to: UnsafePointer<CChar>?.self).pointee { str = String(cString: c) }
+                Task { @MainActor [dbl, flag, str] in self.player?.apply(name, dbl, flag, str) }
+            case MPV_EVENT_FILE_LOADED:
+                Task { @MainActor in self.player?.playing = true; self.player?.error = nil }
+            case MPV_EVENT_END_FILE:
+                if let e = UnsafePointer<mpv_event_end_file>(OpaquePointer(ev.data))?.pointee,
+                   e.reason == MPV_END_FILE_REASON_ERROR {
+                    let msg = String(cString: mpv_error_string(e.error))
+                    Task { @MainActor in
+                        self.player?.playing = false
+                        self.player?.error = "This stream couldn't be played (\(msg))."
+                    }
+                }
+            default:
+                break
+            }
         }
     }
 }

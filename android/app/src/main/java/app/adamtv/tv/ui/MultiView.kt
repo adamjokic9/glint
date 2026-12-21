@@ -35,9 +35,12 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import app.adamtv.tv.data.Channel
 import app.adamtv.tv.data.LiveStore
 import app.adamtv.tv.player.TilePlayer
@@ -60,17 +63,26 @@ fun MultiView(
     /** Extra screens to open with (Multiview from Sports); empty = pick screen 2 straight away. */
     more: List<Channel> = emptyList(),
 ) {
-    val tiles = remember { mutableStateListOf<Tile>() }
+    val tiles = remember {
+        mutableStateListOf<Tile>().apply { for (ch in listOf(first) + more.take(3)) add(Tile(ch, TilePlayer(store.api.liveUrl(ch)))) }
+    }
     var audio by remember { mutableIntStateOf(0) }
     var picking by remember { mutableStateOf<Int?>(if (more.isEmpty()) 1 else null) }   // slot being filled; opens straight away for screen 2
     var menuFor by remember { mutableStateOf<Int?>(null) }
     val focus = remember { List(4) { FocusRequester() } }
 
-    if (tiles.isEmpty()) {
-        tiles.add(Tile(first, TilePlayer(store.api.liveUrl(first))))
-        for (ch in more.take(3)) tiles.add(Tile(ch, TilePlayer(store.api.liveUrl(ch))))
-    }
     DisposableEffect(Unit) { onDispose { tiles.forEach { it.player.release() } } }
+    // Home button: stop the streams (they kept their video decoders in the background), and pick
+    // them up again on return.
+    val owner = LocalLifecycleOwner.current
+    DisposableEffect(owner) {
+        val obs = LifecycleEventObserver { _, e ->
+            if (e == Lifecycle.Event.ON_STOP) tiles.forEach { it.player.suspend() }
+            if (e == Lifecycle.Event.ON_START) tiles.forEach { it.player.resume() }
+        }
+        owner.lifecycle.addObserver(obs)
+        onDispose { owner.lifecycle.removeObserver(obs) }
+    }
     LaunchedEffect(audio, tiles.size) {
         if (audio >= tiles.size) audio = tiles.size - 1
         tiles.forEachIndexed { i, t -> t.player.setAudio(i == audio) }
