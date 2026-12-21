@@ -237,20 +237,15 @@ private fun <T : VodTitle> rememberTrending(store: VodStore<T>): List<Pair<Strin
     val services = Prefs.trendingServices
     val blocked = remember(store.categories.value, Prefs.hiddenCategories, Prefs.lockedCategories, Prefs.unlocked.value) { store.blockedIds() }
     LaunchedEffect(on, key, region, services) { if (on && key.isNotBlank()) Trending.ensure(kind) }
-    val index by produceState<TitleMatch.Index<T>?>(null, items, blocked, on) {
-        value = if (!on || items.isEmpty()) null else withContext(Dispatchers.Default) { TitleMatch.Index(items, blocked) }
-    }
-    return produceState<List<Pair<String, List<T>>>?>(null, index, charts, on, services) {
+    // Starts from the rows matched in the background when the app opened, so they show at once.
+    return produceState(if (on) store.trendingCached(charts, blocked) else null, items, blocked, charts, on, services) {
         // Still loading (playlist or today's chart not here yet): keep saying so instead of
         // flashing "none of today's popular titles are in your playlist".
-        val ready = index
         val waiting = on && Trending.hasKey() &&
-            (ready == null || Trending.enabledLists().none { !charts["$kind:$it"].isNullOrEmpty() }) &&
+            (items.isEmpty() || Trending.enabledLists().none { !charts["$kind:$it"].isNullOrEmpty() }) &&
             !Trending.status.value.let { it.isNotEmpty() && !it.startsWith("Updated") }
         if (waiting) { value = null; return@produceState }
-        value = if (!on || ready == null) emptyList() else withContext(Dispatchers.Default) {
-            Trending.enabledLists().map { list -> Trending.listTitle(list, region) to ready.match(charts["$kind:$list"].orEmpty(), 40) }
-        }
+        value = if (!on || items.isEmpty()) emptyList() else store.matchTrending(charts, blocked)
     }.value
 }
 

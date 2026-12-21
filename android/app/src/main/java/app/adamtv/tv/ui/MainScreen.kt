@@ -171,6 +171,12 @@ private fun MainScreen(account: Account) {
     }
     // Sports scores and alerts, for as long as the app is open (only what alerts need outside Sports).
     LaunchedEffect(Unit) { app.adamtv.tv.data.Sports.run() }
+    // Movies and Series Trending rows, filled in the background a few seconds after start (Live loads first).
+    LaunchedEffect(movies, series) {
+        delay(4_000)
+        runCatching { movies.prefetchTrending() }
+        runCatching { series.prefetchTrending() }
+    }
     // Update check: at start, then every 6 hours.
     LaunchedEffect(Unit) {
         while (true) { Updater.check()?.let { Updater.prefetch(ctx, it) }; Updater.message.value = null; delay(6 * 3_600_000L) }
