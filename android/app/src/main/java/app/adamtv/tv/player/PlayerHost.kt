@@ -73,6 +73,9 @@ object PlayerHost {
 
     val player: ExoPlayer get() = _player ?: build().also { _player = it }
 
+    /** Its own request queue: OkHttp runs 5 at a time per server, so a stream could wait behind channel logos. */
+    private val streamHttp by lazy { XtreamApi.http.newBuilder().dispatcher(okhttp3.Dispatcher()).build() }
+
     /** A configured ExoPlayer. [light] = small buffer, used for extra multiview screens. */
     fun newPlayer(light: Boolean = false): ExoPlayer {
         // Text renderer follows the subtitle timing setting (SubtitleDelay).
@@ -84,7 +87,7 @@ object PlayerHost {
                 DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS
             )
             .setConstantBitrateSeekingEnabled(true)
-        val http = OkHttpDataSource.Factory(XtreamApi.http)
+        val http = OkHttpDataSource.Factory(streamHttp)
             .setUserAgent(Prefs.userAgent.ifBlank { "AdamTV/1.0" })
         val buffer = if (light) 3_000 else Prefs.bufferSeconds.coerceIn(2, 60) * 1000
         val load = DefaultLoadControl.Builder()

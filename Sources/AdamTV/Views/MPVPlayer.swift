@@ -14,7 +14,7 @@ final class MPVPlayer: ObservableObject {
     @Published private(set) var paused = false
     @Published private(set) var buffering = false
     @Published fileprivate(set) var playing = false
-    @Published var error: String?
+    @Published var error: String? { didSet { if error != nil { reconnect() } } }
     @Published var volume: Double = 100 { didSet { setDouble("volume", volume) } }
     @Published private(set) var stats = StreamStats()
 
@@ -61,6 +61,7 @@ final class MPVPlayer: ObservableObject {
         mpv_observe_property(handle, 5, "core-idle", MPV_FORMAT_FLAG)
         mpv_observe_property(handle, 6, "video-params/w", MPV_FORMAT_DOUBLE)
         mpv_observe_property(handle, 7, "video-params/h", MPV_FORMAT_DOUBLE)
+        mpv_observe_property(handle, 13, "eof-reached", MPV_FORMAT_FLAG)
         mpv_observe_property(handle, 8, "container-fps", MPV_FORMAT_DOUBLE)
         mpv_observe_property(handle, 9, "estimated-vf-fps", MPV_FORMAT_DOUBLE)
         mpv_observe_property(handle, 10, "video-codec-name", MPV_FORMAT_STRING)
@@ -117,9 +118,38 @@ final class MPVPlayer: ObservableObject {
 
     func prop(_ name: String, _ value: String) { mpv_set_property_string(handle, name, value) }
 
-    func load(_ url: URL, start: Double = 0) {
+    /// The live channel to pick up again if its stream drops (nil for movies, episodes and tiles).
+    private var liveURL: URL?
+    private var streamed = false          // the current stream has shown something
+    private var retries = 0
+    private var retry: Task<Void, Never>?
+
+    func load(_ url: URL, start: Double = 0, live: Bool = false) {
+        retry?.cancel()
+        liveURL = live ? url : nil
+        retries = 0
+        open(url, start: start)
+    }
+
+    /// A live stream that was playing and dropped (a provider hiccup, Wi-Fi) is opened again, up to 5
+    /// times with a longer wait each time. One that never started shows its error straight away.
+    private func reconnect() {
+        guard let url = liveURL, streamed || retries > 0, retries < 5 else { return }
+        retries += 1
+        error = nil
+        buffering = true
+        let wait = Double(retries) * 1.5
+        retry?.cancel()
+        retry = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(wait))
+            if !Task.isCancelled { self?.open(url) }
+        }
+    }
+
+    private func open(_ url: URL, start: Double = 0) {
         applySettings()
         error = nil
+        streamed = false
         position = 0; duration = 0
         stats = StreamStats()
         DisplayRefresh.shared.report(self, fps: 0)
@@ -137,7 +167,7 @@ final class MPVPlayer: ObservableObject {
         setFlag("pause", false)
     }
 
-    func stop() { command("stop", []) ; playing = false; DisplayRefresh.shared.report(self, fps: 0) }
+    func stop() { retry?.cancel(); liveURL = nil; command("stop", []); playing = false; DisplayRefresh.shared.report(self, fps: 0) }
 
     /// Next audio track; returns a short label for a toast, e.g. "Audio: English (2/3)".
     func cycleAudio() -> String { cycle("aid", kind: "audio", label: "Audio") }
@@ -197,12 +227,26 @@ final class MPVPlayer: ObservableObject {
         case "video-params/w": stats.width = Int(dbl ?? 0)
         case "video-params/h": stats.height = Int(dbl ?? 0)
         case "container-fps": stats.containerFPS = dbl ?? 0; DisplayRefresh.shared.report(self, fps: stats.fps)
-        case "estimated-vf-fps": stats.measuredFPS = dbl ?? 0; DisplayRefresh.shared.report(self, fps: stats.fps)
+        case "estimated-vf-fps":
+            // mpv revises these many times a second. Publish only what a badge would show differently.
+            let fps = dbl ?? 0
+            DisplayRefresh.shared.report(self, fps: fps > 1 ? fps : stats.containerFPS)
+            if fps.rounded() != stats.measuredFPS.rounded() { stats.measuredFPS = fps }
         case "video-codec-name": stats.videoCodec = str ?? ""
         case "audio-codec-name": stats.audioCodec = str ?? ""
-        case "video-bitrate": stats.bitrate = dbl ?? 0
-        case "time-pos": position = dbl ?? 0
-        case "duration": duration = dbl ?? 0
+        case "video-bitrate":
+            let rate = dbl ?? 0
+            if abs(rate - stats.bitrate) > stats.bitrate * 0.1 { stats.bitrate = rate }
+        case "time-pos":
+            // Sent for every frame; four times a second is plenty for a progress bar.
+            let t = dbl ?? 0
+            if t > 0 { streamed = true }
+            if t > 15 { retries = 0 }   // running well again
+            if t == 0 || abs(t - position) >= 0.25 { position = t }
+        case "duration":
+            let d = dbl ?? 0
+            if d == 0 || abs(d - duration) >= 1 { duration = d }
+        case "eof-reached": if flag == true { reconnect() }
         case "pause": paused = flag ?? false
         case "paused-for-cache": buffering = flag ?? false
         case "core-idle": if flag == true && playing && !paused { buffering = true } else if flag == false { buffering = false }

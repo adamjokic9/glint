@@ -109,8 +109,8 @@ private fun MainScreen(account: Account) {
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
     val live = remember(api) { LiveStore(api, scope) }
-    val movies = remember(api) { movieStore(api, scope) }
-    val series = remember(api) { seriesStore(api, scope) }
+    val movies = remember(api) { movieStore(api) }
+    val series = remember(api) { seriesStore(api) }
     var info by remember { mutableStateOf<AccountInfo?>(null) }
     var section by remember { mutableStateOf(Section.entries.firstOrNull { it.pref == Prefs.startupScreen } ?: Section.Live) }
     var fullscreen by remember { mutableStateOf<List<Channel>?>(null) }
@@ -217,7 +217,7 @@ private fun MainScreen(account: Account) {
         runCatching { railFocus[section]!!.requestFocus() }
     }
 
-    if (adding) { LoginScreen(onCancel = { adding = false }); LaunchedEffect(Accounts.list.size) { /* closes when added */ }; return }
+    if (adding) { LoginScreen(onCancel = { adding = false }); return }
 
     val openHistory: (app.adamtv.tv.data.HistoryItem) -> Unit = { h ->
         when (h.kind) {

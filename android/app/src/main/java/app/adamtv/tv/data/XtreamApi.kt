@@ -2,6 +2,9 @@ package app.adamtv.tv.data
 
 import android.util.Base64
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -9,6 +12,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import okhttp3.Call
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
@@ -16,6 +20,7 @@ import okhttp3.Request
 import java.io.IOException
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 class XtreamException(message: String) : IOException(message)
 
@@ -67,13 +72,25 @@ class XtreamApi(input: Credentials) {
 
     private suspend fun <T> call(params: Map<String, String>, parse: (java.io.Reader) -> T): T =
         withContext(Dispatchers.IO) {
-            http.newCall(request(apiUrl(params))).execute().use { resp ->
-                if (resp.code == 401 || resp.code == 403) throw XtreamException("The server rejected that username or password.")
-                if (!resp.isSuccessful) throw XtreamException("The server answered with an error (${resp.code}).")
-                val body = resp.body ?: throw XtreamException("The server sent an empty answer.")
-                parse(body.charStream())
+            cancelling(http.newCall(request(apiUrl(params)))) { call ->
+                call.execute().use { resp ->
+                    if (resp.code == 401 || resp.code == 403) throw XtreamException("The server rejected that username or password.")
+                    if (!resp.isSuccessful) throw XtreamException("The server answered with an error (${resp.code}).")
+                    val body = resp.body ?: throw XtreamException("The server sent an empty answer.")
+                    parse(body.charStream())
+                }
             }
         }
+
+    /**
+     * Runs a blocking [call], and drops the connection as soon as the coroutine is cancelled. Without
+     * this, guide rows that had scrolled away kept downloading, and held up the rows on screen.
+     */
+    private suspend fun <T> cancelling(call: Call, block: (Call) -> T): T = coroutineScope {
+        val finished = AtomicBoolean(false)
+        val watcher = launch { try { awaitCancellation() } finally { if (!finished.get()) call.cancel() } }
+        try { block(call) } finally { finished.set(true); watcher.cancel() }
+    }
 
     private suspend fun element(params: Map<String, String>): JsonElement = call(params) { r ->
         val text = r.readText()
@@ -97,12 +114,14 @@ class XtreamApi(input: Credentials) {
         return info
     }
 
+    /** For quick checks (ping, probe): gives up after 8 seconds. */
+    private val quick = http.newBuilder().callTimeout(8, TimeUnit.SECONDS).build()
+
     /** Round-trip time to the provider's API, in milliseconds. */
     suspend fun ping(): Long? = withContext(Dispatchers.IO) {
         val start = System.nanoTime()
         try {
-            http.newBuilder().callTimeout(8, TimeUnit.SECONDS).build()
-                .newCall(request(apiUrl(emptyMap()))).execute().use { if (it.code >= 400) null else (System.nanoTime() - start) / 1_000_000 }
+            quick.newCall(request(apiUrl(emptyMap()))).execute().use { if (it.code >= 400) null else (System.nanoTime() - start) / 1_000_000 }
         } catch (e: Exception) { null }
     }
 
@@ -110,8 +129,7 @@ class XtreamApi(input: Credentials) {
     suspend fun probe(ch: Channel): Long? = withContext(Dispatchers.IO) {
         val start = System.nanoTime()
         try {
-            http.newBuilder().callTimeout(8, TimeUnit.SECONDS).build()
-                .newCall(Request.Builder().url(liveUrl(ch)).header("User-Agent", userAgent).build()).execute().use { resp ->
+            quick.newCall(Request.Builder().url(liveUrl(ch)).header("User-Agent", userAgent).build()).execute().use { resp ->
                     if (resp.code >= 400) return@use null
                     val src = resp.body?.source() ?: return@use null
                     src.request(1)
@@ -120,27 +138,28 @@ class XtreamApi(input: Credentials) {
         } catch (e: Exception) { null }
     }
 
-    // MARK: Lists
+    // MARK: Lists (some panels list the same stream twice; the app needs unique ids)
 
-    private fun cats(r: java.io.Reader) = readFlatArray(r, setOf("category_id", "category_name"))
-        .map { Category(it["category_id"].orEmpty(), it["category_name"].orEmpty()) }.distinctBy { it.id }
+    private fun cats(r: java.io.Reader) = readFlatArray(r, setOf("category_id", "category_name")) {
+        Category(it["category_id"].orEmpty(), it["category_name"].orEmpty())
+    }.distinctBy { it.id }
 
     suspend fun liveCategories() = call(mapOf("action" to "get_live_categories"), ::cats)
     suspend fun vodCategories() = call(mapOf("action" to "get_vod_categories"), ::cats)
     suspend fun seriesCategories() = call(mapOf("action" to "get_series_categories"), ::cats)
 
     suspend fun liveStreams(): List<Channel> = call(mapOf("action" to "get_live_streams")) { r ->
-        readFlatArray(r, setOf("stream_id", "num", "name", "stream_icon", "category_id", "epg_channel_id", "tv_archive")).map {
+        readFlatArray(r, setOf("stream_id", "num", "name", "stream_icon", "category_id", "epg_channel_id", "tv_archive")) {
             Channel(
                 id = it["stream_id"].orEmpty(), num = it["num"].orEmpty(), name = it["name"].orEmpty().trim(),
                 logo = it["stream_icon"].orEmpty(), categoryId = it["category_id"].orEmpty(),
                 epgId = it["epg_channel_id"].orEmpty(), hasArchive = it["tv_archive"] == "1",
             )
-        }
+        }.distinctBy { it.id }
     }
 
     suspend fun vodStreams(): List<Movie> = call(mapOf("action" to "get_vod_streams")) { r ->
-        readFlatArray(r, setOf("stream_id", "name", "stream_icon", "category_id", "rating", "container_extension", "added", "year", "release_date", "releaseDate", "tmdb", "tmdb_id")).map {
+        readFlatArray(r, setOf("stream_id", "name", "stream_icon", "category_id", "rating", "container_extension", "added", "year", "release_date", "releaseDate", "tmdb", "tmdb_id")) {
             val name = it["name"].orEmpty()
             Movie(
                 id = it["stream_id"].orEmpty(), name = name, poster = it["stream_icon"].orEmpty(),
@@ -150,11 +169,11 @@ class XtreamApi(input: Credentials) {
                 year = parseYear(it["year"].orEmpty(), it["release_date"].orEmpty(), it["releaseDate"].orEmpty(), title = name),
                 tmdb = it["tmdb"].orEmpty().ifBlank { it["tmdb_id"].orEmpty() },
             )
-        }
+        }.distinctBy { it.id }
     }
 
     suspend fun series(): List<Series> = call(mapOf("action" to "get_series")) { r ->
-        readFlatArray(r, setOf("series_id", "name", "cover", "category_id", "plot", "rating", "last_modified", "year", "release_date", "releaseDate", "tmdb", "tmdb_id")).map {
+        readFlatArray(r, setOf("series_id", "name", "cover", "category_id", "plot", "rating", "last_modified", "year", "release_date", "releaseDate", "tmdb", "tmdb_id")) {
             val name = it["name"].orEmpty()
             Series(
                 id = it["series_id"].orEmpty(), name = name, cover = it["cover"].orEmpty(),
@@ -164,19 +183,18 @@ class XtreamApi(input: Credentials) {
                 year = parseYear(it["year"].orEmpty(), it["release_date"].orEmpty(), it["releaseDate"].orEmpty(), title = name),
                 tmdb = it["tmdb"].orEmpty().ifBlank { it["tmdb_id"].orEmpty() },
             )
-        }
+        }.distinctBy { it.id }
     }
+
+    /** Panels send the wide picture as a list or as one address. */
+    private fun backdrop(info: JsonObject?): String = info?.get("backdrop_path").let { (it as? JsonArray)?.firstOrNull() ?: it }.str()
 
     suspend fun movieInfo(id: String): MovieInfo {
         val info = element(mapOf("action" to "get_vod_info", "vod_id" to id)).obj()?.get("info").obj()
-        val backdrop = when (val b = info?.get("backdrop_path")) {
-            is JsonArray -> b.firstOrNull().str()
-            else -> b.str()
-        }
         return MovieInfo(
             plot = info.s("plot").ifEmpty { info.s("description") }, genre = info.s("genre"),
             duration = info.s("duration"), cast = info.s("cast").ifEmpty { info.s("actors") }, director = info.s("director"),
-            backdrop = backdrop,
+            backdrop = backdrop(info),
         )
     }
 
@@ -204,11 +222,7 @@ class XtreamApi(input: Credentials) {
             }
             else -> {}
         }
-        val backdrop = when (val b = info?.get("backdrop_path")) {
-            is JsonArray -> b.firstOrNull().str()
-            else -> b.str()
-        }
-        return SeriesInfo(seasons, info.s("plot"), info.s("genre"), info.s("cast"), backdrop)
+        return SeriesInfo(seasons, info.s("plot"), info.s("genre"), info.s("cast"), backdrop(info))
     }
 
     // MARK: Guide

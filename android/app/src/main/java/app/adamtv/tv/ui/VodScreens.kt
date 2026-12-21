@@ -33,10 +33,12 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,11 +66,13 @@ import app.adamtv.tv.data.TitleMatch
 import app.adamtv.tv.data.Trailers
 import app.adamtv.tv.data.Trending
 import app.adamtv.tv.data.VodStore
+import app.adamtv.tv.data.VodTitle
 import app.adamtv.tv.data.XtreamApi
-import app.adamtv.tv.data.sortMovies
+import app.adamtv.tv.data.filterTitles
 import app.adamtv.tv.data.sortOptions
-import app.adamtv.tv.data.sortSeries
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private const val ALL = "__all"
 
@@ -81,13 +85,11 @@ fun metaLine(year: Int, rating: Double): String = listOfNotNull(
 ).joinToString(" · ")
 
 @Composable
-private fun <T> VodBrowser(
+private fun <T : VodTitle> VodBrowser(
     store: VodStore<T>,
     kindLabel: String,
     sort: String,
     onSort: (String) -> Unit,
-    filter: (List<T>, String, String, Set<String>) -> List<T>,
-    key: (T) -> String,
     /** Null while the rows are still being worked out (shows "Loading…", not "none in your playlist"). */
     trending: List<Pair<String, List<T>>>? = emptyList(),
     /** What the preview at the top shows for a title. */
@@ -100,7 +102,14 @@ private fun <T> VodBrowser(
     var picking by remember { mutableStateOf(false) }
     val items by store.items
     val blocked = remember(store.categories.value, Prefs.hiddenCategories, Prefs.lockedCategories, Prefs.unlocked.value) { store.blockedIds() }
-    val list = remember(items, category, search, sort, blocked) { filter(items, if (search.isNotBlank()) ALL else category, search, blocked) }
+    // Worked out in the background: searching and sorting tens of thousands of titles between two
+    // key presses froze the remote. The previous list stays up meanwhile; null = not worked out yet.
+    val filtered by produceState<List<T>?>(null, items, category, search, sort, blocked) {
+        value = withContext(Dispatchers.Default) {
+            filterTitles(items, category.takeIf { it != ALL && search.isBlank() }, search, sort, blocked)
+        }
+    }
+    val list = filtered.orEmpty()
     LaunchedEffect(Unit) { store.load() }
     val gridState = rememberLazyGridState()
     val scope = androidx.compose.runtime.rememberCoroutineScope()
@@ -109,8 +118,18 @@ private fun <T> VodBrowser(
     // The poster the cursor rests on, and whether the cursor is in the grid at all (trailers stop when it leaves).
     var focused by remember { mutableStateOf<T?>(null) }
     var inGrid by remember { mutableStateOf(false) }
-    val track: @Composable (T, @Composable () -> Unit) -> Unit = { item, content ->
-        Box(Modifier.onFocusChanged { if (it.hasFocus) focused = item }) { content() }
+    // Which poster that is ("row:id", the same title can be in a chart row and in the grid). It outlives
+    // opening a title, so coming back from its page lands on the poster you opened.
+    var spot by rememberSaveable { mutableStateOf("") }
+    val returnTo = remember { spot }
+    val returnFr = remember { FocusRequester() }
+    val track: @Composable (T, String, @Composable () -> Unit) -> Unit = { item, row, content ->
+        val here = "$row:${item.id}"
+        Box((if (here == returnTo) Modifier.focusRequester(returnFr) else Modifier)
+            .onFocusChanged { if (it.hasFocus) { focused = item; spot = here } }) { content() }
+    }
+    LaunchedEffect(filtered != null) {
+        if (returnTo.isNotEmpty() && filtered != null) { kotlinx.coroutines.delay(80); runCatching { returnFr.requestFocus() } }
     }
     LaunchedEffect(jump) {
         if (jump > 0) { kotlinx.coroutines.delay(120); runCatching { gridState.scrollToItem(0) }; kotlinx.coroutines.delay(80); runCatching { firstFr.requestFocus() } }
@@ -135,12 +154,12 @@ private fun <T> VodBrowser(
             SpacerH(12.dp)
             val showPreview = Prefs.trailerPreviews && Trending.hasKey() && !store.loading.value && list.isNotEmpty()
             if (showPreview) {
-                val f = focused?.takeIf { inGrid } ?: focused ?: trending.orEmpty().firstOrNull { it.second.isNotEmpty() }?.second?.firstOrNull() ?: list.firstOrNull()
+                val f = focused ?: trending.orEmpty().firstOrNull { it.second.isNotEmpty() }?.second?.firstOrNull() ?: list.firstOrNull()
                 PreviewHero(f?.let(preview), active = inGrid && focused != null)
                 SpacerH(10.dp)
             }
             Box(Modifier.weight(1f).onFocusChanged { inGrid = it.hasFocus }) { when {
-                store.loading.value -> Centered("Loading $kindLabel…")
+                store.loading.value || filtered == null -> Centered("Loading $kindLabel…")
                 store.error.value != null -> Centered(store.error.value!!)
                 list.isEmpty() -> Centered("Nothing here")
                 else -> LazyVerticalGrid(
@@ -153,18 +172,18 @@ private fun <T> VodBrowser(
                     val showRows = category == ALL && search.isBlank() && Prefs.showTrending
                     val rowFocus = showRows && rows.isNotEmpty()
                     if (showRows && rows.isEmpty()) item(key = "__trending", span = { GridItemSpan(maxLineSpan) }) {
-                        TrendingRow(Trending.listTitle("top"), emptyList(), null, key, poster, loading = trending == null)
+                        TrendingRow(Trending.listTitle("top"), emptyList<T>(), null, { _, _ -> }, loading = trending == null)
                     }
                     if (rowFocus) rows.forEachIndexed { i, (title, row) ->
                         item(key = "__trending$i", span = { GridItemSpan(maxLineSpan) }) {
-                            TrendingRow(title, row, if (i == 0) firstFr else null, key, poster = { item, rank -> track(item) { poster(item, rank) } })
+                            TrendingRow(title, row, if (i == 0) firstFr else null, poster = { item, rank -> track(item, "$i") { poster(item, rank) } })
                         }
                     }
                     if (showRows) item(key = "__all", span = { GridItemSpan(maxLineSpan) }) {
                         T("All $kindLabel", Modifier.padding(top = 4.dp), size = 15.sp, weight = FontWeight.SemiBold, color = C.label)
                     }
-                    items(list, key = key) { item ->
-                        Box(if (!rowFocus && key(item) == key(list.first())) Modifier.focusRequester(firstFr) else Modifier) { track(item) { poster(item, 0) } }
+                    items(list, key = { it.id }) { item ->
+                        Box(if (!rowFocus && item.id == list.first().id) Modifier.focusRequester(firstFr) else Modifier) { track(item, "all") { poster(item, 0) } }
                     }
                 }
             } }
@@ -180,7 +199,7 @@ private fun <T> VodBrowser(
 }
 
 @Composable
-private fun <T> TrendingRow(title: String, items: List<T>, firstFr: FocusRequester?, key: (T) -> String, poster: @Composable (T, Int) -> Unit, loading: Boolean = false) {
+private fun <T : VodTitle> TrendingRow(title: String, items: List<T>, firstFr: FocusRequester?, poster: @Composable (T, Int) -> Unit, loading: Boolean = false) {
     Column(Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.Bottom) {
             T(title, size = 18.sp, weight = FontWeight.Bold)
@@ -192,7 +211,7 @@ private fun <T> TrendingRow(title: String, items: List<T>, firstFr: FocusRequest
             T(if (loading && Trending.hasKey()) "Loading what's popular in ${Trending.regionName()}…" else Trending.emptyMessage(), Modifier.fillMaxWidth().card(radius = 12.dp).padding(14.dp), size = 13.sp, color = C.dim, maxLines = 2)
         } else {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)) {
-                itemsIndexed(items, key = { _, it -> "t-" + key(it) }) { i, item ->
+                itemsIndexed(items, key = { _, it -> "t-" + it.id }) { i, item ->
                     Box(Modifier.width(POSTER_W).then(if (i == 0 && firstFr != null) Modifier.focusRequester(firstFr) else Modifier)) { poster(item, i + 1) }
                 }
             }
@@ -208,10 +227,8 @@ private val POSTER_W = 108.dp
  * Hidden and locked groups are left out.
  */
 @Composable
-private fun <T> rememberTrending(
-    kind: String, store: VodStore<T>,
-    id: (T) -> String, tmdb: (T) -> String, name: (T) -> String, year: (T) -> Int, cat: (T) -> String,
-): List<Pair<String, List<T>>>? {
+private fun <T : VodTitle> rememberTrending(store: VodStore<T>): List<Pair<String, List<T>>>? {
+    val kind = store.kind
     val items by store.items
     val charts by Trending.charts
     val on = Prefs.showTrending
@@ -220,18 +237,19 @@ private fun <T> rememberTrending(
     val services = Prefs.trendingServices
     val blocked = remember(store.categories.value, Prefs.hiddenCategories, Prefs.lockedCategories, Prefs.unlocked.value) { store.blockedIds() }
     LaunchedEffect(on, key, region, services) { if (on && key.isNotBlank()) Trending.ensure(kind) }
-    return produceState<List<Pair<String, List<T>>>?>(null, items, charts, blocked, on, services) {
+    val index by produceState<TitleMatch.Index<T>?>(null, items, blocked, on) {
+        value = if (!on || items.isEmpty()) null else withContext(Dispatchers.Default) { TitleMatch.Index(items, blocked) }
+    }
+    return produceState<List<Pair<String, List<T>>>?>(null, index, charts, on, services) {
         // Still loading (playlist or today's chart not here yet): keep saying so instead of
         // flashing "none of today's popular titles are in your playlist".
+        val ready = index
         val waiting = on && Trending.hasKey() &&
-            (items.isEmpty() || Trending.enabledLists().none { !charts["$kind:$it"].isNullOrEmpty() }) &&
+            (ready == null || Trending.enabledLists().none { !charts["$kind:$it"].isNullOrEmpty() }) &&
             !Trending.status.value.let { it.isNotEmpty() && !it.startsWith("Updated") }
         if (waiting) { value = null; return@produceState }
-        value = if (!on) emptyList() else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-            Trending.enabledLists().map { list ->
-                Trending.listTitle(list, region) to
-                    TitleMatch.match(charts["$kind:$list"].orEmpty(), items, 40, id, tmdb, name, year) { cat(it) !in blocked }
-            }
+        value = if (!on || ready == null) emptyList() else withContext(Dispatchers.Default) {
+            Trending.enabledLists().map { list -> Trending.listTitle(list, region) to ready.match(charts["$kind:$list"].orEmpty(), 40) }
         }
     }.value
 }
@@ -312,22 +330,19 @@ private val HERO_H = 160.dp
 @Composable
 fun MoviesScreen(api: XtreamApi, store: VodStore<Movie>, play: PlayVod) {
     var open by remember { mutableStateOf<Movie?>(null) }
-    val history = Library.history
-    val trending = rememberTrending("vod", store, { it.id }, { it.tmdb }, { it.name }, { it.year }, { it.categoryId })
+    val trending = rememberTrending(store)
+    val watched by remember {
+        derivedStateOf { Library.history.filter { it.kind == "movie" && it.inProgress }.associate { it.streamId to it.progress } }
+    }
+    // Keeps the group, search and place in the list while a title's page is open.
+    val saved = rememberSaveableStateHolder()
     open?.let { m -> MovieDetail(api, m, play) { open = null }; return }
-    VodBrowser(
-        store, "movies", Prefs.movieSort, { Prefs.movieSort = it },
-        filter = { items, cat, q, blocked ->
-            var l = if (cat == ALL) items.filter { it.categoryId !in blocked } else items.filter { it.categoryId == cat }
-            if (q.isNotBlank()) l = l.filter { it.name.contains(q.trim(), true) }
-            sortMovies(l.distinctBy { it.id }, Prefs.movieSort)
-        },
-        key = { it.id },
-        trending = trending,
-        preview = { PreviewTitle("vod", it.id, it.tmdb, it.name, it.year, metaLine(it.year, it.rating), it.poster) },
-    ) { m, rank ->
-        val prog = history.firstOrNull { it.key == "movie.${m.id}" }?.takeIf { it.inProgress }?.progress ?: 0f
-        Poster(m.name, m.poster, metaLine(m.year, m.rating), prog, rank) { open = m }
+    saved.SaveableStateProvider("browse") {
+        VodBrowser(
+            store, "movies", Prefs.movieSort, { Prefs.movieSort = it },
+            trending = trending,
+            preview = { PreviewTitle("vod", it.id, it.tmdb, it.name, it.year, metaLine(it.year, it.rating), it.poster) },
+        ) { m, rank -> Poster(m.name, m.poster, metaLine(m.year, m.rating), watched[m.id] ?: 0f, rank) { open = m } }
     }
 }
 
@@ -382,19 +397,16 @@ fun SeriesScreen(api: XtreamApi, store: VodStore<Series>, play: PlayVod, openId:
     LaunchedEffect(openId, store.items.value) {
         if (openId != null) store.items.value.firstOrNull { it.id == openId }?.let { open = it; onOpened() }
     }
-    val trending = rememberTrending("series", store, { it.id }, { it.tmdb }, { it.name }, { it.year }, { it.categoryId })
+    val trending = rememberTrending(store)
+    val saved = rememberSaveableStateHolder()
     open?.let { s -> SeriesDetail(api, s, play) { open = null }; return }
-    VodBrowser(
-        store, "series", Prefs.seriesSort, { Prefs.seriesSort = it },
-        filter = { items, cat, q, blocked ->
-            var l = if (cat == ALL) items.filter { it.categoryId !in blocked } else items.filter { it.categoryId == cat }
-            if (q.isNotBlank()) l = l.filter { it.name.contains(q.trim(), true) }
-            sortSeries(l.distinctBy { it.id }, Prefs.seriesSort)
-        },
-        key = { it.id },
-        trending = trending,
-        preview = { PreviewTitle("series", it.id, it.tmdb, it.name, it.year, metaLine(it.year, it.rating), it.cover, it.plot) },
-    ) { s, rank -> Poster(s.name, s.cover, metaLine(s.year, s.rating), 0f, rank) { open = s } }
+    saved.SaveableStateProvider("browse") {
+        VodBrowser(
+            store, "series", Prefs.seriesSort, { Prefs.seriesSort = it },
+            trending = trending,
+            preview = { PreviewTitle("series", it.id, it.tmdb, it.name, it.year, metaLine(it.year, it.rating), it.cover, it.plot) },
+        ) { s, rank -> Poster(s.name, s.cover, metaLine(s.year, s.rating), 0f, rank) { open = s } }
+    }
 }
 
 @Composable

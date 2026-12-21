@@ -36,7 +36,7 @@ extension KeyedDecodingContainer {
     }
 }
 
-struct Category: Codable, Identifiable, Hashable {
+struct Category: Codable, Identifiable, Hashable, Sendable {
     let id: String
     let name: String
 
@@ -57,7 +57,7 @@ struct Category: Codable, Identifiable, Hashable {
     }
 }
 
-struct Channel: Codable, Identifiable, Hashable {
+struct Channel: Codable, Identifiable, Hashable, Sendable {
     let id: String
     let num: String
     let name: String
@@ -93,7 +93,22 @@ struct Channel: Codable, Identifiable, Hashable {
     }
 }
 
-struct Movie: Codable, Identifiable, Hashable {
+/// What movies and series share, so browsing, sorting and chart matching are written once.
+protocol VODTitle: Codable, Identifiable, Hashable, Sendable where ID == String {
+    var id: String { get }
+    var name: String { get }
+    var image: String { get }
+    var categoryId: String { get }
+    var plot: String { get }
+    var rating: String { get }
+    var added: Double { get }
+    var year: Int { get }
+    var tmdb: String { get }
+}
+
+struct Movie: VODTitle {
+    var image: String { poster }
+    var plot: String { "" }
     let id: String
     let name: String
     let poster: String
@@ -137,7 +152,8 @@ struct Movie: Codable, Identifiable, Hashable {
     }
 }
 
-struct Series: Codable, Identifiable, Hashable {
+struct Series: VODTitle {
+    var image: String { cover }
     let id: String
     let name: String
     let cover: String
@@ -181,14 +197,23 @@ struct Series: Codable, Identifiable, Hashable {
 }
 
 /// Best guess at a release year: explicit year, a release date, or "(2005)" in the title.
+/// Runs three times for every title in the playlist, so it scans the bytes instead of using a regex.
 func releaseYear(_ candidates: String..., name: String) -> Int {
-    for c in candidates {
-        if let r = c.range(of: #"(19|20)\d{2}"#, options: .regularExpression), let y = Int(c[r]) { return y }
+    for c in candidates { if let y = firstYear(c, inParens: false) { return y } }
+    return firstYear(name, inParens: true) ?? 0
+}
+
+private func firstYear(_ s: String, inParens: Bool) -> Int? {
+    let b = Array(s.utf8)
+    guard b.count >= (inParens ? 6 : 4) else { return nil }
+    let digits = UInt8(ascii: "0")...UInt8(ascii: "9")
+    for i in (inParens ? 1 : 0)...(b.count - (inParens ? 5 : 4)) {
+        let century = b[i] == UInt8(ascii: "1") && b[i + 1] == UInt8(ascii: "9") || b[i] == UInt8(ascii: "2") && b[i + 1] == UInt8(ascii: "0")
+        guard century, digits.contains(b[i + 2]), digits.contains(b[i + 3]) else { continue }
+        if inParens && (b[i - 1] != UInt8(ascii: "(") || b[i + 4] != UInt8(ascii: ")")) { continue }
+        return b[i..<(i + 4)].reduce(0) { $0 * 10 + Int($1 - digits.lowerBound) }
     }
-    if let r = name.range(of: #"\((19|20)\d{2}\)"#, options: .regularExpression) {
-        return Int(name[r].dropFirst().dropLast()) ?? 0
-    }
-    return 0
+    return nil
 }
 
 /// Sort orders offered in Movies and Series.
@@ -207,16 +232,16 @@ enum VODSort: String, CaseIterable, Identifiable {
         }
     }
 
-    /// Sorts any list given accessors for its fields. Unknown values go last.
-    func apply<T>(_ list: [T], name: (T) -> String, added: (T) -> Double, year: (T) -> Int, rating: (T) -> Double) -> [T] {
+    /// Unknown values go last.
+    func apply<T: VODTitle>(_ list: [T]) -> [T] {
         switch self {
         case .provider: return list
-        case .added: return list.sorted { added($0) > added($1) }
-        case .newest: return list.sorted { year($0) > year($1) }
-        case .oldest: return list.sorted { (year($0) == 0 ? Int.max : year($0)) < (year($1) == 0 ? Int.max : year($1)) }
-        case .rating: return list.sorted { rating($0) > rating($1) }
-        case .az: return list.sorted { name($0).localizedStandardCompare(name($1)) == .orderedAscending }
-        case .za: return list.sorted { name($0).localizedStandardCompare(name($1)) == .orderedDescending }
+        case .added: return list.sorted { $0.added > $1.added }
+        case .newest: return list.sorted { $0.year > $1.year }
+        case .oldest: return list.sorted { ($0.year == 0 ? Int.max : $0.year) < ($1.year == 0 ? Int.max : $1.year) }
+        case .rating: return list.map { ($0, Double($0.rating) ?? 0) }.sorted { $0.1 > $1.1 }.map(\.0)
+        case .az: return list.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        case .za: return list.sorted { $0.name.localizedStandardCompare($1.name) == .orderedDescending }
         }
     }
 }

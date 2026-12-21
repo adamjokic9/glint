@@ -2,16 +2,22 @@ package app.adamtv.tv.data
 
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 
 /** Live channels, categories, now/next, ping and quality for one playlist. */
 class LiveStore(val api: XtreamApi, private val scope: CoroutineScope) {
@@ -25,7 +31,6 @@ class LiveStore(val api: XtreamApi, private val scope: CoroutineScope) {
     val nowNext = mutableStateMapOf<String, List<Programme>>()
 
     val serverPing = mutableStateOf<Long?>(null)
-    val probes = mutableStateMapOf<String, Long>() // channel id -> ms (-1 = no response)
     val scanning = mutableStateOf(false)
     val scanProgress = mutableStateOf(0f)
     var maxConnections = 1
@@ -45,23 +50,27 @@ class LiveStore(val api: XtreamApi, private val scope: CoroutineScope) {
 
     suspend fun load(force: Boolean = false) {
         if (channels.value.isEmpty()) {
-            DiskCache.read<CachedLive>(cacheKey)?.let { categories.value = it.categories; channels.value = it.channels }
+            DiskCache.read<CachedLive>(cacheKey)?.let { c -> categories.value = c.categories; channels.value = c.channels.distinctBy { it.id } }
         }
         val hadCache = channels.value.isNotEmpty()
         if (force || !hadCache || Prefs.refreshOnStart) {
             loading.value = channels.value.isEmpty()
             try {
-                val c = scope.async { api.liveCategories() }
-                val s = scope.async { api.liveStreams() }
-                val (cats, chans) = c.await() to s.await()
-                categories.value = cats
-                channels.value = chans
+                val (cats, chans) = both({ api.liveCategories() }, { api.liveStreams() })
                 error.value = null
-                DiskCache.write(cacheKey, CachedLive(cats, chans))
+                // Usually nothing changed since the last start: then don't redraw the guide or write the file again.
+                val old = CachedLive(categories.value, channels.value)
+                val new = CachedLive(cats, chans)
+                if (withContext(Dispatchers.Default) { old != new }) {
+                    categories.value = cats
+                    channels.value = chans
+                    DiskCache.write(cacheKey, new)
+                }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 if (channels.value.isEmpty()) error.value = e.message ?: "Couldn't load channels."
-            }
-            loading.value = false
+            } finally { loading.value = false }
         }
     }
 
@@ -72,6 +81,14 @@ class LiveStore(val api: XtreamApi, private val scope: CoroutineScope) {
         categories.value.filter { Prefs.isHidden("live:${it.id}") || isLocked(it) }.map { it.id }.toSet()
 
     private fun compact(s: String) = s.lowercase().filter { it.isLetterOrDigit() }
+
+    /** Names without spaces and punctuation, worked out once per playlist, on the first search. */
+    private var compactNames: Pair<List<Channel>, Map<String, String>>? = null
+    private fun compactNames(): Map<String, String> {
+        val all = channels.value
+        compactNames?.let { if (it.first === all) return it.second }
+        return all.associate { it.id to compact(it.name) }.also { compactNames = all to it }
+    }
 
     fun list(category: String, search: String): List<Channel> {
         val blocked = blockedIds()
@@ -84,10 +101,9 @@ class LiveStore(val api: XtreamApi, private val scope: CoroutineScope) {
         if (q.isNotEmpty()) {
             // Also match with spaces and punctuation ignored, so "ESPN2" finds "ESPN 2".
             val cq = compact(q)
-            l = l.filter { it.name.contains(q, ignoreCase = true) || (cq.isNotEmpty() && compact(it.name).contains(cq)) }
+            val names = if (cq.isEmpty()) emptyMap() else compactNames()
+            l = l.filter { it.name.contains(q, ignoreCase = true) || (cq.isNotEmpty() && names[it.id].orEmpty().contains(cq)) }
         }
-        // Some panels list the same stream twice; lists need unique ids.
-        l = l.distinctBy { it.id }
         return when (Prefs.channelSort) {
             "name" -> l.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
             "number" -> l.sortedBy { it.num.toIntOrNull() ?: Int.MAX_VALUE }
@@ -116,16 +132,16 @@ class LiveStore(val api: XtreamApi, private val scope: CoroutineScope) {
     fun autoplayChannel(): Channel? =
         if (Prefs.autoplayLast) channels.value.firstOrNull { it.id == Prefs.lastChannel } else null
 
-    fun resetEpg() = refreshEpg()
-
     fun loadEpg(ch: Channel) {
         val cached = nowNext[ch.id]
         if (cached != null && (cached.isEmpty() || cached.first().end > System.currentTimeMillis())) return
         if (!epgInFlight.add(ch.id)) return
         scope.launch {
-            val l = try { api.shortEpg(ch.id, 4, Prefs.epgShiftHours.toDouble()) } catch (e: Exception) { emptyList() }
-            nowNext[ch.id] = l
-            epgInFlight.remove(ch.id)
+            // A failed download isn't kept, so the channel is asked again next time it's shown.
+            try { nowNext[ch.id] = api.shortEpg(ch.id, 4, Prefs.epgShiftHours.toDouble()) }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) {}
+            finally { epgInFlight.remove(ch.id) }
         }
     }
 
@@ -137,7 +153,7 @@ class LiveStore(val api: XtreamApi, private val scope: CoroutineScope) {
     private val scheduleStates = java.util.concurrent.ConcurrentHashMap<String, androidx.compose.runtime.MutableState<List<Programme>?>>()
     private fun scheduleState(id: String) = scheduleStates.getOrPut(id) { mutableStateOf(null) }
     fun schedule(id: String): List<Programme>? = scheduleState(id).value
-    /** Last measured response time per channel, one state each for the same reason. */
+    /** Last measured response time per channel in ms (-1 = no response), one state each for the same reason. */
     private val probeStates = java.util.concurrent.ConcurrentHashMap<String, androidx.compose.runtime.MutableState<Long?>>()
     fun probe(id: String): Long? = probeStates.getOrPut(id) { mutableStateOf(null) }.value
     private val schedInFlight = HashSet<String>()
@@ -163,17 +179,18 @@ class LiveStore(val api: XtreamApi, private val scope: CoroutineScope) {
             val shift = Prefs.epgShiftHours.toDouble()
             val now = System.currentTimeMillis()
             var list: List<Programme>? = null
-            if (have == null && start >= now - 3_600_000L) {
+            if (have.isNullOrEmpty() && start >= now - 3_600_000L) {
                 list = schedSlots.withPermit { runCatching { api.shortEpg(ch.id, 12, shift) }.getOrNull() }
                 currentCoroutineContext().ensureActive()
             }
             if (list.isNullOrEmpty() || !covers(list, start, end)) {
                 val full = schedSlots.withPermit { runCatching { api.fullEpg(ch.id, shift) }.getOrNull() }
                 currentCoroutineContext().ensureActive()
-                fullTried.add(ch.id)
+                // Only an answer counts: after a failed download the row tries again next time it's shown.
+                if (full != null) fullTried.add(ch.id)
                 if (!full.isNullOrEmpty()) list = full
             }
-            scheduleState(ch.id).value = list ?: emptyList()
+            scheduleState(ch.id).value = list ?: have ?: emptyList()
         } finally { schedInFlight.remove(ch.id) }
     }
 
@@ -236,14 +253,23 @@ class LiveStore(val api: XtreamApi, private val scope: CoroutineScope) {
 
     private suspend fun probe(ch: Channel) {
         val ms = api.probe(ch)
-        probes[ch.id] = ms ?: -1
         probeStates.getOrPut(ch.id) { mutableStateOf(null) }.value = ms ?: -1
         probeDates[ch.id] = System.currentTimeMillis()
     }
 }
 
+/**
+ * Runs two downloads side by side. In its own scope: started on the screen's scope, one failed
+ * download (server down, no network) cancelled the whole screen, not just the download.
+ */
+suspend fun <A, B> both(a: suspend () -> A, b: suspend () -> B): Pair<A, B> = coroutineScope {
+    val x = async { a() }
+    val y = async { b() }
+    x.await() to y.await()
+}
+
 /** Movies or series lists for one playlist. */
-class VodStore<T>(
+class VodStore<T : VodTitle>(
     private val cacheKey: String,
     val kind: String,                         // vod | series
     private val fetch: suspend () -> Pair<List<Category>, List<T>>,
@@ -255,21 +281,26 @@ class VodStore<T>(
     val loading = mutableStateOf(false)
     val error = mutableStateOf<String?>(null)
     private var loaded = false
+    private val lock = Mutex()
 
-    suspend fun load(force: Boolean = false) {
+    suspend fun load(force: Boolean = false): Unit = lock.withLock {
         if (loaded && !force) return
         if (items.value.isEmpty()) read(cacheKey)?.let { categories.value = it.first; items.value = it.second }
         loading.value = items.value.isEmpty()
         try {
-            val (c, i) = fetch()
-            categories.value = c; items.value = i
-            write(cacheKey, c, i)
+            val new = fetch()
+            val old = categories.value to items.value
+            if (withContext(Dispatchers.Default) { old != new }) {
+                categories.value = new.first; items.value = new.second
+                write(cacheKey, new.first, new.second)
+            }
             error.value = null
             loaded = true
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             if (items.value.isEmpty()) error.value = e.message ?: "Couldn't load."
-        }
-        loading.value = false
+        } finally { loading.value = false }
     }
 
     fun visibleCategories() = Prefs.visible(kind, categories.value)
@@ -277,23 +308,17 @@ class VodStore<T>(
     fun blockedIds() = categories.value.filter { Prefs.isHidden("$kind:${it.id}") || isLocked(it) }.map { it.id }.toSet()
 }
 
-fun movieStore(api: XtreamApi, scope: CoroutineScope) = VodStore<Movie>(
+fun movieStore(api: XtreamApi) = VodStore<Movie>(
     "vod-${api.credentials.username}-${api.credentials.server}", "vod",
-    fetch = {
-        val c = scope.async { api.vodCategories() }; val i = scope.async { api.vodStreams() }
-        c.await() to i.await()
-    },
-    read = { k -> DiskCache.read<CachedMovies>(k)?.let { it.categories to it.items } },
+    fetch = { both({ api.vodCategories() }, { api.vodStreams() }) },
+    read = { k -> DiskCache.read<CachedMovies>(k)?.let { c -> c.categories to c.items.distinctBy { it.id } } },
     write = { k, c, i -> DiskCache.write(k, CachedMovies(c, i)) },
 )
 
-fun seriesStore(api: XtreamApi, scope: CoroutineScope) = VodStore<Series>(
+fun seriesStore(api: XtreamApi) = VodStore<Series>(
     "series-${api.credentials.username}-${api.credentials.server}", "series",
-    fetch = {
-        val c = scope.async { api.seriesCategories() }; val i = scope.async { api.series() }
-        c.await() to i.await()
-    },
-    read = { k -> DiskCache.read<CachedSeries>(k)?.let { it.categories to it.items } },
+    fetch = { both({ api.seriesCategories() }, { api.series() }) },
+    read = { k -> DiskCache.read<CachedSeries>(k)?.let { c -> c.categories to c.items.distinctBy { it.id } } },
     write = { k, c, i -> DiskCache.write(k, CachedSeries(c, i)) },
 )
 
@@ -302,22 +327,20 @@ val sortOptions = listOf(
     "yearOld" to "Year (oldest)", "rating" to "Rating (highest)", "az" to "Name A–Z", "za" to "Name Z–A",
 )
 
-fun sortMovies(l: List<Movie>, sort: String): List<Movie> = when (sort) {
-    "added" -> l.sortedByDescending { it.added }
-    "yearNew" -> l.sortedWith(compareBy<Movie> { it.year == 0 }.thenByDescending { it.year })
-    "yearOld" -> l.sortedWith(compareBy<Movie> { it.year == 0 }.thenBy { it.year })
+fun <T : VodTitle> sortTitles(l: List<T>, sort: String): List<T> = when (sort) {
+    "added" -> l.sortedByDescending { it.updated }
+    "yearNew" -> l.sortedWith(compareBy<T> { it.year == 0 }.thenByDescending { it.year })
+    "yearOld" -> l.sortedWith(compareBy<T> { it.year == 0 }.thenBy { it.year })
     "rating" -> l.sortedByDescending { it.rating }
     "az" -> l.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
     "za" -> l.sortedWith(compareByDescending(String.CASE_INSENSITIVE_ORDER) { it.name })
     else -> l
 }
 
-fun sortSeries(l: List<Series>, sort: String): List<Series> = when (sort) {
-    "added" -> l.sortedByDescending { it.lastModified }
-    "yearNew" -> l.sortedWith(compareBy<Series> { it.year == 0 }.thenByDescending { it.year })
-    "yearOld" -> l.sortedWith(compareBy<Series> { it.year == 0 }.thenBy { it.year })
-    "rating" -> l.sortedByDescending { it.rating }
-    "az" -> l.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
-    "za" -> l.sortedWith(compareByDescending(String.CASE_INSENSITIVE_ORDER) { it.name })
-    else -> l
+/** One group (or every group but [blocked] ones when [category] is null), searched and sorted. */
+fun <T : VodTitle> filterTitles(items: List<T>, category: String?, search: String, sort: String, blocked: Set<String>): List<T> {
+    val q = search.trim()
+    return sortTitles(items.filter {
+        (if (category == null) it.categoryId !in blocked else it.categoryId == category) && (q.isEmpty() || it.name.contains(q, true))
+    }, sort)
 }

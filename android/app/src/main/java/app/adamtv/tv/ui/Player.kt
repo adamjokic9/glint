@@ -69,6 +69,9 @@ import app.adamtv.tv.data.LiveStore
 import app.adamtv.tv.data.Prefs
 import app.adamtv.tv.player.PlayerHost
 import kotlinx.coroutines.delay
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 
 /**
  * Shows whatever PlayerHost is playing. [handoff]: this view takes over a live stream that was
@@ -161,7 +164,10 @@ private fun LiveFullscreenBody(store: LiveStore, list: List<Channel>, onMultivie
         listOf(Group(LiveStore.FAV, "Favourites"), Group(LiveStore.ALL, "All channels")) +
             store.visibleCategories().filter { !store.isLocked(it) }.map { Group(it.id, it.name) }
     }
-    val panelList = if (groupIdx < 0) list else store.list(groups[groupIdx].id, "")
+    // Kept between key presses: working out a group goes through the whole playlist.
+    val panelList = remember(groupIdx, list, groups, store.channels.value, Library.favorites.value) {
+        if (groupIdx < 0) list else store.list(groups[groupIdx].id, "")
+    }
     val panelName = if (groupIdx < 0) "Channels" else groups[groupIdx].name
 
     fun openList() {
@@ -272,7 +278,7 @@ private fun ChannelPanel(store: LiveStore, list: List<Channel>, name: String, cu
             androidx.compose.foundation.lazy.LazyColumn(Modifier.weight(1f), state = state, verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 itemsIndexed(list, key = { _, c -> c.id }) { i, c ->
                     LaunchedEffect(c.id) { store.loadEpg(c) }
-                    val now = store.nowNext[c.id].orEmpty().firstOrNull { it.isNow() }
+                    val now = nowNext(store, c.id).firstOrNull { it.isNow() }
                     val sel = i == cursor
                     Row(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
@@ -314,7 +320,7 @@ private fun LiveInfoBar(
     onChannels: () -> Unit, onToast: (String) -> Unit, onSubtitleTiming: () -> Unit,
 ) {
     val h24 = Fmt.is24()
-    val epg = store.nowNext[ch.id].orEmpty()
+    val epg = nowNext(store, ch.id)
     val q by PlayerHost.quality
     val now = epg.firstOrNull { it.isNow() }
     val next = epg.firstOrNull { it.start >= (now?.end ?: System.currentTimeMillis()) }
@@ -439,13 +445,37 @@ private fun VodPlayerBody(req: VodRequest, onClose: () -> Unit) {
         val d = PlayerHost.duration()
         if (d > 0) Library.saveResume(req.resumeKey, PlayerHost.position(), d)
     }
+    fun playPause() {
+        when {
+            // Stopped by an error: OK tries again from the same place.
+            PlayerHost.error.value != null -> PlayerHost.play(req.url, live = false, startMs = if (pos > 0) pos else req.startMs)
+            p.isPlaying -> { p.pause(); save() }
+            else -> p.play()
+        }
+    }
+
+    // Home button: the app stops playback in the background. Remember the place, and carry on from it on return.
+    val owner = LocalLifecycleOwner.current
+    DisposableEffect(owner) {
+        var left = -1L
+        val obs = LifecycleEventObserver { _, e ->
+            if (e == Lifecycle.Event.ON_STOP) { save(); left = maxOf(PlayerHost.position(), pos) }
+            else if (e == Lifecycle.Event.ON_START && left >= 0) {
+                if (PlayerHost.currentUrl.value == null) PlayerHost.play(req.url, live = false, startMs = left)
+                left = -1
+            }
+        }
+        owner.lifecycle.addObserver(obs)
+        onDispose { owner.lifecycle.removeObserver(obs) }
+    }
 
     LaunchedEffect(req) { PlayerHost.play(req.url, live = false, startMs = req.startMs) }
     LaunchedEffect(Unit) {
         var n = 0
         while (true) {
-            pos = PlayerHost.position(); dur = PlayerHost.duration()
-            if (++n % 10 == 0) save()
+            // Not while stopped or failed, when the player says 0: keep the last real place.
+            if (PlayerHost.duration() > 0) { pos = PlayerHost.position(); dur = PlayerHost.duration() }
+            if (++n % 30 == 0) save()   // every 15 s; pausing, leaving and closing save too
             delay(500)
         }
     }
@@ -467,7 +497,7 @@ private fun VodPlayerBody(req: VodRequest, onClose: () -> Unit) {
                 when (e.key) {
                     Key.DirectionDown -> { subs.show(); true }
                     Key.DirectionCenter, Key.Enter, Key.MediaPlayPause, Key.Spacebar -> {
-                        if (p.isPlaying) p.pause() else p.play(); poke = System.nanoTime(); true
+                        playPause(); poke = System.nanoTime(); true
                     }
                     Key.MediaPlay -> { p.play(); poke = System.nanoTime(); true }
                     Key.MediaPause -> { p.pause(); poke = System.nanoTime(); true }

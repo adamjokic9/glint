@@ -24,6 +24,8 @@ struct MainView: View {
     @EnvironmentObject var session: Session
     @EnvironmentObject var settings: AppSettings
     @StateObject private var live: LiveStore
+    @StateObject private var movies: VODStore<Movie>
+    @StateObject private var series: VODStore<Series>
     @StateObject private var sports = SportsStore()
     @StateObject private var egg = EasterEgg()
     @State private var section: AppSection = {
@@ -44,6 +46,16 @@ struct MainView: View {
     init(api: XtreamAPI) {
         self.api = api
         _live = StateObject(wrappedValue: LiveStore(api: api))
+        _movies = StateObject(wrappedValue: VODStore(kind: "vod", api: api) {
+            async let c = api.vodCategories()
+            async let m = api.vodStreams()
+            return try await (c, m)
+        })
+        _series = StateObject(wrappedValue: VODStore(kind: "series", api: api) {
+            async let c = api.seriesCategories()
+            async let s = api.series()
+            return try await (c, s)
+        })
     }
 
     var body: some View {
@@ -151,13 +163,13 @@ struct MainView: View {
         switch section {
         case .home:
             HomeView(api: api, live: live) { item in
-                if let ch = live.channels.first(where: { $0.id == item.streamId }) {
+                if let ch = live.channel(item.streamId) {
                     live.play(ch); section = .live
                 }
             } onOpen: { section = $0 }
         case .live: LiveGuideView(store: live)
-        case .movies: MoviesView(api: api)
-        case .series: SeriesView(api: api)
+        case .movies: MoviesView(api: api, store: movies, playlistUpdate: live.playlistUpdate)
+        case .series: SeriesView(api: api, store: series, playlistUpdate: live.playlistUpdate)
         case .sports:
             SportsView(store: sports, live: live, onPlay: { ch, backups in
                 // Watch: straight to the game, full screen (next channel if it doesn't start).
@@ -179,7 +191,7 @@ struct MainView: View {
             }
         case .history:
             HistoryView(api: api) { item in
-                if let ch = live.channels.first(where: { $0.id == item.streamId }) {
+                if let ch = live.channel(item.streamId) {
                     live.play(ch); section = .live
                 }
             }

@@ -22,19 +22,20 @@ actor Trailers {
         let k = kind + ":" + id
         if let c = cache[k] { return c }
         guard !apiKey.isEmpty else { return .none }
-        let info = await Self.fetch(kind: kind, tmdb: tmdb, name: name, year: year, key: apiKey)
+        // No answer (network, or the mouse moved on): ask again next time instead of remembering "nothing".
+        guard let info = await Self.fetch(kind: kind, tmdb: tmdb, name: name, year: year, key: apiKey) else { return .none }
         cache[k] = info; order.append(k)
         if order.count > 300 { cache[order.removeFirst()] = nil }
         return info
     }
 
-    private static func fetch(kind: String, tmdb: String, name: String, year: Int, key: String) async -> TrailerInfo {
+    private static func fetch(kind: String, tmdb: String, name: String, year: Int, key: String) async -> TrailerInfo? {
         let t = kind == "vod" ? "movie" : "tv"
         let given = tmdb.trimmingCharacters(in: .whitespaces)
         var tid: String? = (!given.isEmpty && given != "0" && given.allSatisfy(\.isNumber)) ? given : nil
         if tid == nil { tid = await search(t, name: name, year: year, key: key) }
         guard let tid, let o = await Trending.tmdbJSON("\(t)/\(tid)?append_to_response=videos&include_video_language=en,null", key: key)
-        else { return .none }
+        else { return nil }
         let backdrop = (o["backdrop_path"] as? String).flatMap { $0.hasPrefix("/") ? "https://image.tmdb.org/t/p/w780" + $0 : nil } ?? ""
         let videos = ((o["videos"] as? [String: Any])?["results"] as? [[String: Any]] ?? [])
             .filter { ($0["site"] as? String) == "YouTube" && !(($0["key"] as? String) ?? "").isEmpty }
