@@ -528,7 +528,7 @@ private fun GameList(
         GridCells.Fixed(2),
         // Focus arriving from outside (the tabs) lands on the first game, not whichever card is level.
         Modifier.fillMaxSize().focusProperties {
-            // Coming back from Multiview, the last game can be further down than what's on screen.
+            // Coming back from a game, its card can be further down than what is on screen.
             enter = { if (Sports.restoreFocus.value) back.orDefault() else if (state.firstVisibleItemIndex <= 1) firstRow.orDefault() else FocusRequester.Default }
         },
         state = state,

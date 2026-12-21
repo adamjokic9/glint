@@ -98,7 +98,6 @@ struct MainView: View {
         .overlay { EasterEggPopup(egg: egg) }
         .animation(.easeOut(duration: 0.2), value: egg.showing)
         .onAppear { egg.start() }
-        .task { await MultiStress.run(live: live, section: { section.rawValue }) { chans in returnToSports = true; live.pendingMulti = chans; section = .live } }
         .task {
             // Automatic playlist and TV Guide updates while the app is open. Checked every minute
             // against the last update time, so they also catch up after the Mac wakes from sleep.
