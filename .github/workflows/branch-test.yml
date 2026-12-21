@@ -14,6 +14,9 @@ jobs:
         with: { fetch-depth: 0 }
       - if: matrix.code == 'before'
         run: git checkout 5d83cf9 -- Sources/AdamTV/Views/MPVPlayer.swift
+      - run: |
+          sed -i '' -e 's/^        handle = mpv_create()$/        handle = mpv_create(); defer { MultiStress.made += 1; MultiStress.refs.append(.init(self)) }/' -e 's/^    deinit {$/    deinit { MultiStress.dead += 1/' Sources/AdamTV/Views/MPVPlayer.swift
+          grep -n MultiStress Sources/AdamTV/Views/MPVPlayer.swift
       - run: swift build -c debug --sanitize=address 2>&1 | tail -30
       - name: Multiview open and close stress
         run: |
