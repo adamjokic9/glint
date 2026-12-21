@@ -41,6 +41,7 @@ struct LiveGuideView: View {
         .onAppear { store.attachViewer(); openPendingMulti() }
         .onChange(of: store.pendingMulti) { _, _ in openPendingMulti() }
         .onDisappear { store.detachViewer() }
+        .onReceive(NotificationCenter.default.publisher(for: MultiStress.exitNote)) { _ in exitMulti() }
         .overlay(alignment: .bottom) { FavoriteToast(message: $toast) }
         .sheet(item: $picking) { purpose in
             ChannelPicker(store: store, title: purpose.title,
