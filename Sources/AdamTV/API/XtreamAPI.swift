@@ -71,9 +71,11 @@ struct XtreamAPI {
     }
 
     /// Lenient list decode: skips individual bad rows instead of failing the whole list.
-    private func list<T: Decodable>(_ params: [String: String], as: T.Type) async throws -> [T] {
+    private func list<T: Decodable & Identifiable>(_ params: [String: String], as: T.Type) async throws -> [T] {
         let rows = try await fetch(params, as: [Lenient<T>].self)
-        return rows.compactMap(\.value)
+        // Some panels list the same item twice; the lists need unique ids.
+        var seen = Set<T.ID>(minimumCapacity: rows.count)
+        return rows.compactMap(\.value).filter { seen.insert($0.id).inserted }
     }
 
     /// Round-trip time to the provider's API, in milliseconds.
@@ -142,9 +144,12 @@ struct XtreamAPI {
 
     // MARK: Stream URLs
 
+    /// One part of a path: a "/" in a password must not start a new part.
+    private static let pathPart = CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))
+
     func streamURL(_ kind: String, _ id: String, _ ext: String) -> URL {
-        let u = credentials.username.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? credentials.username
-        let p = credentials.password.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? credentials.password
+        let u = credentials.username.addingPercentEncoding(withAllowedCharacters: Self.pathPart) ?? credentials.username
+        let p = credentials.password.addingPercentEncoding(withAllowedCharacters: Self.pathPart) ?? credentials.password
         return URL(string: "\(base.absoluteString)/\(kind)/\(u)/\(p)/\(id).\(ext)")!
     }
 

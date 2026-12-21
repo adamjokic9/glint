@@ -1,7 +1,7 @@
 import Foundation
 
 /// One title from TMDB's charts.
-struct TMDBTitle: Codable, Hashable {
+struct TMDBTitle: Codable, Hashable, Sendable {
     let id: Int
     let title: String
     let original: String
@@ -98,7 +98,7 @@ final class Trending: ObservableObject {
             do {
                 var items = try await Self.fetch(kind: kind, list: list, region: region, key: key)
                 // Netflix publishes its real weekly Top 10 per country: put it first, then fill from TMDB.
-                if list == "netflix" { items = await Self.netflixTop10(kind: kind, region: region) + items }
+                if list == "netflix" { items = (await netflixTop10(region)[kind] ?? []) + items }
                 if !items.isEmpty {
                     charts[id] = items
                     await DiskCache.shared.write(cacheKey, TrendingCache(region: region, fetched: Date(), items: items))
@@ -193,37 +193,50 @@ final class Trending: ObservableObject {
         return order.sorted { (score[$0] ?? 0) > (score[$1] ?? 0) }.compactMap { byId[$0] }
     }
 
+    /// The Netflix file being read or last read. Movies and Series share one download.
+    private var netflix: (region: String, started: Date, lists: Task<[String: [TMDBTitle]], Never>)?
+
+    private func netflixTop10(_ region: String) async -> [String: [TMDBTitle]] {
+        if let n = netflix, n.region == region, Date().timeIntervalSince(n.started) < 43_200 {
+            let lists = await n.lists.value
+            if !lists.isEmpty { return lists }
+        }
+        let read = Task.detached(priority: .utility) { await Self.readTop10(region) }
+        netflix = (region, Date(), read)
+        return await read.value
+    }
+
     /// Netflix's official weekly Top 10 for the country (tudum/top10 data file, updated Tuesdays), in rank
-    /// order. The titles have no TMDB id, so they match the playlist by name. Empty if it can't be read.
-    nonisolated static func netflixTop10(kind: String, region: String) async -> [TMDBTitle] {
-        let want = kind == "vod" ? "Films" : "TV"
+    /// order, by "vod" and "series". The titles have no TMDB id, so they match the playlist by name.
+    /// Empty if it can't be read. The file holds every country and week (tens of MB); a country's rows sit
+    /// together, newest week first, so reading stops as soon as that week is complete.
+    private nonisolated static func readTop10(_ region: String) async -> [String: [TMDBTitle]] {
         guard let url = URL(string: "https://www.netflix.com/tudum/top10/data/all-weeks-countries.tsv"),
-              let got = try? await URLSession.shared.bytes(from: url),
-              (got.1 as? HTTPURLResponse)?.statusCode == 200 else { return [] }
-        let bytes = got.0
-        var head: [String]? = nil
-        var cols = (iso: -1, week: -1, cat: -1, rank: -1, title: -1)
+              let (bytes, resp) = try? await URLSession.shared.bytes(from: url),
+              (resp as? HTTPURLResponse)?.statusCode == 200 else { return [:] }
+        defer { bytes.task.cancel() }
+        var cols: [Int] = []   // country, week, category, rank, title
         var week = ""
-        var best: [Int: String] = [:]
+        var best: [String: [Int: String]] = [:]
         do {
             for try await line in bytes.lines {
+                if !cols.isEmpty && !line.contains("\t\(region)\t") { continue }   // cheap skip of other countries
                 let f = line.components(separatedBy: "\t")
-                if head == nil {
-                    head = f
-                    cols = (f.firstIndex(of: "country_iso2") ?? -1, f.firstIndex(of: "week") ?? -1, f.firstIndex(of: "category") ?? -1,
-                            f.firstIndex(of: "weekly_rank") ?? -1, f.firstIndex(of: "show_title") ?? -1)
-                    if [cols.iso, cols.week, cols.cat, cols.rank, cols.title].contains(where: { $0 < 0 }) { return [] }
+                if cols.isEmpty {
+                    cols = ["country_iso2", "week", "category", "weekly_rank", "show_title"].compactMap { f.firstIndex(of: $0) }
+                    if cols.count < 5 { return [:] }
                     continue
                 }
-                guard f.count > max(cols.iso, cols.week, cols.cat, cols.rank, cols.title),
-                      f[cols.iso] == region, f[cols.cat].hasPrefix(want) else { continue }
-                let w = f[cols.week]
-                if w > week { week = w; best = [:] }
-                if w == week, let r = Int(f[cols.rank]) { best[r] = f[cols.title] }
+                guard f.count > cols.max()!, f[cols[0]] == region, let rank = Int(f[cols[3]]) else { continue }
+                if f[cols[1]] < week { break }
+                if f[cols[1]] > week { week = f[cols[1]]; best = [:] }
+                best[f[cols[2]].hasPrefix("Films") ? "vod" : "series", default: [:]][rank] = f[cols[4]]
             }
-        } catch { return [] }
-        return best.keys.sorted().enumerated().map { i, r in
-            TMDBTitle(id: -(i + 1), title: best[r]!, original: best[r]!, year: 0, poster: "", rating: 0)
+        } catch { return [:] }
+        return best.mapValues { ranks in
+            ranks.sorted { $0.key < $1.key }.enumerated().map { i, r in
+                TMDBTitle(id: -(i + 1), title: r.value, original: r.value, year: 0, poster: "", rating: 0)
+            }
         }
     }
 
@@ -260,56 +273,69 @@ final class Trending: ObservableObject {
 
 /// Finds the provider's copy of each chart title: by TMDB id first, then by cleaned-up title and year.
 enum TitleMatch {
-    private static func strip(_ s: String, _ pattern: String) -> String {
-        s.replacingOccurrences(of: pattern, with: " ", options: .regularExpression)
+    private static func re(_ pattern: String) -> NSRegularExpression { try! NSRegularExpression(pattern: pattern) }
+    private static let prefixes = [
+        re(#"^\s*[\[(|]\s*[^\])|]{1,12}\s*[\])|]\s*[-:|]?\s*"#),
+        re(#"^\s*[A-Z0-9][A-Z0-9+]{1,5}(?:\s[A-Z0-9+]{2,5})?\s*[-|–]\s+"#),
+        re(#"^\s*[A-Z]{2}:\s+"#),
+    ]
+    private static let extras = [
+        re(#"[(\[]\s*(19|20)\d{2}\s*[)\]]"#),
+        re(#"\s[-–|]\s*(19|20)\d{2}\s*$"#),
+        re(#"\[[^\]]*\]"#),
+    ]
+    private static let tags = re(#"\b(4k|uhd|fhd|hd|sd|hevc|h265|x265|1080p|720p|2160p|multi|multisub|vostfr|subbed|dubbed|imax)\b"#)
+    private static let nonWord = re(#"[^a-z0-9]+"#)
+
+    private static func replace(_ s: inout String, _ re: NSRegularExpression, with: String) {
+        s = re.stringByReplacingMatches(in: s, range: NSRange(s.startIndex..., in: s), withTemplate: with)
     }
 
     /// "EN - Dune: Part Two (2024) [4K]" -> "dune part two"
     static func norm(_ raw: String) -> String {
         var s = raw
-        for _ in 0..<2 {
-            s = s.replacingOccurrences(of: #"^\s*[\[(|]\s*[^\])|]{1,12}\s*[\])|]\s*[-:|]?\s*"#, with: "", options: .regularExpression)
-            s = s.replacingOccurrences(of: #"^\s*[A-Z0-9][A-Z0-9+]{1,5}(?:\s[A-Z0-9+]{2,5})?\s*[-|–]\s+"#, with: "", options: .regularExpression)
-            s = s.replacingOccurrences(of: #"^\s*[A-Z]{2}:\s+"#, with: "", options: .regularExpression)
-        }
-        s = strip(s, #"[(\[]\s*(19|20)\d{2}\s*[)\]]"#)
-        s = strip(s, #"\s[-–|]\s*(19|20)\d{2}\s*$"#)
-        s = strip(s, #"\[[^\]]*\]"#)
+        for _ in 0..<2 { for p in prefixes { replace(&s, p, with: "") } }
+        for e in extras { replace(&s, e, with: " ") }
         s = s.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil).lowercased()
         s = s.replacingOccurrences(of: "&", with: " and ")
-        s = strip(s, #"\b(4k|uhd|fhd|hd|sd|hevc|h265|x265|1080p|720p|2160p|multi|multisub|vostfr|subbed|dubbed|imax)\b"#)
-        s = strip(s, #"[^a-z0-9]+"#).trimmingCharacters(in: .whitespaces)
+        replace(&s, tags, with: " ")
+        replace(&s, nonWord, with: " ")
+        s = s.trimmingCharacters(in: .whitespaces)
         if s.hasPrefix("the ") { s.removeFirst(4) }
         return s
     }
 
-    /// Chart titles the provider has, in chart order, at most `limit`. Each provider item is used once.
-    static func match<T>(_ chart: [TMDBTitle], _ items: [T], limit: Int,
-                         id: (T) -> String, tmdb: (T) -> String, name: (T) -> String, year: (T) -> Int,
-                         allowed: (T) -> Bool) -> [T] {
-        guard !chart.isEmpty, !items.isEmpty else { return [] }
-        var byTmdb: [String: [T]] = [:]
-        var byName: [String: [T]] = [:]
-        for x in items where allowed(x) {
-            let t = tmdb(x).trimmingCharacters(in: .whitespaces)
-            if !t.isEmpty && t != "0" { byTmdb[t, default: []].append(x) }
-            byName[norm(name(x)), default: []].append(x)
-        }
-        var used = Set<String>()
-        var out: [T] = []
-        for c in chart {
-            if out.count >= limit { break }
-            var cands = byTmdb[String(c.id)] ?? []
-            if cands.isEmpty {
-                let keys = Set([norm(c.title), norm(c.original)]).filter { !$0.isEmpty }
-                cands = keys.flatMap { byName[$0] ?? [] }.filter { c.year == 0 || year($0) == 0 || abs(year($0) - c.year) <= 1 }
-                // Prefer an exact year, so a remake doesn't stand in for the original.
-                cands = cands.filter { year($0) == c.year } + cands.filter { year($0) != c.year }
+    /// The provider's titles ready to look up; built once and shared by all the chart rows.
+    struct Index<T: VODTitle>: Sendable {
+        private var byTmdb: [String: [T]] = [:]
+        private var byName: [String: [T]] = [:]
+
+        init(_ items: [T], blocked: Set<String>) {
+            for x in items where !blocked.contains(x.categoryId) {
+                let t = x.tmdb.trimmingCharacters(in: .whitespaces)
+                if !t.isEmpty && t != "0" { byTmdb[t, default: []].append(x) }
+                byName[norm(x.name), default: []].append(x)
             }
-            guard let pick = cands.first(where: { !used.contains(id($0)) }) else { continue }
-            used.insert(id(pick))
-            out.append(pick)
         }
-        return out
+
+        /// Chart titles the provider has, in chart order, at most `limit`. Each provider item is used once.
+        func match(_ chart: [TMDBTitle], limit: Int) -> [T] {
+            var used = Set<String>()
+            var out: [T] = []
+            for c in chart {
+                if out.count >= limit { break }
+                var cands = byTmdb[String(c.id)] ?? []
+                if cands.isEmpty {
+                    let keys = Set([norm(c.title), norm(c.original)]).filter { !$0.isEmpty }
+                    cands = keys.flatMap { byName[$0] ?? [] }.filter { c.year == 0 || $0.year == 0 || abs($0.year - c.year) <= 1 }
+                    // Prefer an exact year, so a remake doesn't stand in for the original.
+                    cands = cands.filter { $0.year == c.year } + cands.filter { $0.year != c.year }
+                }
+                guard let pick = cands.first(where: { !used.contains($0.id) }) else { continue }
+                used.insert(pick.id)
+                out.append(pick)
+            }
+            return out
+        }
     }
 }

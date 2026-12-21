@@ -10,6 +10,8 @@ struct LiveGuideView: View {
     @StateObject private var multi = MultiViewModel()
 
     @State private var windowStart = LiveGuideView.roundedNow()
+    /// Moves on every half minute, so the now line, progress bars and "live" programme stay right.
+    @State private var now = Date()
     @State private var selected: Programme?
     @State private var cursor: String?
     @State private var toast: String?
@@ -77,6 +79,17 @@ struct LiveGuideView: View {
         .background {
             Button("") { resumeFullScreen() }.keyboardShortcut("f", modifiers: .command).opacity(0)
         }
+        .task {
+            // The guide moves on with the clock, unless you've moved it to another time.
+            var slot = Self.roundedNow()
+            now = Date()
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(30))
+                now = Date()
+                let next = Self.roundedNow()
+                if next != slot { if windowStart == slot { windowStart = next }; slot = next }
+            }
+        }
         .overlay { if store.loading { ProgressView("Loading channels…") } }
         .overlay {
             if let e = store.error {
@@ -133,7 +146,7 @@ struct LiveGuideView: View {
 
     @ViewBuilder private var details: some View {
         let ch = store.current
-        let prog = selected ?? ch.flatMap { store.nowNext[$0.id]?.first }
+        let prog = selected ?? store.upcoming(ch?.id).first
         VStack(alignment: .leading, spacing: 7) {
             if let ch {
                 HStack(spacing: 10) {
@@ -251,7 +264,9 @@ struct LiveGuideView: View {
                             ForEach(list) { ch in
                                 row(ch, ppSec: ppSec, width: gridWidth)
                                     .id(ch.id)
-                                    .task { store.loadEPG(ch); await store.loadSchedule(ch) }
+                                    .task(id: RowWindow(start: windowStart, span: span, epg: store.epgVersion)) {
+                                        await store.loadSchedule(ch, from: windowStart, to: windowStart + span)
+                                    }
                             }
                         }
                         .padding(.top, 4).padding(.bottom, 20)
@@ -334,8 +349,6 @@ struct LiveGuideView: View {
     }
 
     private func row(_ ch: Channel, ppSec: CGFloat, width: CGFloat) -> some View {
-        let windowEnd = windowStart + span
-        let progs = (store.schedules[ch.id] ?? []).filter { $0.end > windowStart && $0.start < windowEnd }
         let playing = ch.id == store.current?.id
         let isCursor = ch.id == cursor
         return HStack(spacing: 0) {
@@ -373,42 +386,18 @@ struct LiveGuideView: View {
                 Button("Watch full screen") { store.play(ch); goFullScreen() }
             }
 
-            ZStack(alignment: .leading) {
-                if progs.isEmpty {
-                    Text(store.schedules[ch.id] == nil ? "" : "No information")
-                        .font(.caption).foregroundStyle(Theme.textDim).padding(.leading, 10)
-                }
-                ForEach(progs) { p in
-                    let s = max(p.start, windowStart), e = min(p.end, windowEnd)
-                    let live = p.start <= Date() && p.end > Date()
-                    Button {
-                        selected = p
-                        cursor = ch.id
-                        if live { activate(ch) }
-                    } label: {
-                        GuideCell(programme: p, live: live, selected: selected == p,
-                                  width: max(CGFloat(e.timeIntervalSince(s)) * ppSec - 2, 2), height: rowHeight - 2)
-                            .overlay(alignment: .bottomLeading) {
-                                if live {
-                                    GeometryReader { g in
-                                        Rectangle().fill(Theme.cyan).frame(width: g.size.width * p.progress, height: 2)
-                                    }
-                                    .frame(height: 2)
-                                }
-                            }
-                    }
-                    .buttonStyle(.plain)
-                    .offset(x: CGFloat(s.timeIntervalSince(windowStart)) * ppSec + 1)
-                }
+            GuideProgrammes(schedule: store.schedule(ch.id), start: windowStart, span: span, now: now,
+                            width: width, height: rowHeight, selected: selected) { p, live in
+                selected = p
+                cursor = ch.id
+                if live { activate(ch) }
             }
-            .frame(width: width, height: rowHeight, alignment: .leading)
-            .clipped()
         }
         .overlay(RoundedRectangle(cornerRadius: 6).stroke(Theme.accent, lineWidth: isCursor && gridFocused && !playing ? 1.5 : 0))
     }
 
     private func nowLine(ppSec: CGFloat) -> some View {
-        let x = CGFloat(Date().timeIntervalSince(windowStart)) * ppSec
+        let x = CGFloat(now.timeIntervalSince(windowStart)) * ppSec
         return Group {
             if x > 0, x < CGFloat(span) * ppSec {
                 Rectangle().fill(Theme.cyan).frame(width: 2).shadow(color: Theme.cyan, radius: 4).offset(x: channelWidth + x)
@@ -448,6 +437,53 @@ struct LiveGuideView: View {
             store.play(c)
         }
         if store.fullScreen { withAnimation(.snappy) { store.fullScreen = false } }
+    }
+}
+
+/// Reloads a guide row when the window moves or the guide is updated.
+private struct RowWindow: Hashable { let start: Date, span: TimeInterval, epg: Int }
+
+/// A channel's programmes in the timeline. Its own view, so a schedule arriving redraws only this row.
+private struct GuideProgrammes: View {
+    @ObservedObject var schedule: GuideSchedule
+    let start: Date
+    let span: TimeInterval
+    let now: Date
+    let width: CGFloat
+    let height: CGFloat
+    let selected: Programme?
+    let onSelect: (Programme, _ live: Bool) -> Void
+
+    var body: some View {
+        let end = start + span
+        let ppSec = width / span
+        let progs = (schedule.programmes ?? []).filter { $0.end > start && $0.start < end }
+        ZStack(alignment: .leading) {
+            if progs.isEmpty {
+                Text(schedule.programmes == nil ? "" : "No information")
+                    .font(.caption).foregroundStyle(Theme.textDim).padding(.leading, 10)
+            }
+            ForEach(progs) { p in
+                let s = max(p.start, start), e = min(p.end, end)
+                let live = p.start <= now && p.end > now
+                Button { onSelect(p, live) } label: {
+                    GuideCell(programme: p, live: live, selected: selected == p,
+                              width: max(CGFloat(e.timeIntervalSince(s)) * ppSec - 2, 2), height: height - 2)
+                        .overlay(alignment: .bottomLeading) {
+                            if live {
+                                GeometryReader { g in
+                                    Rectangle().fill(Theme.cyan).frame(width: g.size.width * p.progress, height: 2)
+                                }
+                                .frame(height: 2)
+                            }
+                        }
+                }
+                .buttonStyle(.plain)
+                .offset(x: CGFloat(s.timeIntervalSince(start)) * ppSec + 1)
+            }
+        }
+        .frame(width: width, height: height, alignment: .leading)
+        .clipped()
     }
 }
 
@@ -574,7 +610,7 @@ struct LiveFullscreen: View {
     }
 
     private func listRow(_ ch: Channel, selected: Bool, playing: Bool) -> some View {
-        let p = store.nowNext[ch.id]?.first
+        let p = store.upcoming(ch.id).first
         return HStack(spacing: 12) {
             RemoteImage(url: ch.logo, maxPixel: 100)
                 .padding(4)
@@ -612,8 +648,8 @@ struct LiveFullscreen: View {
 
     private var bottomChrome: some View {
         let ch = store.current
-        let p: Programme? = ch.flatMap { store.nowNext[$0.id]?.first }
-        let next: Programme? = ch.flatMap { store.nowNext[$0.id]?.dropFirst().first }
+        let epg = store.upcoming(ch?.id)
+        let p = epg.first, next = epg.dropFirst().first
         return VStack(spacing: 0) {
             topStatus(ch)
             Spacer()

@@ -115,7 +115,7 @@ jobs:
           java-version: '17'
           cache: gradle   # fewer Maven Central downloads (avoids HTTP 429 rate limits)
 
-      - name: Build Fire Stick APK
+      - name: Test and build Fire Stick APK
         if: steps.has.outputs.yes == 'true'
         env:
           ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
@@ -126,7 +126,7 @@ jobs:
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew --no-daemon assembleRelease \
+          ./gradlew --no-daemon testReleaseUnitTest assembleRelease \
             -PversionCode=${{ github.run_number }} \
             -PversionName=${{ env.VERSION }} \
             -PupdateRepo=${{ env.UPDATE_REPO }}

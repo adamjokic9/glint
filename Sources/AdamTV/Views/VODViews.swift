@@ -79,7 +79,7 @@ struct TrendingRow<Item: Identifiable, Card: View>: View {
 }
 
 /// Trending rows on top of Movies or Series, then the "All" heading.
-struct TrendingRows<Item: Identifiable, Card: View>: View {
+struct TrendingRows<Item: VODTitle, Card: View>: View {
     let kindLabel: String
     let rows: [TrendingMatch<Item>]
     @ViewBuilder var card: (Item, Int) -> Card
@@ -97,42 +97,25 @@ struct TrendingRows<Item: Identifiable, Card: View>: View {
     }
 }
 
-struct TrendingMatch<Item>: Identifiable {
+struct TrendingMatch<Item: Sendable>: Identifiable, Sendable {
     let title: String
     let items: [Item]
     var id: String { title }
 }
 
-/// Matches every enabled chart for `kind` against the playlist, off the main thread.
-@MainActor
-func trendingMatches<T: Sendable>(_ kind: String, _ all: [T], blocked: Set<String>,
-                                  id: @escaping @Sendable (T) -> String, tmdb: @escaping @Sendable (T) -> String,
-                                  name: @escaping @Sendable (T) -> String, year: @escaping @Sendable (T) -> Int,
-                                  cat: @escaping @Sendable (T) -> String) async -> [TrendingMatch<T>] {
-    let s = AppSettings.shared
-    guard s.showTrending else { return [] }
-    let region = s.trendingRegion
-    let charts = Trending.enabledLists().map { (Trending.listTitle($0, region: region), Trending.shared.charts[kind + ":" + $0] ?? []) }
-    return await Task.detached(priority: .utility) {
-        charts.map { title, chart in
-            TrendingMatch(title: title, items: TitleMatch.match(chart, all, limit: 40, id: id, tmdb: tmdb, name: name, year: year) { !blocked.contains(cat($0)) })
-        }
-    }.value
-}
-
 /// Recomputes the Trending matches when the list, the chart or the hidden groups change.
 struct TrendingKey: Hashable {
-    let items: Int
+    let version: Int
     let charts: [String: [TMDBTitle]]
     let blocked: Set<String>
     let on: Bool
     let services: Set<String>
 }
 
-/// Title + search on top, group sidebar on the left, content on the right.
 /// Scroll anchor at the top of the Movies and Series grids.
 let browseTopId = "browse-top"
 
+/// Title + search on top, group sidebar on the left, content on the right.
 struct BrowseLayout<Content: View>: View {
     let title: String
     let kind: String            // "vod" or "series"
@@ -213,7 +196,7 @@ struct VODPlayer: View {
         ZStack {
             Color.black
             VideoSurface(player: player)
-            PlayerOverlay(player: player, isLive: false)
+            PlayerOverlay(player: player)
         }
         .ignoresSafeArea()
         .overlay(alignment: .topLeading) {
@@ -283,182 +266,125 @@ struct PlayRequest: Identifiable {
     var id: String { key }
 }
 
-// MARK: Movies
+// MARK: Movies and Series
 
-struct MoviesView: View {
-    let api: XtreamAPI
-    @EnvironmentObject var library: Library
+/// The poster the mouse is on. Watched only by the preview: when the whole screen watched it, every
+/// poster the mouse crossed redrew the grid.
+@MainActor
+final class PosterHover<Item>: ObservableObject {
+    @Published var item: Item?
+    @Published var inGrid = false
+}
+
+/// The preview above the grid: the poster under the mouse, else the top trending title.
+private struct BrowsePreview<Item: VODTitle>: View {
+    let kind: String
+    let fallback: Item?
+    /// False while a series page covers the grid, so no trailer plays behind it.
+    let enabled: Bool
+    @ObservedObject var hover: PosterHover<Item>
+
+    var body: some View {
+        PreviewHero(title: (hover.item ?? fallback).map {
+            PreviewTitle(kind: kind, id: $0.id, tmdb: $0.tmdb, name: $0.name, year: $0.year,
+                         meta: meta(year: $0.year, rating: $0.rating), poster: $0.image, plot: $0.plot)
+        }, active: enabled && hover.inGrid && hover.item != nil)
+    }
+}
+
+/// The Movies and Series screens: groups, search, trailer preview, Trending rows and the poster grid.
+struct VODBrowser<Item: VODTitle>: View {
+    let title: String
+    @ObservedObject var store: VODStore<Item>
+    let playlistUpdate: Int
+    @Binding var sort: String
+    var covered = false
+    var subtitle: (Item) -> String = { meta(year: $0.year, rating: $0.rating) }
+    let onOpen: (Item) -> Void
     @EnvironmentObject var settings: AppSettings
-    @State private var categories: [Category] = []
-    @State private var movies: [Movie] = []
-    @State private var category = ""
-    @State private var search = ""
-    @EnvironmentObject var playback: Playback
-    @State private var error: String?
     @ObservedObject private var trending = Trending.shared
-    @State private var trendingRows: [TrendingMatch<Movie>] = []
-    @State private var hovered: Movie?
-    @State private var inGrid = false
+    @State private var hover = PosterHover<Item>()
 
-    private var cacheKey: String { "vod-" + api.credentials.username + "-" + api.credentials.server }
-
-    private func card(_ m: Movie, rank: Int = 0) -> some View {
-        Button {
-            if ExternalPlayer.openIfPreferred(api.movieURL(m)) { return }
-            playback.request = PlayRequest(url: api.movieURL(m), item: HistoryItem(
-                kind: .movie, streamId: m.id, ext: m.container, title: m.name, subtitle: "Movie", image: m.poster))
-        } label: {
-            PosterCard(title: m.name, image: m.poster,
-                       subtitle: library.resumePosition("movie." + m.id) > 0 ? "Resume" : meta(year: m.year, rating: m.rating),
-                       rank: rank, onHover: { if $0 { hovered = m } })
+    private func card(_ item: Item, rank: Int = 0) -> some View {
+        Button { onOpen(item) } label: {
+            PosterCard(title: item.name, image: item.image, subtitle: subtitle(item), rank: rank,
+                       onHover: { if $0 { hover.item = item } })
         }
         .buttonStyle(.plain)
     }
 
     var body: some View {
-        let blocked = settings.blocked("vod", categories)
-        let filtered = movies.filter {
-            (category.isEmpty ? !blocked.contains($0.categoryId) : $0.categoryId == category) &&
-            (search.isEmpty || $0.name.localizedCaseInsensitiveContains(search))
-        }
-        let shown = (VODSort(rawValue: settings.vodSort) ?? .provider).apply(filtered,
-            name: \.name, added: \.added, year: \.year, rating: { Double($0.rating) ?? 0 })
-        BrowseLayout(title: "Movies", kind: "vod", categories: categories,
-                     counts: Dictionary(grouping: movies, by: \.categoryId).mapValues(\.count),
-                     total: movies.count, selected: $category, search: $search, sort: $settings.vodSort) {
-          VStack(spacing: 12) {
-            if settings.trailerPreviews && Trending.hasKey && !shown.isEmpty {
-                let m = hovered ?? trendingRows.first(where: { !$0.items.isEmpty })?.items.first ?? shown.first
-                PreviewHero(title: m.map { PreviewTitle(kind: "vod", id: $0.id, tmdb: $0.tmdb, name: $0.name, year: $0.year,
-                                                        meta: meta(year: $0.year, rating: $0.rating), poster: $0.poster) },
-                            active: inGrid && hovered != nil)
-            }
-            ScrollView {
-                Color.clear.frame(height: 0).id(browseTopId)
-                if category.isEmpty && search.isEmpty && settings.showTrending {
-                    TrendingRows(kindLabel: "movies", rows: trendingRows) { m, rank in card(m, rank: rank) }
+        let blocked = settings.blocked(store.kind, store.categories)
+        let filter = VODFilter(version: store.version, category: store.category, search: store.search, sort: sort, blocked: blocked)
+        BrowseLayout(title: title, kind: store.kind, categories: store.categories, counts: store.counts,
+                     total: store.items.count, selected: $store.category, search: $store.search, sort: $sort) {
+            VStack(spacing: 12) {
+                if settings.trailerPreviews && Trending.hasKey && !store.shown.isEmpty {
+                    BrowsePreview(kind: store.kind, fallback: store.trendingRows.first { !$0.items.isEmpty }?.items.first ?? store.shown.first,
+                                  enabled: !covered, hover: hover)
                 }
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 170), spacing: 20)], spacing: 24) {
-                    ForEach(shown) { m in card(m) }
+                ScrollView {
+                    Color.clear.frame(height: 0).id(browseTopId)
+                    if store.category.isEmpty && store.search.isEmpty && settings.showTrending {
+                        TrendingRows(kindLabel: title.lowercased(), rows: store.trendingRows) { item, rank in card(item, rank: rank) }
+                    }
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 170), spacing: 20)], spacing: 24) {
+                        ForEach(store.shown) { item in card(item) }
+                    }
+                    .padding(.horizontal, 8).padding(.vertical, 10)
                 }
-                .padding(.horizontal, 8).padding(.vertical, 10)
+                .onHover { hover.inGrid = $0 }
             }
-            .onHover { inGrid = $0 }
-          }
         }
-        .overlay { if movies.isEmpty && error == nil { ProgressView() } }
-        .overlay { if let error { Text(error).foregroundStyle(Theme.textDim) } }
-        .task(id: settings.lastPlaylistUpdate) { await load() }   // reloads after each playlist update
-        .task(id: settings.tmdbKey + settings.trendingRegion + String(settings.showTrending) + settings.trendingServices.sorted().joined()) { await trending.ensure("vod") }
-        .task(id: TrendingKey(items: movies.count, charts: trending.charts, blocked: blocked, on: settings.showTrending, services: settings.trendingServices)) {
-            trendingRows = await trendingMatches("vod", movies, blocked: blocked,
-                id: { $0.id }, tmdb: { $0.tmdb }, name: { $0.name }, year: { $0.year }, cat: { $0.categoryId })
+        .overlay {
+            if store.items.isEmpty {
+                if let error = store.error { Text(error).foregroundStyle(Theme.textDim) } else { ProgressView() }
+            }
         }
-    }
-
-    private func load() async {
-        if let c = await DiskCache.shared.read(cacheKey, as: CachedVOD.self) { categories = c.categories; movies = c.movies }
-        do {
-            async let c = api.vodCategories()
-            async let m = api.vodStreams()
-            let (cats, mov) = try await (c, m)
-            categories = cats; movies = mov
-            await DiskCache.shared.write(cacheKey, CachedVOD(categories: cats, movies: mov))
-        } catch { if movies.isEmpty { self.error = error.localizedDescription } }
+        .task(id: playlistUpdate) { await store.load(update: playlistUpdate) }
+        .task(id: filter) { await store.show(filter) }
+        .task(id: settings.tmdbKey + settings.trendingRegion + String(settings.showTrending) + settings.trendingServices.sorted().joined()) { await trending.ensure(store.kind) }
+        .task(id: TrendingKey(version: store.version, charts: trending.charts, blocked: blocked, on: settings.showTrending, services: settings.trendingServices)) {
+            await store.matchTrending(trending.charts, blocked: blocked)
+        }
     }
 }
 
-struct CachedVOD: Codable { let categories: [Category]; let movies: [Movie] }
-struct CachedSeries: Codable { let categories: [Category]; let series: [Series] }
+struct MoviesView: View {
+    let api: XtreamAPI
+    let store: VODStore<Movie>
+    let playlistUpdate: Int
+    @EnvironmentObject var library: Library
+    @EnvironmentObject var settings: AppSettings
+    @EnvironmentObject var playback: Playback
 
-// MARK: Series
+    var body: some View {
+        VODBrowser(title: "Movies", store: store, playlistUpdate: playlistUpdate, sort: $settings.vodSort,
+                   subtitle: { library.resumePosition("movie." + $0.id) > 0 ? "Resume" : meta(year: $0.year, rating: $0.rating) }) { m in
+            if ExternalPlayer.openIfPreferred(api.movieURL(m)) { return }
+            playback.request = PlayRequest(url: api.movieURL(m), item: HistoryItem(
+                kind: .movie, streamId: m.id, ext: m.container, title: m.name, subtitle: "Movie", image: m.poster))
+        }
+    }
+}
 
 struct SeriesView: View {
     let api: XtreamAPI
-    @EnvironmentObject var library: Library
+    let store: VODStore<Series>
+    let playlistUpdate: Int
     @EnvironmentObject var settings: AppSettings
-    @State private var categories: [Category] = []
-    @State private var items: [Series] = []
-    @State private var category = ""
-    @State private var search = ""
     @State private var open: Series?
-    @State private var error: String?
-    @ObservedObject private var trending = Trending.shared
-    @State private var trendingRows: [TrendingMatch<Series>] = []
-    @State private var hovered: Series?
-    @State private var inGrid = false
-
-    private var cacheKey: String { "series-" + api.credentials.username + "-" + api.credentials.server }
 
     var body: some View {
-        let blocked = settings.blocked("series", categories)
-        let filtered = items.filter {
-            (category.isEmpty ? !blocked.contains($0.categoryId) : $0.categoryId == category) &&
-            (search.isEmpty || $0.name.localizedCaseInsensitiveContains(search))
+        ZStack {
+            // Stays underneath while a series is open, so Back returns to the same place in the list.
+            VODBrowser(title: "Series", store: store, playlistUpdate: playlistUpdate, sort: $settings.seriesSort,
+                       covered: open != nil) { open = $0 }
+                .opacity(open == nil ? 1 : 0)
+                .allowsHitTesting(open == nil)
+                .accessibilityHidden(open != nil)
+            if let s = open { SeriesDetail(api: api, series: s) { open = nil } }
         }
-        let shown = (VODSort(rawValue: settings.seriesSort) ?? .provider).apply(filtered,
-            name: \.name, added: \.added, year: \.year, rating: { Double($0.rating) ?? 0 })
-        Group {
-            if let s = open {
-                SeriesDetail(api: api, series: s) { open = nil }
-            } else {
-                BrowseLayout(title: "Series", kind: "series", categories: categories,
-                             counts: Dictionary(grouping: items, by: \.categoryId).mapValues(\.count),
-                             total: items.count, selected: $category, search: $search, sort: $settings.seriesSort) {
-                  VStack(spacing: 12) {
-                    if settings.trailerPreviews && Trending.hasKey && !shown.isEmpty {
-                        let s = hovered ?? trendingRows.first(where: { !$0.items.isEmpty })?.items.first ?? shown.first
-                        PreviewHero(title: s.map { PreviewTitle(kind: "series", id: $0.id, tmdb: $0.tmdb, name: $0.name, year: $0.year,
-                                                                meta: meta(year: $0.year, rating: $0.rating), poster: $0.cover, plot: $0.plot) },
-                                    active: inGrid && hovered != nil)
-                    }
-                    ScrollView {
-                        Color.clear.frame(height: 0).id(browseTopId)
-                        if category.isEmpty && search.isEmpty && settings.showTrending {
-                            TrendingRows(kindLabel: "series", rows: trendingRows) { s, rank in
-                                Button { open = s } label: {
-                                    PosterCard(title: s.name, image: s.cover, subtitle: meta(year: s.year, rating: s.rating), rank: rank,
-                                               onHover: { if $0 { hovered = s } })
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 170), spacing: 20)], spacing: 24) {
-                            ForEach(shown) { s in
-                                Button { open = s } label: {
-                                    PosterCard(title: s.name, image: s.cover, subtitle: meta(year: s.year, rating: s.rating),
-                                               onHover: { if $0 { hovered = s } })
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                        .padding(.horizontal, 8).padding(.vertical, 10)
-                    }
-                    .onHover { inGrid = $0 }
-                  }
-                }
-                .overlay { if items.isEmpty && error == nil { ProgressView() } }
-                .overlay { if let error { Text(error).foregroundStyle(Theme.textDim) } }
-            }
-        }
-        .task(id: settings.lastPlaylistUpdate) { await load() }   // reloads after each playlist update
-        .task(id: settings.tmdbKey + settings.trendingRegion + String(settings.showTrending) + settings.trendingServices.sorted().joined()) { await trending.ensure("series") }
-        .task(id: TrendingKey(items: items.count, charts: trending.charts, blocked: blocked, on: settings.showTrending, services: settings.trendingServices)) {
-            trendingRows = await trendingMatches("series", items, blocked: blocked,
-                id: { $0.id }, tmdb: { $0.tmdb }, name: { $0.name }, year: { $0.year }, cat: { $0.categoryId })
-        }
-    }
-
-    private func load() async {
-        guard items.isEmpty else { return }
-        if let c = await DiskCache.shared.read(cacheKey, as: CachedSeries.self) { categories = c.categories; items = c.series }
-        do {
-            async let c = api.seriesCategories()
-            async let s = api.series()
-            let (cats, ser) = try await (c, s)
-            categories = cats; items = ser
-            await DiskCache.shared.write(cacheKey, CachedSeries(categories: cats, series: ser))
-        } catch { if items.isEmpty { self.error = error.localizedDescription } }
     }
 }
 

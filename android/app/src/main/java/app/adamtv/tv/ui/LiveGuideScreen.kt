@@ -88,6 +88,15 @@ fun LiveGuide(
     var search by rememberSaveable(pick) { mutableStateOf("") }
     var unlock by remember { mutableStateOf<Category?>(null) }
     var windowStart by remember { mutableLongStateOf(System.currentTimeMillis() / HALF_HOUR * HALF_HOUR) }
+    // The guide moves on with the clock, unless you've moved it to another time.
+    LaunchedEffect(Unit) {
+        var shown = windowStart
+        while (true) {
+            delay(30_000)
+            val slot = System.currentTimeMillis() / HALF_HOUR * HALF_HOUR
+            if (slot != shown) { if (windowStart == shown) windowStart = slot; shown = slot }
+        }
+    }
     // Read only inside Details: every D-pad press changes it, and reading it here redrew the whole
     // guide (every visible row) on each press, which is what made fast scrolling stutter.
     val details = remember { mutableStateOf<Pair<Channel, Programme?>?>(null) }
@@ -295,7 +304,7 @@ private fun PreviewStatus() {
 private fun Details(store: LiveStore, selState: androidx.compose.runtime.State<Pair<Channel, Programme?>?>, h24: Boolean, modifier: Modifier, onWatch: () -> Unit) {
     val sel = selState.value
     val ch = sel?.first ?: store.current.value
-    val p = sel?.second ?: ch?.let { c -> (store.schedule(c.id) ?: store.nowNext[c.id])?.firstOrNull { it.isNow() } }
+    val p = sel?.second ?: ch?.let { c -> (store.schedule(c.id) ?: nowNext(store, c.id)).firstOrNull { it.isNow() } }
     Column(modifier.card(radius = 14.dp).padding(12.dp)) {
         if (ch == null) { Centered("Move through the guide to see what's on"); return@Column }
         Row(verticalAlignment = Alignment.CenterVertically) {

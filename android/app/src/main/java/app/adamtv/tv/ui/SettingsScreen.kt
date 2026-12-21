@@ -388,7 +388,7 @@ private fun GuidePane(live: LiveStore) = Pane {
     item {
         ChoiceRow("Guide time shift", (-12..12).map { "$it" to (if (it == 0) "None" else "%+d hours".format(it)) },
             Prefs.epgShiftHours.toInt().toString(), "Fixes guides that are a few hours off") {
-            Prefs.epgShiftHours = it.toFloat(); live.resetEpg()
+            Prefs.epgShiftHours = it.toFloat(); live.refreshEpg()
         }
     }
     item {

@@ -17,8 +17,13 @@ final class LiveStore: ObservableObject {
     private var gameWatch: Task<Void, Never>?
     @Published var current: Channel?
     @Published var nowNext: [String: [Programme]] = [:]
-    /// Full schedules shown in the TV guide, kept here so a guide update refreshes them in place.
-    @Published var schedules: [String: [Programme]] = [:]
+    /// Programmes per guide row. Each row watches only its own, so a schedule arriving redraws that
+    /// row alone, not the whole guide.
+    private var schedules: [String: GuideSchedule] = [:]
+    /// Goes up when guide data should be fetched again; the rows on screen reload on it.
+    @Published private(set) var epgVersion = 0
+    /// Goes up with each playlist update, so Movies and Series fetch their lists again too.
+    @Published private(set) var playlistUpdate = 0
     @Published var playlistUpdating = false
     /// Live video fills the whole screen (menu, groups and list hidden; window in macOS full screen).
     @Published var fullScreen = false
@@ -54,9 +59,10 @@ final class LiveStore: ObservableObject {
            let q = try? JSONDecoder().decode([String: StreamStats].self, from: data) { quality = q }
         // Remember what each channel actually delivers once playback settles.
         player.$stats
+            .removeDuplicates { $0.height == $1.height && $0.fps.rounded() == $1.fps.rounded() && $0.videoCodec == $1.videoCodec }
             .debounce(for: .seconds(4), scheduler: RunLoop.main)
             .sink { [weak self] st in
-                guard let self, st.hasVideo, let ch = self.current else { return }
+                guard let self, st.hasVideo, let ch = self.current, self.quality[ch.id]?.short != st.short else { return }
                 self.quality[ch.id] = st
                 if let data = try? JSONEncoder().encode(self.quality) {
                     UserDefaults.standard.set(data, forKey: "quality")
@@ -81,9 +87,13 @@ final class LiveStore: ObservableObject {
                 async let cats = api.liveCategories()
                 async let chans = api.liveStreams()
                 let (c, s) = try await (cats, chans)
-                categories = c
-                channels = s
-                await DiskCache.shared.write(cacheKey, CachedLive(categories: c, channels: s))
+                // Usually nothing changed since the last start: then don't redraw the guide or write the file again.
+                let (oldCats, old) = (categories, channels)
+                if await Task.detached(operation: { oldCats != c || old != s }).value {
+                    categories = c
+                    channels = s
+                    await DiskCache.shared.write(cacheKey, CachedLive(categories: c, channels: s))
+                }
                 AppSettings.shared.lastPlaylistUpdate = Date()
                 error = nil
             } catch {
@@ -126,11 +136,29 @@ final class LiveStore: ObservableObject {
     }
     private var visibleCache: (key: VisibleKey, list: [Channel])?
     private var countsCache: (version: Int, counts: [String: Int])?
+    private var namesCache: (version: Int, names: [String])?
+    private var byIdCache: (version: Int, channels: [String: Channel])?
+
+    /// A channel by id, without searching the whole playlist.
+    func channel(_ id: String) -> Channel? {
+        if let c = byIdCache, c.version == channelsVersion { return c.channels[id] }
+        let map = Dictionary(channels.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        byIdCache = (channelsVersion, map)
+        return map[id]
+    }
+
+    /// Every channel's name without spaces and punctuation, in `channels` order; made on the first search.
+    private var compactNames: [String] {
+        if let c = namesCache, c.version == channelsVersion { return c.names }
+        let names = channels.map { Self.compact($0.name) }
+        namesCache = (channelsVersion, names)
+        return names
+    }
 
     /// Channels per group, for the sidebar.
     var categoryCounts: [String: Int] {
         if let c = countsCache, c.version == channelsVersion { return c.counts }
-        let counts = Dictionary(grouping: channels, by: \.categoryId).mapValues(\.count)
+        let counts = channels.reduce(into: [String: Int]()) { $0[$1.categoryId, default: 0] += 1 }
         countsCache = (channelsVersion, counts)
         return counts
     }
@@ -147,17 +175,19 @@ final class LiveStore: ObservableObject {
     }
 
     private func buildVisible(favorites: Set<String>, blocked: Set<String>) -> [Channel] {
-        var list: [Channel]
-        switch selectedCategory {
-        case Self.allId: list = blocked.isEmpty ? channels : channels.filter { !blocked.contains($0.categoryId) }
-        case Self.favId: list = channels.filter { favorites.contains($0.id) }
-        default: list = channels.filter { $0.categoryId == selectedCategory }
-        }
+        var source = channels
         let q = search.trimmingCharacters(in: .whitespaces)
         if !q.isEmpty {
             // Also match with spaces and punctuation ignored, so "ESPN2" finds "ESPN 2".
             let cq = Self.compact(q)
-            list = list.filter { $0.name.localizedCaseInsensitiveContains(q) || (!cq.isEmpty && Self.compact($0.name).contains(cq)) }
+            source = zip(channels, compactNames)
+                .filter { ch, name in (!cq.isEmpty && name.contains(cq)) || ch.name.localizedCaseInsensitiveContains(q) }.map(\.0)
+        }
+        var list: [Channel]
+        switch selectedCategory {
+        case Self.allId: list = blocked.isEmpty ? source : source.filter { !blocked.contains($0.categoryId) }
+        case Self.favId: list = source.filter { favorites.contains($0.id) }
+        default: list = source.filter { $0.categoryId == selectedCategory }
         }
         switch AppSettings.shared.channelSort {
         case "name": list.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
@@ -177,7 +207,7 @@ final class LiveStore: ObservableObject {
         if ExternalPlayer.openIfPreferred(api.liveURL(ch)) { return }
         previous = current
         current = ch
-        player.load(api.liveURL(ch))
+        player.load(api.liveURL(ch), live: true)
         loadEPG(ch)
     }
 
@@ -218,7 +248,7 @@ final class LiveStore: ObservableObject {
 
     func attachViewer() {
         viewers += 1
-        if suspended, let ch = current { suspended = false; player.load(api.liveURL(ch)) }
+        if suspended, let ch = current { suspended = false; player.load(api.liveURL(ch), live: true) }
     }
 
     func detachViewer() {
@@ -235,78 +265,104 @@ final class LiveStore: ObservableObject {
         guard !playlistUpdating else { return }
         playlistUpdating = true
         await load(force: true)
+        playlistUpdate += 1
         playlistUpdating = false
     }
 
-    /// Re-reads guide data (after a time-shift change, for example).
-    func resetEPG() { Task { await refreshEPG() } }
-
-    /// Downloads fresh guide data for every channel already shown, replacing it in place
-    /// so lists and the guide never go blank while it updates.
+    /// Fetches guide data again (automatic update, Settings button, time-shift change). The rows on screen
+    /// reload now, keeping what they show until the new data arrives; the rest when they're next shown.
+    /// (Every row ever scrolled past used to be downloaded again, often thousands.)
     func refreshEPG() async {
         guard !epgUpdating else { return }
         epgUpdating = true
         defer { epgUpdating = false }
-        let byId = Dictionary(channels.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        var short = Set(nowNext.keys)
-        if let c = current { short.insert(c.id) }
-        let full = Set(schedules.keys)
-        let jobs: [(String, Bool)] = short.map { ($0, false) } + full.map { ($0, true) }
-        var i = 0
-        while i < jobs.count {
-            let batch = jobs[i..<min(i + 6, jobs.count)]
-            await withTaskGroup(of: (String, Bool, [Programme]?).self) { group in
-                for (id, isFull) in batch {
-                    guard let ch = byId[id] else { continue }
-                    group.addTask { [api] in
-                        if isFull {
-                            if let f = try? await api.fullEPG(ch.id), !f.isEmpty { return (id, true, f) }
-                            return (id, true, try? await api.shortEPG(ch.id, limit: 20))
-                        }
-                        return (id, false, try? await api.shortEPG(ch.id, limit: 4))
-                    }
-                }
-                for await (id, isFull, list) in group {
-                    guard let list else { continue }   // keep the old data if the server didn't answer
-                    if isFull { schedules[id] = list } else { nowNext[id] = list }
-                }
-            }
-            i += 6
-        }
+        schedules.values.forEach { $0.stale = true }
+        staleEPG = Set(nowNext.keys)
+        epgVersion += 1
+        if let ch = current { await fetchEPG(ch) }
         AppSettings.shared.lastEPGUpdate = Date()
     }
 
+    /// Channels whose now/next should be fetched again next time it's shown.
+    private var staleEPG: Set<String> = []
     private var scheduleInFlight: Set<String> = []
 
-    /// Full schedule for a guide row. Waits a moment first: rows that scroll past quickly are
-    /// cancelled before they send anything, so fast scrolling doesn't fire dozens of downloads.
-    func loadSchedule(_ ch: Channel) async {
-        guard schedules[ch.id] == nil, !scheduleInFlight.contains(ch.id) else { return }
+    func schedule(_ id: String) -> GuideSchedule {
+        if let s = schedules[id] { return s }
+        let s = GuideSchedule()
+        schedules[id] = s
+        return s
+    }
+
+    /// Loads what a guide row needs to show `from`..`to`. Waits a moment first: rows that scroll past
+    /// quickly are cancelled before they send anything, so fast scrolling doesn't fire dozens of downloads.
+    /// The next 12 programmes (a few KB) usually cover the window; the full schedule (often a week, 50 to
+    /// 200 KB) is only fetched when they don't.
+    func loadSchedule(_ ch: Channel, from: Date, to: Date) async {
+        let row = schedule(ch.id)
+        guard row.needs(from, to) else { return }
         try? await Task.sleep(for: .milliseconds(250))
-        guard !Task.isCancelled, schedules[ch.id] == nil, !scheduleInFlight.contains(ch.id) else { return }
+        guard !Task.isCancelled, !scheduleInFlight.contains(ch.id), row.needs(from, to) else { return }
         scheduleInFlight.insert(ch.id)
         defer { scheduleInFlight.remove(ch.id) }
-        let list = await guide(for: ch)
-        // A row that scrolled away mid-download gets a cancelled (empty) answer: don't keep that,
-        // or the row would stay blank until the next guide update.
+        let version = epgVersion
+        var list: [Programme]?
+        var full = false
+        if row.stale || (row.programmes ?? []).isEmpty, from >= Date().addingTimeInterval(-3600) {
+            list = try? await api.shortEPG(ch.id, limit: 12)
+        }
+        if !GuideSchedule.covers(list ?? [], from, to), !Task.isCancelled, let all = try? await api.fullEPG(ch.id) {
+            full = true
+            if !all.isEmpty { list = all }
+        }
+        // A row that scrolled away mid-download, or a server that didn't answer: keep what's there and
+        // try again next time the row is shown.
         guard !Task.isCancelled else { return }
-        schedules[ch.id] = list
+        if list != nil || full {
+            row.stale = version != epgVersion
+            row.full = full
+            row.programmes = list ?? []
+        } else if row.programmes == nil { row.programmes = [] }
     }
 
     func loadEPG(_ ch: Channel) {
-        if let cached = nowNext[ch.id], let first = cached.first, first.end > Date() { return }
-        guard !epgInFlight.contains(ch.id) else { return }
-        epgInFlight.insert(ch.id)
-        Task {
-            let list = (try? await api.shortEPG(ch.id, limit: 4)) ?? []
-            nowNext[ch.id] = list
-            epgInFlight.remove(ch.id)
-        }
+        if !staleEPG.contains(ch.id), let last = nowNext[ch.id]?.first, last.end > Date() { return }
+        Task { await fetchEPG(ch) }
     }
 
-    func guide(for ch: Channel) async -> [Programme] {
-        if let full = try? await api.fullEPG(ch.id), !full.isEmpty { return full }
-        return (try? await api.shortEPG(ch.id, limit: 20)) ?? []
+    private func fetchEPG(_ ch: Channel) async {
+        guard epgInFlight.insert(ch.id).inserted else { return }
+        defer { epgInFlight.remove(ch.id) }
+        guard let list = try? await api.shortEPG(ch.id, limit: 4) else { return }
+        nowNext[ch.id] = list
+        staleEPG.remove(ch.id)
+    }
+
+    /// What's on now and after, without programmes that have ended since the guide was fetched.
+    func upcoming(_ id: String?) -> [Programme] {
+        guard let id, let list = nowNext[id] else { return [] }
+        let now = Date()
+        return list.filter { $0.end > now }
+    }
+}
+
+/// One guide row's programmes (nil = not loaded yet).
+@MainActor
+final class GuideSchedule: ObservableObject {
+    @Published fileprivate(set) var programmes: [Programme]?
+    /// The provider's whole schedule is in, so there's nothing more to ask for.
+    fileprivate var full = false
+    fileprivate var stale = false
+
+    fileprivate func needs(_ from: Date, _ to: Date) -> Bool {
+        guard let programmes, !stale else { return true }
+        return !full && !Self.covers(programmes, from, to)
+    }
+
+    /// True when `list` has programmes from `from` (or now, whichever is later) through `to`.
+    static func covers(_ list: [Programme], _ from: Date, _ to: Date) -> Bool {
+        guard let first = list.first, let last = list.last else { return false }
+        return first.start <= max(from, Date()) && last.end >= to
     }
 }
 

@@ -152,8 +152,8 @@ struct HomeView: View {
     }
 
     private func channelCard(_ item: HistoryItem) -> some View {
-        let ch = live.channels.first { $0.id == item.streamId }
-        let prog = ch.flatMap { live.nowNext[$0.id]?.first }
+        let ch = live.channel(item.streamId)
+        let prog = live.upcoming(item.streamId).first
         return HStack(spacing: 12) {
             RemoteImage(url: item.image, maxPixel: 120)
                 .padding(5)

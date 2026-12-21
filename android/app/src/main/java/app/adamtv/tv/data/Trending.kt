@@ -181,36 +181,46 @@ object Trending {
         byId.values.sortedByDescending { score[it.id] ?: 0.0 }
     }
 
+    /** The last Netflix file read: region, when, and its titles by kind. */
+    private var netflix: Triple<String, Long, Map<String, List<TmdbTitle>>>? = null
+
     /**
      * Netflix's official weekly Top 10 for the country (tudum/top10 data file, updated Tuesdays), in rank
      * order. The titles have no TMDB id, so they match the playlist by name. Empty if it can't be read.
+     * The file is tens of MB (every country and week), so films and TV are taken from one download, and
+     * reading stops once the country's newest week is complete.
      */
-    private suspend fun netflixTop10(kind: String, region: String): List<TmdbTitle> = withContext(Dispatchers.IO) {
-        val want = if (kind == "vod") "Films" else "TV"
-        val best = HashMap<Int, String>()   // rank -> title, for the newest week seen
+    private suspend fun netflixTop10(kind: String, region: String): List<TmdbTitle> {
+        netflix?.let { (r, at, lists) -> if (r == region && System.currentTimeMillis() - at < DAY / 2) return lists[kind].orEmpty() }
+        val lists = withContext(Dispatchers.IO) {
+            try {
+                val req = Request.Builder().url("https://www.netflix.com/tudum/top10/data/all-weeks-countries.tsv").build()
+                XtreamApi.http.newCall(req).execute().use { resp -> if (resp.isSuccessful) resp.body?.source()?.let { readTop10(it, region) } else null }
+            } catch (_: Exception) { null }
+        } ?: return emptyList()
+        netflix = Triple(region, System.currentTimeMillis(), lists)
+        return lists[kind].orEmpty()
+    }
+
+    /** The country's rows sit together, newest week first. */
+    internal fun readTop10(src: okio.BufferedSource, region: String): Map<String, List<TmdbTitle>>? {
+        val head = src.readUtf8Line()?.split('\t') ?: return null
+        val cols = listOf("country_iso2", "week", "category", "weekly_rank", "show_title").map { head.indexOf(it) }
+        if (cols.any { it < 0 }) return null
+        val (cIso, cWeek, cCat, cRank, cTitle) = cols
+        val best = mapOf("vod" to sortedMapOf<Int, String>(), "series" to sortedMapOf())   // rank -> title
         var week = ""
-        try {
-            val req = Request.Builder().url("https://www.netflix.com/tudum/top10/data/all-weeks-countries.tsv").build()
-            XtreamApi.http.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@withContext emptyList()
-                val src = resp.body?.source() ?: return@withContext emptyList()
-                val head = src.readUtf8Line()?.split('\t') ?: return@withContext emptyList()
-                val cIso = head.indexOf("country_iso2"); val cWeek = head.indexOf("week"); val cCat = head.indexOf("category")
-                val cRank = head.indexOf("weekly_rank"); val cTitle = head.indexOf("show_title")
-                if (listOf(cIso, cWeek, cCat, cRank, cTitle).any { it < 0 }) return@withContext emptyList()
-                while (true) {
-                    val line = src.readUtf8Line() ?: break
-                    if (!line.contains("\t$region\t") && !line.startsWith("$region\t")) continue   // cheap skip of other countries
-                    val f = line.split('\t')
-                    if (f.size <= maxOf(cIso, cWeek, cCat, cRank, cTitle)) continue
-                    if (f[cIso] != region || !f[cCat].startsWith(want)) continue
-                    val w = f[cWeek]
-                    if (w > week) { week = w; best.clear() }
-                    if (w == week) f[cRank].toIntOrNull()?.let { best[it] = f[cTitle] }
-                }
-            }
-        } catch (_: Exception) { return@withContext emptyList() }
-        best.toSortedMap().values.mapIndexed { i, t -> TmdbTitle(-(i + 1), t, t, 0, "", 0.0) }
+        while (true) {
+            val line = src.readUtf8Line() ?: break
+            if (!line.contains("\t$region\t") && !line.startsWith("$region\t")) continue   // cheap skip of other countries
+            val f = line.split('\t')
+            if (f.size <= cols.max() || f[cIso] != region) continue
+            if (f[cWeek] < week) break
+            if (f[cWeek] > week) { week = f[cWeek]; best.values.forEach { it.clear() } }
+            val rank = f[cRank].toIntOrNull() ?: continue
+            when { f[cCat].startsWith("Films") -> best["vod"]; f[cCat].startsWith("TV") -> best["series"]; else -> null }?.put(rank, f[cTitle])
+        }
+        return best.mapValues { (_, ranks) -> ranks.values.mapIndexed { i, x -> TmdbTitle(-(i + 1), x, x, 0, "", 0.0) } }
     }
 
     private fun fetchPage(path: String, page: Int, key: String): JsonArray? {
@@ -261,35 +271,40 @@ object TitleMatch {
         return s
     }
 
-    /** Chart titles the provider has, in chart order, at most [limit]. Each provider item is used once. */
-    fun <T> match(
-        chart: List<TmdbTitle>, items: List<T>, limit: Int,
-        id: (T) -> String, tmdb: (T) -> String, name: (T) -> String, year: (T) -> Int, allowed: (T) -> Boolean,
-    ): List<T> {
-        if (chart.isEmpty() || items.isEmpty()) return emptyList()
-        val byTmdb = HashMap<String, MutableList<T>>()
-        val byName = HashMap<String, MutableList<T>>()
-        for (x in items) {
-            if (!allowed(x)) continue
-            val t = tmdb(x).trim()
-            if (t.isNotEmpty() && t != "0") byTmdb.getOrPut(t) { ArrayList(2) }.add(x)
-            byName.getOrPut(norm(name(x))) { ArrayList(2) }.add(x)
-        }
-        val used = HashSet<String>()
-        val out = ArrayList<T>()
-        for (c in chart) {
-            if (out.size >= limit) break
-            var cands: List<T> = byTmdb[c.id.toString()].orEmpty()
-            if (cands.isEmpty()) {
-                val keys = setOf(norm(c.title), norm(c.original)).filter { it.isNotEmpty() }
-                cands = keys.flatMap { byName[it].orEmpty() }.filter { c.year == 0 || year(it) == 0 || abs(year(it) - c.year) <= 1 }
-                // Prefer an exact year, so a remake doesn't stand in for the original.
-                cands = cands.sortedBy { if (year(it) == c.year) 0 else 1 }
+    /**
+     * The provider's titles ready to look up. Cleaning up every name takes a second or more for a big
+     * list on a Fire Stick, so it's done once per list and shared by all the chart rows.
+     */
+    class Index<T : VodTitle>(items: List<T>, blocked: Set<String>) {
+        private val byTmdb = HashMap<String, MutableList<T>>()
+        private val byName = HashMap<String, MutableList<T>>()
+        init {
+            for (x in items) {
+                if (x.categoryId in blocked) continue
+                val t = x.tmdb.trim()
+                if (t.isNotEmpty() && t != "0") byTmdb.getOrPut(t) { ArrayList(2) }.add(x)
+                byName.getOrPut(norm(x.name)) { ArrayList(2) }.add(x)
             }
-            val pick = cands.firstOrNull { id(it) !in used } ?: continue
-            used += id(pick)
-            out += pick
         }
-        return out
+
+        /** Chart titles the provider has, in chart order, at most [limit]. Each provider item is used once. */
+        fun match(chart: List<TmdbTitle>, limit: Int): List<T> {
+            val used = HashSet<String>()
+            val out = ArrayList<T>()
+            for (c in chart) {
+                if (out.size >= limit) break
+                var cands: List<T> = byTmdb[c.id.toString()].orEmpty()
+                if (cands.isEmpty()) {
+                    val keys = setOf(norm(c.title), norm(c.original)).filter { it.isNotEmpty() }
+                    // Prefer an exact year, so a remake doesn't stand in for the original.
+                    cands = keys.flatMap { byName[it].orEmpty() }.filter { c.year == 0 || it.year == 0 || abs(it.year - c.year) <= 1 }
+                        .sortedBy { if (it.year == c.year) 0 else 1 }
+                }
+                val pick = cands.firstOrNull { it.id !in used } ?: continue
+                used += pick.id
+                out += pick
+            }
+            return out
+        }
     }
 }

@@ -1,15 +1,9 @@
 import SwiftUI
 import AppKit
 
-/// On-screen controls drawn over the video. They fade out after a few seconds without the mouse moving.
+/// On-screen controls for movies and episodes, drawn over the video. They fade out after a few seconds without the mouse moving.
 struct PlayerOverlay: View {
     @ObservedObject var player: MPVPlayer
-    let isLive: Bool
-    var channel: Channel? = nil
-    var programme: Programme? = nil
-    var onExpand: (() -> Void)? = nil
-    /// Live TV handles full screen itself (video fills the whole screen); otherwise the window goes full screen.
-    var onFullScreen: (() -> Void)? = nil
 
     @State private var visible = true
     @State private var hideTask: Task<Void, Never>?
@@ -18,8 +12,8 @@ struct PlayerOverlay: View {
     var body: some View {
         ZStack {
             Color.clear.contentShape(Rectangle())
-                .onTapGesture(count: 2) { toggleFullScreen() }
-                .onTapGesture { if !isLive { player.togglePause() }; poke() }
+                .onTapGesture(count: 2) { AppWindow.toggleFullScreen() }
+                .onTapGesture { player.togglePause(); poke() }
 
             if player.buffering && player.error == nil {
                 ProgressView().controlSize(.large).tint(.white)
@@ -48,14 +42,6 @@ struct PlayerOverlay: View {
 
     private var topBar: some View {
         HStack {
-            if isLive {
-                HStack(spacing: 6) {
-                    Circle().fill(.white).frame(width: 7, height: 7)
-                    Text("LIVE").font(.system(size: 12, weight: .heavy))
-                }
-                .padding(.horizontal, 10).padding(.vertical, 6)
-                .background(Color(red: 0.9, green: 0.28, blue: 0.3), in: RoundedRectangle(cornerRadius: 8))
-            }
             Spacer()
             if player.stats.hasVideo {
                 Text(player.stats.detail)
@@ -71,24 +57,7 @@ struct PlayerOverlay: View {
 
     private var bottom: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if let channel {
-                HStack(spacing: 14) {
-                    RemoteImage(url: channel.logo, maxPixel: 120)
-                        .padding(5)
-                        .frame(width: 58, height: 44)
-                        .background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text([channel.num == "0" ? "" : channel.num, channel.name].filter { !$0.isEmpty }.joined(separator: " · "))
-                            .font(.system(size: 13, weight: .medium)).foregroundStyle(.white.opacity(0.7))
-                        Text(programme?.title ?? channel.name)
-                            .font(.system(size: 24, weight: .heavy)).lineLimit(1)
-                    }
-                }
-            }
-
-            if isLive {
-                if let programme { GradientBar(value: programme.progress, height: 4) }
-            } else if player.duration > 0 {
+            if player.duration > 0 {
                 HStack(spacing: 10) {
                     Text(Self.fmt(scrubbing ?? player.position)).monospacedDigit()
                     Slider(value: Binding(
@@ -104,14 +73,13 @@ struct PlayerOverlay: View {
             }
 
             HStack(spacing: 18) {
-                if !isLive { button("gobackward") { player.seek(by: -Double(AppSettings.shared.seekBack)) } }
+                button("gobackward") { player.seek(by: -Double(AppSettings.shared.seekBack)) }
                 button(player.paused ? "play.fill" : "pause.fill") { player.togglePause() }
-                if !isLive { button("goforward") { player.seek(by: Double(AppSettings.shared.seekForward)) } }
+                button("goforward") { player.seek(by: Double(AppSettings.shared.seekForward)) }
                 Spacer()
                 Image(systemName: player.volume == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill").font(.caption)
                 Slider(value: $player.volume, in: 0...130).frame(width: 100).tint(.white)
-                if let onExpand { button("rectangle.expand.vertical") { onExpand() } }
-                button("arrow.up.left.and.arrow.down.right") { toggleFullScreen() }
+                button("arrow.up.left.and.arrow.down.right") { AppWindow.toggleFullScreen() }
             }
         }
         .foregroundStyle(.white)
@@ -134,10 +102,6 @@ struct PlayerOverlay: View {
             try? await Task.sleep(for: .seconds(3))
             if !Task.isCancelled { visible = false }
         }
-    }
-
-    private func toggleFullScreen() {
-        if let onFullScreen { onFullScreen() } else { AppWindow.toggleFullScreen() }
     }
 
     static func fmt(_ t: Double) -> String {

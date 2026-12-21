@@ -22,31 +22,47 @@ data class Channel(
     val hasArchive: Boolean,
 )
 
+/** What movies and series share, so lists, sorting and chart matching are written once. */
+interface VodTitle {
+    val id: String
+    val name: String
+    val categoryId: String
+    val rating: Double
+    val year: Int
+    val tmdb: String   // TMDB id, when the provider lists it
+    /** When it was added or last updated (epoch seconds). */
+    val updated: Long
+}
+
 @Serializable
 data class Movie(
-    val id: String,
-    val name: String,
+    override val id: String,
+    override val name: String,
     val poster: String,
-    val categoryId: String,
-    val rating: Double,
+    override val categoryId: String,
+    override val rating: Double,
     val container: String,
     val added: Long,
-    val year: Int,
-    val tmdb: String = "",   // TMDB id, when the provider lists it
-)
+    override val year: Int,
+    override val tmdb: String = "",
+) : VodTitle {
+    override val updated get() = added
+}
 
 @Serializable
 data class Series(
-    val id: String,
-    val name: String,
+    override val id: String,
+    override val name: String,
     val cover: String,
-    val categoryId: String,
+    override val categoryId: String,
     val plot: String,
-    val rating: Double,
+    override val rating: Double,
     val lastModified: Long,
-    val year: Int,
-    val tmdb: String = "",
-)
+    override val year: Int,
+    override val tmdb: String = "",
+) : VodTitle {
+    override val updated get() = lastModified
+}
 
 data class Episode(
     val id: String,
@@ -61,14 +77,11 @@ data class Episode(
     /** Providers often name episodes "EN - Show (2005) - S01E01 - Title". Show just "Title". */
     val shortTitle: String
         get() {
-            val m = Regex("""S\d{1,2}E\d{1,3}\s*[-–:]\s*""").find(title)
-            if (m != null) {
-                val rest = title.substring(m.range.last + 1).trim()
-                if (rest.isNotEmpty()) return rest
-            }
-            return title.ifBlank { "Episode $episodeNum" }
+            val rest = episodeTag.find(title)?.let { title.substring(it.range.last + 1).trim() }.orEmpty()
+            return rest.ifEmpty { title.ifBlank { "Episode $episodeNum" } }
         }
 }
+private val episodeTag = Regex("""S\d{1,2}E\d{1,3}\s*[-–:]\s*""")
 
 data class SeriesInfo(val seasons: Map<Int, List<Episode>>, val plot: String, val genre: String, val cast: String, val backdrop: String = "")
 
@@ -86,12 +99,15 @@ data class Programme(val id: String, val title: String, val description: String,
 
 data class AccountInfo(val auth: Boolean, val status: String, val expiry: Long?, val maxConnections: Int)
 
+private val anyYear = Regex("""(19|20)\d{2}""")
+private val yearInParens = Regex("""\((19|20)\d{2}\)""")
+private val yearAtEnd = Regex("""[-|]\s*((19|20)\d{2})\s*$""")
+
 /** Release year from the provider fields, or "(2005)" in the title. 0 when unknown. */
 fun parseYear(vararg candidates: String, title: String): Int {
     for (c in candidates) {
-        val m = Regex("""(19|20)\d{2}""").find(c)
-        if (m != null) return m.value.toInt()
+        if (c.isNotEmpty()) anyYear.find(c)?.let { return it.value.toInt() }
     }
-    val t = Regex("""\((19|20)\d{2}\)""").find(title) ?: Regex("""[-|]\s*((19|20)\d{2})\s*$""").find(title)
+    val t = yearInParens.find(title) ?: yearAtEnd.find(title)
     return t?.value?.filter { it.isDigit() }?.take(4)?.toIntOrNull() ?: 0
 }

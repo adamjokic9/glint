@@ -509,7 +509,7 @@ private struct GuidePane: View {
         SettingsCard(title: "TV Guide", footer: "Use the time shift if guide times are off by a few hours compared with what's on.") {
             SettingRow(title: "Guide time shift", detail: shiftText) {
                 Stepper("", value: $settings.epgShiftHours, in: -12...12, step: 0.5).labelsHidden()
-                    .onChange(of: settings.epgShiftHours) { _, _ in live.resetEPG() }
+                    .onChange(of: settings.epgShiftHours) { _, _ in Task { await live.refreshEPG() } }
             }
             SettingRow(title: "Hours shown in the guide") {
                 menu($settings.guideHours, [(1, "1 hour"), (2, "2 hours"), (3, "3 hours"), (4, "4 hours"), (6, "6 hours")])
@@ -642,7 +642,7 @@ private struct StoragePane: View {
             }
             SettingRow(title: "Clear saved lists", detail: "Channels, movies and series reload from the server.") {
                 Button("Clear") {
-                    Task { await DiskCache.shared.clear(); await live.load(force: true); done = "Saved lists cleared." }
+                    Task { await DiskCache.shared.clear(); await live.updatePlaylist(); done = "Saved lists cleared." }
                 }
             }
             SettingRow(title: "Clear watch history") {
