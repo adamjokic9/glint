@@ -1,0 +1,4 @@
+# Compiles the app's own code ahead of time (Compose and Media3 bring their own profiles), so the
+# first scrolls after an install or update don't run interpreted.
+HSPLapp/adamtv/tv/**->**(**)**
+Lapp/adamtv/tv/**;

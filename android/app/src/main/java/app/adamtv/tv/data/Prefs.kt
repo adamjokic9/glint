@@ -132,7 +132,8 @@ object Prefs {
     fun setPin(pin: String) { pinHash = if (pin.isEmpty()) "" else hash(pin); unlocked.value = false }
     fun checkPin(pin: String) = hash(pin) == pinHash
 
-    fun looksAdult(name: String) = Regex("""(?i)\b(adult|xxx|18\+|porn)""").containsMatchIn(name)
+    private val adult = Regex("""(?i)\b(adult|xxx|18\+|porn)""")
+    fun looksAdult(name: String) = adult.containsMatchIn(name)
 
     fun isLocked(key: String, name: String): Boolean {
         if (!hasPin || unlocked.value) return false

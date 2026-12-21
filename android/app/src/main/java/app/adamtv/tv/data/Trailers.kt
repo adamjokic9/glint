@@ -49,8 +49,8 @@ object Trailers {
                     return type * 4 + lang * 2 + official
                 }
                 TrailerInfo(backdrop, o.s("overview"), videos.sortedBy(::rank).map { it.s("key") }.distinct().take(4))
-            } catch (_: Exception) { none }
-        }
+            } catch (_: Exception) { null }
+        } ?: return none   // no answer (network): try again next time instead of remembering "nothing"
         synchronized(cache) { cache["$kind:$id"] = info }
         return info
     }

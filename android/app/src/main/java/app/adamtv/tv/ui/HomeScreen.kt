@@ -110,7 +110,7 @@ fun HomeScreen(api: XtreamApi, live: LiveStore, onOpen: (HistoryItem) -> Unit, o
                     items(channels, key = { it.key }) { h ->
                         val ch = live.channels.value.firstOrNull { it.id == h.streamId }
                         LaunchedEffect(ch?.id) { ch?.let { live.loadEpg(it) } }
-                        val now = ch?.let { c -> live.nowNext[c.id]?.firstOrNull { it.isNow() } }
+                        val now = nowNext(live, h.streamId).firstOrNull { it.isNow() }
                         Focusable({ onOpen(h) }, Modifier.width(220.dp).height(64.dp), onLongClick = { Library.remove(h.key) }, radius = 12.dp, focusScale = 1.04f) {
                             Row(Modifier.fillMaxSize().card(radius = 12.dp).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Box(Modifier.size(44.dp, 36.dp).clip(RoundedCornerShape(8.dp)).background(C.surfaceHigh).padding(4.dp)) {

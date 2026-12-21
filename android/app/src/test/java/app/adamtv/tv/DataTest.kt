@@ -1,0 +1,216 @@
+package app.adamtv.tv
+
+import android.app.Application
+import androidx.compose.runtime.AbstractApplier
+import androidx.compose.runtime.BroadcastFrameClock
+import androidx.compose.runtime.Composition
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Recomposer
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshots.Snapshot
+import app.adamtv.tv.data.CachedMovies
+import app.adamtv.tv.data.Category
+import app.adamtv.tv.data.Channel
+import app.adamtv.tv.data.Credentials
+import app.adamtv.tv.data.DiskCache
+import app.adamtv.tv.data.LiveStore
+import app.adamtv.tv.data.Movie
+import app.adamtv.tv.data.Prefs
+import app.adamtv.tv.data.TitleMatch
+import app.adamtv.tv.data.TmdbTitle
+import app.adamtv.tv.data.Trending
+import app.adamtv.tv.data.XtreamApi
+import app.adamtv.tv.data.both
+import app.adamtv.tv.data.filterTitles
+import app.adamtv.tv.data.parseYear
+import app.adamtv.tv.data.readFlatArray
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
+import okhttp3.mockwebserver.SocketPolicy
+import okio.Buffer
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import java.io.IOException
+import java.util.concurrent.atomic.AtomicInteger
+
+/** Playlist, guide, search and cache behaviour, without a device or a real provider. */
+@RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class, sdk = [33], manifest = Config.NONE)
+class DataTest {
+    @Before
+    fun setUp() {
+        val ctx = RuntimeEnvironment.getApplication()
+        Prefs.init(ctx)
+        DiskCache.init(ctx)
+    }
+
+    // MARK: A failed download must never take the screen down
+
+    private object NoUi : AbstractApplier<Unit>(Unit) {
+        override fun insertBottomUp(index: Int, instance: Unit) {}
+        override fun insertTopDown(index: Int, instance: Unit) {}
+        override fun move(from: Int, to: Int, count: Int) {}
+        override fun remove(index: Int, count: Int) {}
+        override fun onClear() {}
+    }
+
+    /** Runs a screen that loads something, then checks that it can still redraw. */
+    private fun survives(load: suspend (CoroutineScope) -> Unit): Boolean = runBlocking {
+        val clock = BroadcastFrameClock()
+        val ui = CoroutineScope(coroutineContext + Job() + clock + CoroutineExceptionHandler { _, _ -> })
+        val recomposer = Recomposer(ui.coroutineContext)
+        val runner = ui.launch { recomposer.runRecomposeAndApplyChanges() }
+        val value = mutableStateOf(0)
+        var drawn = -1
+        Composition(NoUi, recomposer).setContent {
+            val scope = rememberCoroutineScope()
+            LaunchedEffect(Unit) { load(scope) }
+            drawn = value.value
+        }
+        suspend fun frames() = repeat(10) { Snapshot.sendApplyNotifications(); clock.sendFrame(System.nanoTime()); delay(10) }
+        frames(); value.value = 7; frames()
+        (drawn == 7 && runner.isActive).also { recomposer.cancel(); ui.coroutineContext[Job]!!.cancel() }
+    }
+
+    private val offline: suspend () -> List<Int> = { delay(5); throw IOException("offline") }
+
+    @Test
+    fun screenSurvivesAFailedDownload() {
+        assertTrue(survives { try { both(offline, offline) } catch (_: IOException) {} })
+        // Why [both] exists: the same downloads started on the screen's own scope stop the screen.
+        assertFalse(survives { scope ->
+            val a = scope.async { offline() }
+            try { a.await() } catch (_: IOException) {}
+        })
+    }
+
+    // MARK: Guide
+
+    private fun server(answer: () -> MockResponse) = MockWebServer().apply {
+        dispatcher = object : Dispatcher() { override fun dispatch(request: RecordedRequest) = answer() }
+        start()
+    }
+    private fun api(s: MockWebServer) = XtreamApi(Credentials("http://${s.hostName}:${s.port}", "user", "pass"))
+    private val espn = Channel("9", "1", "ESPN 2", "", "1", "", false)
+
+    @Test
+    fun guideIsAskedAgainOnlyAfterAFailure() = runBlocking {
+        val calls = AtomicInteger()
+        var up = false
+        val now = System.currentTimeMillis()
+        val s = server {
+            calls.incrementAndGet()
+            if (!up) MockResponse().setResponseCode(500) else MockResponse().setBody(
+                """{"epg_listings":[{"id":"1","title":"TmV3cw==","description":"","start_timestamp":"${now / 1000 - 600}","stop_timestamp":"${now / 1000 + 90_000}"}]}""")
+        }
+        val live = LiveStore(api(s), this)
+        live.loadSchedule(espn, now, now + 7_200_000)
+        assertEquals(emptyList<Any>(), live.schedule("9"))
+        up = true
+        live.loadSchedule(espn, now, now + 7_200_000)
+        assertEquals("News", live.schedule("9")?.single()?.title)
+        val before = calls.get()
+        live.loadSchedule(espn, now, now + 7_200_000)
+        assertEquals(before, calls.get())
+        s.shutdown()
+    }
+
+    @Test
+    fun cancelledRequestLetsGoAtOnce() = runBlocking {
+        val s = server { MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE) }
+        val start = System.currentTimeMillis()
+        val job = launch(Dispatchers.Default) { runCatching { api(s).shortEpg("9", 4, 0.0) } }
+        delay(300)
+        job.cancelAndJoin()
+        assertTrue(System.currentTimeMillis() - start < 3_000)
+        s.shutdown()
+    }
+
+    @Test
+    fun channelSearchIgnoresSpaces() = runBlocking {
+        val live = LiveStore(XtreamApi(Credentials("http://example.com:80", "user", "pass")), this)
+        live.channels.value = listOf(espn)
+        assertEquals(listOf(espn), live.list(LiveStore.ALL, "espn2"))
+        assertEquals(listOf(espn), live.list(LiveStore.ALL, "ESPN 2"))
+        assertEquals(emptyList<Channel>(), live.list(LiveStore.ALL, "espn3"))
+    }
+
+    // MARK: Lists
+
+    @Test
+    fun rowsAreReadOneByOne() {
+        fun read(s: String) = readFlatArray(s.reader(), setOf("id", "n")) { it["id"] + ":" + it["n"] }
+        assertEquals(listOf("1:a", "2:null", "3:"), read("""[{"id":1,"n":"a","x":{"y":1}},{"id":"2"},5,{"n":null,"id":3}]"""))
+        assertEquals(emptyList<String>(), read("{}"))
+    }
+
+    @Test
+    fun yearFromFieldsOrTitle() {
+        assertEquals(2005, parseYear("", "2005-01-01", title = "x"))
+        assertEquals(1999, parseYear("", title = "Film (1999)"))
+        assertEquals(2011, parseYear("", title = "Film - 2011"))
+        assertEquals(0, parseYear("", title = "2012"))
+    }
+
+    private fun movie(id: Int, name: String, cat: String, year: Int = 2000, tmdb: String = "") =
+        Movie("$id", name, "", cat, 0.0, "mp4", id.toLong(), year, tmdb)
+
+    @Test
+    fun filterAndSort() {
+        val all = listOf(movie(1, "Red Sea", "a"), movie(2, "blue", "a"), movie(3, "A red day", "b"), movie(4, "Red locked", "x"))
+        assertEquals(listOf("3", "1"), filterTitles(all, null, " red ", "az", setOf("x")).map { it.id })
+        assertEquals(listOf("2", "1"), filterTitles(all, "a", "", "added", emptySet()).map { it.id })
+    }
+
+    @Test
+    fun chartsMatchThePlaylist() {
+        val index = TitleMatch.Index(
+            listOf(movie(1, "EN - Dune (2021)", "a", 2021), movie(2, "Dune (1984)", "a", 1984), movie(3, "Heat", "a", tmdb = "949"), movie(4, "Heat 2", "x", tmdb = "5")),
+            blocked = setOf("x"),
+        )
+        val chart = listOf(TmdbTitle(949, "?", "?", 0, "", 0.0), TmdbTitle(1, "Dune", "Dune", 2021, "", 0.0), TmdbTitle(5, "Heat 2", "", 0, "", 0.0), TmdbTitle(949, "?", "?", 0, "", 0.0))
+        assertEquals(listOf("3", "1"), index.match(chart, 40).map { it.id })
+    }
+
+    @Test
+    fun netflixTopTenIsReadOnce() {
+        fun row(c: String, week: String, cat: String, rank: Int, title: String) = "Name\t$c\t$week\t$cat\t$rank\t$title\tN/A\t1\n"
+        val src = Buffer().writeUtf8(
+            "country_name\tcountry_iso2\tweek\tcategory\tweekly_rank\tshow_title\tseason_title\tcumulative_weeks_in_top_10\n" +
+                row("BR", "2026-12-13", "Films", 1, "Other") + row("CA", "2026-12-13", "Films", 2, "B") + row("CA", "2026-12-13", "Films", 1, "A") +
+                row("CA", "2026-12-13", "TV", 1, "Show") + row("CA", "2026-12-06", "Films", 1, "Old") + "the rest of the file")
+        val top = Trending.readTop10(src, "CA")!!
+        assertEquals(listOf("A", "B"), top["vod"]!!.map { it.title })
+        assertEquals(listOf("Show"), top["series"]!!.map { it.title })
+        assertEquals("the rest of the file", src.readUtf8())   // stopped at the older week
+    }
+
+    @Test
+    fun savedListsSurviveARoundTripAndDamage() = runBlocking {
+        val saved = CachedMovies(listOf(Category("1", "Été")), listOf(movie(1, "É", "1")))
+        DiskCache.write("t", saved)
+        assertEquals(saved, DiskCache.read<CachedMovies>("t"))
+        DiskCache.fileFor("t").writeText("{\"categories\":[")
+        assertNull(DiskCache.read<CachedMovies>("t"))
+    }
+}

@@ -5,10 +5,13 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.decodeFromStream
+import kotlinx.serialization.json.encodeToStream
 import java.io.File
 
 val storeJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
@@ -20,12 +23,23 @@ object DiskCache {
 
     private fun file(key: String) = File(dir, key.hashCode().toUInt().toString(16) + ".json")
 
+    // Read and written as a stream: a big playlist is several MB, and building it as one string first
+    // doubled the memory needed at startup.
+    @OptIn(ExperimentalSerializationApi::class)
     suspend inline fun <reified T> read(key: String): T? = withContext(Dispatchers.IO) {
-        try { storeJson.decodeFromString<T>(fileFor(key).readText()) } catch (e: Exception) { null }
+        try { fileFor(key).inputStream().use { storeJson.decodeFromStream<T>(it) } } catch (_: Exception) { null }
     }
 
+    /** Written next to the old file, then swapped in, so closing the app halfway never leaves a broken list. */
+    @OptIn(ExperimentalSerializationApi::class)
     suspend inline fun <reified T> write(key: String, value: T) = withContext(Dispatchers.IO) {
-        try { fileFor(key).writeText(storeJson.encodeToString(value)) } catch (_: Exception) {}
+        val file = fileFor(key)
+        val tmp = File(file.path + ".tmp")
+        try {
+            tmp.outputStream().buffered().use { storeJson.encodeToStream(value, it) }
+            if (!tmp.renameTo(file)) { file.delete(); tmp.renameTo(file) }
+        } catch (_: Exception) { tmp.delete() }
+        Unit
     }
 
     fun fileFor(key: String) = file(key)
@@ -168,6 +182,6 @@ object Library {
 
     /** Last measured stream quality per channel: "1080p · 50fps". */
     fun quality(id: String): String? = sp.getString("q.$id", null)
-    fun setQuality(id: String, q: String) { sp.edit().putString("q.$id", q).apply(); qualityVersion.value++ }
+    fun setQuality(id: String, q: String) { if (q == quality(id)) return; sp.edit().putString("q.$id", q).apply(); qualityVersion.value++ }
     val qualityVersion = mutableStateOf(0)
 }

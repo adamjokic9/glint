@@ -26,11 +26,11 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -66,12 +66,22 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import app.adamtv.tv.data.Category
+import app.adamtv.tv.data.LiveStore
 import app.adamtv.tv.data.Prefs
+import app.adamtv.tv.data.Programme
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+/**
+ * What's on now and next on one channel. Redraws the caller only when that channel's guide changes;
+ * reading the shared map directly redrew every row each time any channel's guide arrived.
+ */
+@Composable
+fun nowNext(store: LiveStore, id: String): List<Programme> =
+    remember(store, id) { derivedStateOf { store.nowNext[id].orEmpty() } }.value
 
 object Fmt {
     @Composable
@@ -221,7 +231,6 @@ fun CategorySidebar(
         if (state.layoutInfo.visibleItemsInfo.none { it.index == i }) runCatching { state.scrollToItem(maxOf(0, i - 3)) }
     }
     // Groups always stay visible (Adam's choice); only the main menu shrinks.
-    val open = true
     val entry = LocalGroupEntry.current
     val right = Modifier.onPreviewKeyEvent { e ->
         e.type == KeyEventType.KeyDown && e.key == Key.DirectionRight && moving == null && onRight?.invoke() == true
@@ -230,22 +239,21 @@ fun CategorySidebar(
         modifier.width(width).fillMaxHeight().card(radius = 20.dp)
             .padding(vertical = 12.dp)
     ) {
-        if (open) Caption(if (moving != null) "Moving: ▲▼ then OK" else title, Modifier.padding(start = 18.dp, bottom = 8.dp))
-        else Box(Modifier.fillMaxWidth().padding(bottom = 8.dp), contentAlignment = Alignment.Center) { Icon(Icons.Filled.Menu, tint = C.label, size = 16.dp) }
-        LazyColumn(state = state, contentPadding = PaddingValues(horizontal = if (open) 8.dp else 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Caption(if (moving != null) "Moving: ▲▼ then OK" else title, Modifier.padding(start = 18.dp, bottom = 8.dp))
+        LazyColumn(state = state, contentPadding = PaddingValues(horizontal = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             item(key = allId) {
-                GroupRow("All", selected == allId, null, false, compact = !open, onFocus = hover(allId, true),
+                GroupRow("All", selected == allId, null, false, onFocus = hover(allId, true),
                     modifier = right.then(if (selected == allId && entry != null) Modifier.focusRequester(entry) else Modifier)) { onSelect(allId) }
             }
             if (favId != null) item(key = favId) {
-                GroupRow("Favorites", selected == favId, null, false, star = true, compact = !open, onFocus = hover(favId, true),
+                GroupRow("Favorites", selected == favId, null, false, star = true, onFocus = hover(favId, true),
                     modifier = right.then(if (selected == favId && entry != null) Modifier.focusRequester(entry) else Modifier)) { onSelect(favId) }
             }
             items(categories, key = { it.id }) { c ->
                 val locked = isLocked(c)
                 val isMoving = moving == c.id
                 GroupRow(
-                    c.name, selected == c.id, counts?.get(c.id), locked, moving = isMoving, compact = !open, onFocus = hover(c.id, !locked),
+                    c.name, selected == c.id, counts?.get(c.id), locked, moving = isMoving, onFocus = hover(c.id, !locked),
                     modifier = right.then(if (selected == c.id && entry != null) Modifier.focusRequester(entry) else Modifier).onPreviewKeyEvent { e ->
                         if (!isMoving || e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                         val d = when (e.key) { Key.DirectionUp -> -1; Key.DirectionDown -> 1; else -> 0 }
@@ -271,20 +279,9 @@ fun CategorySidebar(
 @Composable
 private fun GroupRow(
     name: String, selected: Boolean, count: Int?, locked: Boolean, star: Boolean = false, moving: Boolean = false,
-    compact: Boolean = false, modifier: Modifier = Modifier, onLongClick: (() -> Unit)? = null,
+    modifier: Modifier = Modifier, onLongClick: (() -> Unit)? = null,
     onFocus: ((Boolean) -> Unit)? = null, onClick: () -> Unit,
 ) {
-    if (compact) {
-        // Collapsed: just the first letters, the chosen group highlighted.
-        Focusable(onClick, modifier.fillMaxWidth().height(34.dp), selected = selected, radius = 10.dp, onFocus = onFocus) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                if (star) Icon(Icons.Filled.Star, tint = C.warn, size = 14.dp)
-                else T(name.filter { it.isLetterOrDigit() }.take(2).uppercase(), size = 10.sp, weight = FontWeight.Bold,
-                    color = if (selected) C.text else C.dim)
-            }
-        }
-        return
-    }
     Focusable(onClick, modifier.fillMaxWidth().height(34.dp), onLongClick = onLongClick, selected = selected, radius = 10.dp, onFocus = onFocus) { f ->
         Row(Modifier.fillMaxSize().then(if (moving) Modifier.background(C.gradient) else Modifier).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             if (moving) { T("⇅", size = 14.sp, weight = FontWeight.Bold); SpacerW(6.dp) }
