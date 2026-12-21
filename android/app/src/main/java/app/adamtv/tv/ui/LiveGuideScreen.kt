@@ -28,11 +28,13 @@ import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.NetworkCheck
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -160,13 +162,20 @@ fun LiveGuide(
         }
     }
 
-    // Hold Back: the channel in the preview goes back to full screen.
-    val holdBack = if (pick) Modifier else Modifier.holdBack {
-        val ch = store.current.value ?: return@holdBack false
+    // Hold Back: the channel in the preview goes back to full screen, wherever the cursor is
+    // (the grid, the groups or the main menu). Off while full screen already covers the guide.
+    fun enlarge(): Boolean {
+        val ch = store.current.value ?: return false
         onFullscreen(if (list.any { it.id == ch.id }) list else store.list(LiveStore.ALL, ""))
-        true
+        return true
     }
-    Row(Modifier.fillMaxSize().then(holdBack).padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    val onHold by rememberUpdatedState(::enlarge)
+    val canEnlarge = (mode as? GuideMode.Browse)?.showPreview == true
+    DisposableEffect(canEnlarge) {
+        if (canEnlarge) HoldBack.action = { onHold() }
+        onDispose { if (canEnlarge) HoldBack.action = null }
+    }
+    Row(Modifier.fillMaxSize().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         CategorySidebar(
             "Groups", store.visibleCategories(), category, LiveStore.ALL, LiveStore.FAV, counts,
             isLocked = store::isLocked, onSelect = { category = it; jump++ }, onUnlock = { unlock = it }, width = 190.dp,

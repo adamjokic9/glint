@@ -8,12 +8,15 @@ import androidx.activity.compose.setContent
 import app.adamtv.tv.player.PlayerHost
 import app.adamtv.tv.player.RefreshRate
 import app.adamtv.tv.ui.AppRoot
+import app.adamtv.tv.ui.HoldBack
 
 class MainActivity : ComponentActivity() {
     private val egg = EasterEgg(this)
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         egg.onKey(event)
+        if ((event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_ESCAPE) &&
+            HoldBack.onBack(event.action == KeyEvent.ACTION_DOWN, event.repeatCount)) return true
         return super.dispatchKeyEvent(event)
     }
 

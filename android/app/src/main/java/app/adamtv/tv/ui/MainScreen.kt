@@ -280,12 +280,6 @@ private fun MainScreen(account: Account) {
                   .focusProperties { enter = { railFocus[section]!! } }
                   .focusGroup()
                   .onFocusChanged { tabsFocused = it.hasFocus }
-                  .holdBack {
-                      // Hold Back on the menu while in the Live TV Guide: preview channel to full screen.
-                      val ch = live.current.value
-                      if (section != Section.Live || ch == null) false
-                      else { fullscreen = live.list(LiveStore.ALL, ""); true }
-                  }
                   .padding(horizontal = 6.dp, vertical = 12.dp),
               verticalArrangement = Arrangement.spacedBy(4.dp),
           ) {
