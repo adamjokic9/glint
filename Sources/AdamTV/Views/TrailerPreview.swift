@@ -105,9 +105,9 @@ struct TrailerWebView: NSViewRepresentable {
         cfg.userContentController.add(context.coordinator, name: "atv")
         let web = PassiveWebView(frame: .zero, configuration: cfg)
         web.setValue(false, forKey: "drawsBackground")
-        // YouTube's embed refuses pages without an origin/referrer (error 153), so give the page one.
-        web.loadHTMLString(Self.page, baseURL: URL(string: Self.origin + "/"))
+        web.navigationDelegate = context.coordinator
         context.coordinator.web = web
+        context.coordinator.loadPage()
         return web
     }
 
@@ -116,15 +116,13 @@ struct TrailerWebView: NSViewRepresentable {
         c.onPlaying = onPlaying
         if c.videos != videos {
             c.videos = videos
-            if let v = videos, !v.isEmpty {
-                let arr = v.map { "'" + $0.filter { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" } + "'" }.joined(separator: ",")
-                web.evaluateJavaScript("play([\(arr)],\(muted))")
-            } else {
+            if let v = videos, !v.isEmpty { c.play(v, muted: muted) } else {
+                c.wanted = nil
                 web.evaluateJavaScript("stop()")
                 onPlaying(false)
             }
         }
-        if c.muted != muted { c.muted = muted; web.evaluateJavaScript("setMuted(\(muted))") }
+        if c.muted != muted { c.muted = muted; c.wanted?.muted = muted; web.evaluateJavaScript("setMuted(\(muted))") }
     }
 
     static func dismantleNSView(_ web: WKWebView, coordinator: Coordinator) {
@@ -132,13 +130,40 @@ struct TrailerWebView: NSViewRepresentable {
         web.configuration.userContentController.removeScriptMessageHandler(forName: "atv")
     }
 
-    final class Coordinator: NSObject, WKScriptMessageHandler {
+    final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         weak var web: WKWebView?
         var videos: [String]?
         var muted = true
         var onPlaying: (Bool) -> Void = { _ in }
+        /// YouTube's player has loaded and takes commands.
+        private var ready = false
+        private var loadedAt = Date.distantPast
+        var wanted: (ids: [String], muted: Bool)?
+
+        func loadPage() {
+            ready = false
+            loadedAt = Date()
+            // YouTube's embed refuses pages without an origin/referrer (error 153), so give the page one.
+            web?.loadHTMLString(TrailerWebView.page, baseURL: URL(string: TrailerWebView.origin + "/"))
+        }
+
+        func play(_ ids: [String], muted: Bool) {
+            wanted = (ids, muted)
+            if ready { start(ids, muted: muted) }
+            // YouTube couldn't be reached when the page loaded (Wi-Fi not back yet after sleep): try again.
+            else if Date().timeIntervalSince(loadedAt) > 10 { loadPage() }
+        }
+
+        private func start(_ ids: [String], muted: Bool) {
+            let arr = ids.map { "'" + $0.filter { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" } + "'" }.joined(separator: ",")
+            web?.evaluateJavaScript("play([\(arr)],\(muted))")
+        }
+
+        /// macOS closed the web page's process (low memory): start it again.
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { onPlaying(false); loadPage() }
         func userContentController(_ ucc: WKUserContentController, didReceive message: WKScriptMessage) {
             let s = message.body as? String ?? ""
+            if s == "ready" { ready = true; if let w = wanted { start(w.ids, muted: w.muted) } }
             onPlaying(s == "playing")
         }
     }
@@ -159,21 +184,21 @@ struct TrailerWebView: NSViewRepresentable {
     #w{position:absolute;left:0;right:0;top:-30%;bottom:-30%;pointer-events:none}#p{width:100%;height:100%}</style></head>
     <body><div id="w"><div id="p"></div></div>
     <script>
-    var player=null,ready=false,pending=null,list=[],idx=0;
+    var player=null,ready=false,list=[],idx=0;
     function send(s){window.webkit.messageHandlers.atv.postMessage(s);}
     function onYouTubeIframeAPIReady(){
       player=new YT.Player('p',{width:'100%',height:'100%',
         playerVars:{autoplay:1,controls:0,disablekb:1,fs:0,iv_load_policy:3,modestbranding:1,playsinline:1,rel:0,cc_load_policy:0,origin:'\(origin)'},
         events:{
-          onReady:function(){ready=true;if(pending){var p=pending;pending=null;play(p.ids,p.m);}},
+          onReady:function(){ready=true;send('ready');},
           onStateChange:function(e){if(e.data==1){send('playing');}else if(e.data==0){send('ended');}},
           onError:function(e){idx++;if(idx<list.length){player.loadVideoById(list[idx]);}else{send('error');}}
         }});
     }
-    function play(ids,m){list=ids;idx=0;if(!ready){pending={ids:ids,m:m};return;}
+    function play(ids,m){if(!ready)return;list=ids;idx=0;
       if(m){player.mute();}else{player.unMute();player.setVolume(70);}
       player.loadVideoById(ids[0]);}
-    function stop(){pending=null;if(ready){player.stopVideo();}}
+    function stop(){if(ready){player.stopVideo();}}
     function setMuted(m){if(!ready)return;if(m){player.mute();}else{player.unMute();}}
     </script>
     <script src="https://www.youtube.com/iframe_api"></script>

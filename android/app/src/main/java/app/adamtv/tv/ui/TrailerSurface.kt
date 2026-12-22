@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.Color as AColor
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.JavascriptInterface
@@ -75,6 +76,10 @@ private class TrailerWeb private constructor(ctx: Context) {
     var listener: ((Boolean) -> Unit)? = null
     /** The WebView is destroyed: calls on it do nothing until the screen has picked up a new one. */
     private var dead = false
+    /** YouTube's player has loaded and takes commands. */
+    private var ready = false
+    private var loadedAt = 0L
+    private var wanted: Pair<List<String>, Boolean>? = null
     private val main = Handler(Looper.getMainLooper())
 
     init {
@@ -108,26 +113,50 @@ private class TrailerWeb private constructor(ctx: Context) {
             }
         }
         view.addJavascriptInterface(object {
-            @JavascriptInterface fun state(s: String) { main.post { listener?.invoke(s == "playing") } }
+            @JavascriptInterface fun state(s: String) { main.post { onState(s) } }
         }, "ATV")
+        loadPage()
+    }
+
+    private fun loadPage() {
+        ready = false
+        loadedAt = SystemClock.elapsedRealtime()
         // YouTube's embed refuses pages without an origin/referrer (error 153), so give the page one.
         view.loadDataWithBaseURL(ORIGIN + "/", PAGE, "text/html", "utf-8", null)
     }
 
+    private fun onState(s: String) {
+        if (dead) return
+        when {
+            s == "ready" -> { ready = true; wanted?.let { start(it.first, it.second) } }
+            s.startsWith("error") || s == "offline" -> Log.w("ATV", "Trailer: $s")
+        }
+        listener?.invoke(s == "playing")
+    }
+
     fun play(ids: List<String>, muted: Boolean) {
         if (dead) return
+        wanted = ids to muted
         view.onResume()
+        if (ready) start(ids, muted)
+        // The page is loaded once per run. If YouTube couldn't be reached then (Wi-Fi not back yet
+        // after sleep, say), trailers stayed off until ATV was restarted: load it again.
+        else if (SystemClock.elapsedRealtime() - loadedAt > 10_000) loadPage()
+    }
+
+    private fun start(ids: List<String>, muted: Boolean) {
         val arr = ids.joinToString(",", "[", "]") { "'" + it.filter { c -> c.isLetterOrDigit() || c == '-' || c == '_' } + "'" }
         view.evaluateJavascript("play($arr,$muted)", null)
     }
 
     fun stop() {
+        wanted = null
         if (dead) return
-        view.evaluateJavascript("stop()", null)
+        if (ready) view.evaluateJavascript("stop()", null)
         listener?.invoke(false)
     }
 
-    fun setMuted(m: Boolean) { if (!dead) view.evaluateJavascript("setMuted($m)", null) }
+    fun setMuted(m: Boolean) { wanted = wanted?.copy(second = m); if (!dead && ready) view.evaluateJavascript("setMuted($m)", null) }
 
     companion object {
         private var one: TrailerWeb? = null
@@ -145,23 +174,23 @@ private class TrailerWeb private constructor(ctx: Context) {
 #w{position:absolute;left:0;right:0;top:-30%;bottom:-30%;pointer-events:none}#p{width:100%;height:100%}</style></head>
 <body><div id="w"><div id="p"></div></div>
 <script>
-var player=null,ready=false,pending=null,list=[],idx=0;
+var player=null,ready=false,list=[],idx=0;
 function onYouTubeIframeAPIReady(){
   player=new YT.Player('p',{width:'100%',height:'100%',
     playerVars:{autoplay:1,controls:0,disablekb:1,fs:0,iv_load_policy:3,modestbranding:1,playsinline:1,rel:0,cc_load_policy:0,origin:'$ORIGIN'},
     events:{
-      onReady:function(){ready=true;if(pending){var p=pending;pending=null;play(p.ids,p.m);}},
+      onReady:function(){ready=true;ATV.state('ready');},
       onStateChange:function(e){if(e.data==1){ATV.state('playing');}else if(e.data==0){ATV.state('ended');}},
-      onError:function(e){idx++;if(idx<list.length){player.loadVideoById(list[idx]);}else{ATV.state('error');}}
+      onError:function(e){idx++;if(idx<list.length){player.loadVideoById(list[idx]);}else{ATV.state('error '+e.data);}}
     }});
 }
-function play(ids,m){list=ids;idx=0;if(!ready){pending={ids:ids,m:m};return;}
+function play(ids,m){if(!ready)return;list=ids;idx=0;
   if(m){player.mute();}else{player.unMute();player.setVolume(70);}
   player.loadVideoById(ids[0]);}
-function stop(){pending=null;if(ready){player.stopVideo();}}
+function stop(){if(ready){player.stopVideo();}}
 function setMuted(m){if(!ready)return;if(m){player.mute();}else{player.unMute();}}
 </script>
-<script src="https://www.youtube.com/iframe_api"></script>
+<script src="https://www.youtube.com/iframe_api" onerror="ATV.state('offline')"></script>
 </body></html>
 """.trimIndent()
     }
