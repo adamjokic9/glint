@@ -457,7 +457,7 @@ private fun Header(
             DayPill("Cancel", false) { runCatching { multiFr.requestFocus() }; onPickMode(false) }
             SpacerW(5.dp)
         } else {
-            if (onStandings != null) { DayPill("Standings", false, onStandings); SpacerW(5.dp) }
+            if (onStandings != null) { DayPill("Standings", false, onClick = onStandings); SpacerW(5.dp) }
         }
         if (!picking) for (d in DAYS) {
             val label = when (d) {
