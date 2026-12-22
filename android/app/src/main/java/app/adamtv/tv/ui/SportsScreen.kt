@@ -440,6 +440,7 @@ private fun Header(
         }
         SpacerW(8.dp)
         // One button for both steps, so the cursor stays on it when picking starts.
+        val multiFr = remember { FocusRequester() }
         DayPill(
             when {
                 picking && openingMulti -> "Finding channels…"
@@ -447,11 +448,13 @@ private fun Header(
                 picked > 0 -> "Multiview ($picked)"
                 else -> "Multiview"
             }, if (picking) picked >= 2 else picked > 0,
+            Modifier.focusRequester(multiFr),
         ) { if (!picking) onPickMode(true) else if (picked >= 2) onMulti() }
         SpacerW(5.dp)
         if (picking) {
             // While picking, the days make way for Open / Cancel.
-            DayPill("Cancel", false) { onPickMode(false) }
+            // Cancel goes away once pressed: hand the cursor to the button next to it first.
+            DayPill("Cancel", false) { runCatching { multiFr.requestFocus() }; onPickMode(false) }
             SpacerW(5.dp)
         } else {
             if (onStandings != null) { DayPill("Standings", false, onStandings); SpacerW(5.dp) }
@@ -475,8 +478,8 @@ private fun Modifier.onDownKey(action: () -> Boolean): Modifier = this.onPreview
 }
 
 @Composable
-internal fun DayPill(text: String, on: Boolean, onClick: () -> Unit) {
-    Focusable(onClick, Modifier.height(28.dp), radius = 14.dp, focusScale = 1.04f) { f ->
+internal fun DayPill(text: String, on: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Focusable(onClick, modifier.height(28.dp), radius = 14.dp, focusScale = 1.04f) { f ->
         Box(
             Modifier.fillMaxHeight().background(if (on) C.text else C.surfaceHigh).padding(horizontal = 11.dp),
             contentAlignment = Alignment.Center,
