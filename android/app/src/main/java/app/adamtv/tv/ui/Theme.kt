@@ -224,13 +224,16 @@ fun Focusable(
 @Composable
 private fun Modifier.holdToLongClick(onLongClick: () -> Unit): Modifier {
     var fired by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    // The press started on this item. Focus can arrive with OK still held (the item before it was
+    // just removed by holding OK), and that press must not count here too.
+    var mine by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     return this.onPreviewKeyEvent { e ->
         val ok = e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter
         if (!ok) return@onPreviewKeyEvent false
         when {
-            e.type == KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0 -> { fired = false; false }
-            e.type == KeyEventType.KeyDown -> { if (!fired) { fired = true; onLongClick() }; true }
-            e.type == KeyEventType.KeyUp && fired -> { fired = false; true }
+            e.type == KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0 -> { fired = false; mine = true; false }
+            e.type == KeyEventType.KeyDown -> { if (mine && !fired) { fired = true; onLongClick() }; true }
+            e.type == KeyEventType.KeyUp -> { val swallow = fired || !mine; fired = false; mine = false; swallow }
             else -> false
         }
     }

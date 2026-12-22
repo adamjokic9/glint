@@ -83,7 +83,7 @@ object PlayerHost {
     /** A configured ExoPlayer. [light] = small buffer, used for extra multiview screens. */
     fun newPlayer(light: Boolean = false): ExoPlayer {
         // Text renderer follows the subtitle timing setting (SubtitleDelay).
-        val renderers = SubtitleDelay.renderersFactory(appContext) { light || isLive }
+        val renderers = SubtitleDelay.renderersFactory(appContext, plainSound = light) { light || isLive }
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
             .setEnableDecoderFallback(true)
         val extractors = DefaultExtractorsFactory()

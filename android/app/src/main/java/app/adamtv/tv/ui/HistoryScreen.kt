@@ -27,7 +27,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -41,6 +43,16 @@ import java.util.Date
 fun HistoryScreen(onOpen: (HistoryItem) -> Unit) {
     val history = Library.history
     var confirmClear by remember { mutableStateOf(false) }
+    val focus = LocalFocusManager.current
+    // Move to a neighbour first: removing the item that has focus threw the cursor to the main menu.
+    val removeCard = { h: HistoryItem ->
+        focus.moveFocus(FocusDirection.Right) || focus.moveFocus(FocusDirection.Down)
+        Library.remove(h.key)
+    }
+    val removeRow = { h: HistoryItem ->
+        focus.moveFocus(FocusDirection.Down) || focus.moveFocus(FocusDirection.Up)
+        Library.remove(h.key)
+    }
     val cont = history.filter { it.inProgress }.distinctBy { it.key }
     val channels = history.filter { it.kind == "live" }.take(20)
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 24.dp), contentPadding = PaddingValues(vertical = 20.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
@@ -55,7 +67,7 @@ fun HistoryScreen(onOpen: (HistoryItem) -> Unit) {
             Caption("Continue watching"); SpacerH(10.dp)
             LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(4.dp)) {
                 items(cont, key = { it.key }) { h ->
-                    Focusable({ onOpen(h) }, Modifier.width(260.dp), onLongClick = { Library.remove(h.key) }, radius = 14.dp, focusScale = 1.04f) {
+                    Focusable({ onOpen(h) }, Modifier.width(260.dp), onLongClick = { removeCard(h) }, radius = 14.dp, focusScale = 1.04f) {
                         Column(Modifier.card(radius = 14.dp)) {
                             Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(C.surfaceHigh)) {
                                 RemoteImage(h.image, Modifier.fillMaxSize(), ContentScale.Crop, sizePx = 400)
@@ -74,7 +86,7 @@ fun HistoryScreen(onOpen: (HistoryItem) -> Unit) {
             Caption("Recent channels"); SpacerH(10.dp)
             LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(4.dp)) {
                 items(channels, key = { it.key }) { h ->
-                    Focusable({ onOpen(h) }, Modifier.size(150.dp, 110.dp), onLongClick = { Library.remove(h.key) }, radius = 14.dp, focusScale = 1.05f) {
+                    Focusable({ onOpen(h) }, Modifier.size(150.dp, 110.dp), onLongClick = { removeCard(h) }, radius = 14.dp, focusScale = 1.05f) {
                         Column(Modifier.fillMaxSize().card(radius = 14.dp).padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                             RemoteImage(h.image, Modifier.size(52.dp), sizePx = 140)
                             SpacerH(6.dp)
@@ -86,7 +98,7 @@ fun HistoryScreen(onOpen: (HistoryItem) -> Unit) {
         }
         if (history.isNotEmpty()) item { Caption("Everything") }
         items(history.toList(), key = { "all-" + it.key }) { h ->
-            Focusable({ onOpen(h) }, Modifier.fillMaxWidth().height(60.dp), onLongClick = { Library.remove(h.key) }, radius = 12.dp) {
+            Focusable({ onOpen(h) }, Modifier.fillMaxWidth().height(60.dp), onLongClick = { removeRow(h) }, radius = 12.dp) {
                 Row(Modifier.fillMaxSize().card(radius = 12.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     RemoteImage(h.image, Modifier.size(40.dp).clip(RoundedCornerShape(6.dp)), ContentScale.Crop, sizePx = 100)
                     SpacerW(12.dp)

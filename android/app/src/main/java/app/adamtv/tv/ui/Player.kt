@@ -47,6 +47,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
@@ -148,6 +149,8 @@ private fun LiveFullscreenBody(store: LiveStore, list: List<Channel>, onMultivie
     val fr = remember { FocusRequester() }
     // First round button (Channels). Focus lands here, not on Multiview, so OK never jumps straight into it.
     val firstFr = remember { FocusRequester() }
+    // Which end of the round buttons has focus: -1 first, 1 last, 0 neither.
+    var edge by remember { mutableIntStateOf(0) }
     // The OK press that opened the buttons is still held: its repeats and release must not click the focused button.
     var swallowOk by remember { mutableStateOf(false) }
     var showInfo by remember { mutableStateOf(true) }
@@ -237,8 +240,10 @@ private fun LiveFullscreenBody(store: LiveStore, list: List<Channel>, onMultivie
                     Key.DirectionUp, Key.ChannelUp -> { store.step(-1, zapList); true }
                     Key.DirectionDown, Key.ChannelDown -> { store.step(1, zapList); true }
                     Key.Menu -> { ch?.let { Library.toggleFavorite(it.id) }; true }
-                    Key.DirectionLeft -> if (!controls) { store.lastChannel(); true } else false
-                    Key.DirectionRight -> if (!controls) { openList(); true } else false
+                    // Stop at both ends of the buttons: focus went on to the guide hidden behind the
+                    // picture, and OK then changed things there.
+                    Key.DirectionLeft -> if (!controls) { store.lastChannel(); true } else edge < 0
+                    Key.DirectionRight -> if (!controls) { openList(); true } else edge > 0
                     Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> if (!controls) { controls = true; swallowOk = true; true } else false
                     else -> false
                 }
@@ -249,7 +254,7 @@ private fun LiveFullscreenBody(store: LiveStore, list: List<Channel>, onMultivie
         StatusOverlay()
         if (listOpen) ChannelPanel(store, panelList, panelName, cursor)
         else if (subs.open) SubtitlePanel(subs)
-        else if ((showInfo || controls) && ch != null) LiveInfoBar(store, ch, controls, firstFr, onMultiview,
+        else if ((showInfo || controls) && ch != null) LiveInfoBar(store, ch, controls, firstFr, onMultiview, onEdge = { edge = it },
             onChannels = { openList() }, onToast = { toast = it },
             onSubtitleTiming = { controls = false; subs.show(atRow = 1); runCatching { fr.requestFocus() } })
         toast?.let {
@@ -318,7 +323,7 @@ private fun ChannelPanel(store: LiveStore, list: List<Channel>, name: String, cu
 @Composable
 private fun LiveInfoBar(
     store: LiveStore, ch: Channel, controls: Boolean, firstFr: FocusRequester, onMultiview: () -> Unit,
-    onChannels: () -> Unit, onToast: (String) -> Unit, onSubtitleTiming: () -> Unit,
+    onEdge: (Int) -> Unit, onChannels: () -> Unit, onToast: (String) -> Unit, onSubtitleTiming: () -> Unit,
 ) {
     val h24 = Fmt.is24()
     val epg = nowNext(store, ch.id)
@@ -370,13 +375,13 @@ private fun LiveInfoBar(
                 Spacer(Modifier.weight(1f))
                 if (controls) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
-                        RoundButton("Channels", Icons.AutoMirrored.Filled.List, Modifier.focusRequester(firstFr)) { onChannels() }
+                        RoundButton("Channels", Icons.AutoMirrored.Filled.List, Modifier.focusRequester(firstFr).onFocusChanged { onEdge(if (it.isFocused) -1 else 0) }) { onChannels() }
                         RoundButton("Audio", Icons.Filled.Headphones) { onToast(PlayerHost.cycleAudio()) }
                         RoundButton("Subtitles", Icons.Filled.ClosedCaption) { onToast(PlayerHost.cycleSubtitles()) }
                         RoundButton("Subtitle timing", Icons.Filled.AvTimer) { onSubtitleTiming() }
                         RoundButton("Multiview", Icons.Filled.GridView, onClick = onMultiview)
                         RoundButton(if (Library.isFavorite(ch.id)) "Unfavourite" else "Favourite", Icons.Filled.Star) { Library.toggleFavorite(ch.id) }
-                        RoundButton("Last channel", Icons.Filled.History) { store.lastChannel() }
+                        RoundButton("Last channel", Icons.Filled.History, Modifier.onFocusChanged { onEdge(if (it.isFocused) 1 else 0) }) { store.lastChannel() }
                     }
                 } else {
                     T("OK buttons   ▶ channel list   ▲▼ zap   ◀ last", size = 11.sp, color = Color.White.copy(alpha = 0.5f))

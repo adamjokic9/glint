@@ -439,15 +439,21 @@ private fun Header(
             }
         }
         SpacerW(8.dp)
+        // One button for both steps, so the cursor stays on it when picking starts.
+        DayPill(
+            when {
+                picking && openingMulti -> "Finding channels…"
+                picking -> "Open Multiview ($picked)"
+                picked > 0 -> "Multiview ($picked)"
+                else -> "Multiview"
+            }, if (picking) picked >= 2 else picked > 0,
+        ) { if (!picking) onPickMode(true) else if (picked >= 2) onMulti() }
+        SpacerW(5.dp)
         if (picking) {
             // While picking, the days make way for Open / Cancel.
-            DayPill(if (openingMulti) "Finding channels…" else "Open Multiview ($picked)", picked >= 2) { if (picked >= 2) onMulti() }
-            SpacerW(5.dp)
             DayPill("Cancel", false) { onPickMode(false) }
             SpacerW(5.dp)
         } else {
-            DayPill(if (picked > 0) "Multiview ($picked)" else "Multiview", picked > 0) { onPickMode(true) }
-            SpacerW(5.dp)
             if (onStandings != null) { DayPill("Standings", false, onStandings); SpacerW(5.dp) }
         }
         if (!picking) for (d in DAYS) {

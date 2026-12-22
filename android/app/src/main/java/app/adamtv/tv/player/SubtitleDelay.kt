@@ -7,6 +7,9 @@ import android.os.Handler
 import android.os.Looper
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.Renderer
+import androidx.media3.exoplayer.audio.AudioCapabilities
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.text.TextOutput
 import androidx.media3.exoplayer.video.MediaCodecVideoRenderer
@@ -50,7 +53,18 @@ object SubtitleDelay {
     }
 
     /** Renderers whose text renderer follows the delay, and whose video renderer skips safely in 4K movies. */
-    fun renderersFactory(ctx: Context, isLive: () -> Boolean): DefaultRenderersFactory = object : DefaultRenderersFactory(ctx) {
+    fun renderersFactory(ctx: Context, plainSound: Boolean, isLive: () -> Boolean): DefaultRenderersFactory = object : DefaultRenderersFactory(ctx) {
+        /** [plainSound]: decode Dolby here instead of passing it to the TV. The stick only has room for a few
+         *  Dolby outputs, so a Multiview screen could fail ("audio track init failed") even while muted. */
+        @Suppress("DEPRECATION")
+        override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink? =
+            if (!plainSound) super.buildAudioSink(context, enableFloatOutput, enableAudioTrackPlaybackParams)
+            else DefaultAudioSink.Builder()   // without a context: plain PCM only
+                .setAudioCapabilities(AudioCapabilities.DEFAULT_AUDIO_CAPABILITIES)
+                .setEnableFloatOutput(enableFloatOutput)
+                .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                .build()
+
         override fun buildVideoRenderers(
             context: Context, extensionRendererMode: Int, mediaCodecSelector: MediaCodecSelector, enableDecoderFallback: Boolean,
             eventHandler: Handler, eventListener: VideoRendererEventListener, allowedVideoJoiningTimeMs: Long, out: ArrayList<Renderer>,

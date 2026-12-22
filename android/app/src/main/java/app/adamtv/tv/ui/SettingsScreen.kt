@@ -531,7 +531,7 @@ private fun PlayerPane() = Pane {
     }
     item {
         ChoiceRow("Match frame rate", listOf("fullscreen" to "Full screen and movies", "always" to "Always (also the preview)", "off" to "Off"),
-            Prefs.matchFrameRate, "Switches the TV to 50, 60 or 24 Hz to fit the video for smoother motion. The screen blinks once when it changes.") {
+            Prefs.matchFrameRate, "Smoother motion. The screen blinks once when it changes.") {
             Prefs.matchFrameRate = it; app.adamtv.tv.player.RefreshRate.refresh()
         }
     }
