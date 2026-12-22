@@ -29,6 +29,7 @@ class VodLoadControl(
     private val vod = DefaultLoadControl.Builder()
         .setBufferDurationsMs(MAX_AHEAD_MS, MAX_AHEAD_MS, START_MS, STALL_MS[0])
         .setTargetBufferBytes(bytes)
+        .setBackBuffer(BACK_MS, true)   // skipping back keeps everything that's loaded
         .build()
     private var stalls = 0
     private var inStall = false
@@ -74,6 +75,7 @@ class VodLoadControl(
     companion object {
         const val MAX_AHEAD_MS = 300_000
         const val START_MS = 2_500
+        const val BACK_MS = 35_000   // the longest "Skip back" setting, and a little
         /** Saved up after the first stall, the second, and every one after that. */
         val STALL_MS = intArrayOf(8_000, 15_000, 30_000)
 

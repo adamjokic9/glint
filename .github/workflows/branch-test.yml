@@ -4,9 +4,11 @@ on:
     branches: ['claude/project-thread-b0qr5m']
 jobs:
   android:
+    strategy: { matrix: { include: [ { name: test, ref: '' }, { name: control, ref: main } ] } }
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with: { ref: '${{ matrix.ref }}' }
       - uses: actions/setup-java@v5
         with: { distribution: temurin, java-version: '17', cache: gradle }
       - env:
@@ -19,19 +21,17 @@ jobs:
           cd android && chmod +x gradlew
           ./gradlew --no-daemon testReleaseUnitTest assembleRelease -PversionCode=140 -PversionName=0.2.140 -PupdateRepo=${{ github.repository }}
       - uses: actions/upload-artifact@v5
-        with: { name: firestick-test, path: android/app/build/outputs/apk/release/AdamTV-firestick.apk }
+        with: { name: 'firestick-${{ matrix.name }}', path: android/app/build/outputs/apk/release/AdamTV-firestick.apk }
   test-download:
     needs: android
     runs-on: ubuntu-latest
     permissions: { contents: write }
     steps:
       - uses: actions/download-artifact@v5
-        with: { name: firestick-test }
       - env: { GH_TOKEN: '${{ github.token }}' }
         run: |
-          mv AdamTV-firestick.apk AdamTV-firestick-test.apk
-          gh release create test-movie-loading AdamTV-firestick-test.apk --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --prerelease --latest=false --title "Test copy: movie loading" --notes "Temporary test build. Not an update."
+          for n in test control; do mv firestick-$n/AdamTV-firestick.apk AdamTV-firestick-$n-$GITHUB_RUN_NUMBER.apk; done
+          gh release upload test-movie-loading AdamTV-firestick-*-$GITHUB_RUN_NUMBER.apk --repo "$GITHUB_REPOSITORY"
   mac:
     strategy: { fail-fast: false, matrix: { os: [macos-15, macos-26] } }
     runs-on: ${{ matrix.os }}

@@ -43,6 +43,8 @@ object PlayerHost {
     /** Also read on the playback thread, by the loading rules. */
     @Volatile private var isLive = false
     private var retries = 0
+    private var decoderRestarts = 0
+    private var lastDecoderRestart = 0L
     private var vodLoad: VodLoadControl? = null
 
     /** Frame rate measured from frame timestamps, for streams that don't declare one (most live TS). */
@@ -81,7 +83,7 @@ object PlayerHost {
     /** A configured ExoPlayer. [light] = small buffer, used for extra multiview screens. */
     fun newPlayer(light: Boolean = false): ExoPlayer {
         // Text renderer follows the subtitle timing setting (SubtitleDelay).
-        val renderers = SubtitleDelay.renderersFactory(appContext)
+        val renderers = SubtitleDelay.renderersFactory(appContext) { light || isLive }
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
             .setEnableDecoderFallback(true)
         val extractors = DefaultExtractorsFactory()
@@ -130,10 +132,27 @@ object PlayerHost {
             override fun onVideoSizeChanged(size: VideoSize) { videoSize.value = size; updateQuality() }
             override fun onPlayerError(e: PlaybackException) {
                 if (isLive && retries < 5) retry()
+                else if (!isLive && isDecoderFailure(e) && restartDecoder()) return
                 else error.value = describe(e)
             }
         })
         return p
+    }
+
+    private fun isDecoderFailure(e: PlaybackException) =
+        e.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED ||
+            e.errorCode == PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED ||
+            e.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED
+
+    /** The TV's decoder gave up mid-movie: carry on from the same place, twice a minute at most. */
+    private fun restartDecoder(): Boolean {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - lastDecoderRestart > 60_000) decoderRestarts = 0
+        if (decoderRestarts >= 2) return false
+        decoderRestarts++; lastDecoderRestart = now
+        buffering.value = true
+        main.postDelayed({ if (!isLive && currentUrl.value != null) player.prepare() }, 700)   // Fire OS restarts its media service first
+        return true
     }
 
     fun describe(e: PlaybackException) = when (e.errorCode) {
@@ -174,7 +193,7 @@ object PlayerHost {
 
     fun play(url: String, live: Boolean, startMs: Long = 0) {
         if (url == currentUrl.value && _player?.isPlaying == true) return
-        isLive = live; retries = 0
+        isLive = live; retries = 0; decoderRestarts = 0
         // A retry still pending for the previous stream would restart this one a moment later.
         main.removeCallbacksAndMessages(null)
         error.value = null; quality.value = null

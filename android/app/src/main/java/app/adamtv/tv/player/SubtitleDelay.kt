@@ -3,10 +3,14 @@
 package app.adamtv.tv.player
 
 import android.content.Context
+import android.os.Handler
 import android.os.Looper
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.Renderer
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.text.TextOutput
+import androidx.media3.exoplayer.video.MediaCodecVideoRenderer
+import androidx.media3.exoplayer.video.VideoRendererEventListener
 import app.adamtv.tv.data.Prefs
 
 /**
@@ -45,8 +49,19 @@ object SubtitleDelay {
         return if (ms > 0) "+$num s (later)" else "\u2212$num s (earlier)"
     }
 
-    /** Renderers whose text renderer follows the delay. */
-    fun renderersFactory(ctx: Context): DefaultRenderersFactory = object : DefaultRenderersFactory(ctx) {
+    /** Renderers whose text renderer follows the delay, and whose video renderer skips safely in 4K movies. */
+    fun renderersFactory(ctx: Context, isLive: () -> Boolean): DefaultRenderersFactory = object : DefaultRenderersFactory(ctx) {
+        override fun buildVideoRenderers(
+            context: Context, extensionRendererMode: Int, mediaCodecSelector: MediaCodecSelector, enableDecoderFallback: Boolean,
+            eventHandler: Handler, eventListener: VideoRendererEventListener, allowedVideoJoiningTimeMs: Long, out: ArrayList<Renderer>,
+        ) {
+            val start = out.size
+            super.buildVideoRenderers(context, extensionRendererMode, mediaCodecSelector, enableDecoderFallback, eventHandler, eventListener, allowedVideoJoiningTimeMs, out)
+            for (i in start until out.size) if (out[i].javaClass == MediaCodecVideoRenderer::class.java)
+                out[i] = SafeSeekVideoRenderer(context, codecAdapterFactory, mediaCodecSelector, allowedVideoJoiningTimeMs,
+                    enableDecoderFallback, eventHandler, eventListener, MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY, isLive)
+        }
+
         override fun buildTextRenderers(
             context: Context, output: TextOutput, outputLooper: Looper,
             extensionRendererMode: Int, out: ArrayList<Renderer>,
