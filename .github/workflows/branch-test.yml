@@ -1,0 +1,36 @@
+name: Branch test (temporary, remove before merging)
+on:
+  push:
+    branches: ['claude/project-thread-b0qr5m']
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: '17', cache: gradle }
+      - env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+        run: |
+          cd android && chmod +x gradlew
+          ./gradlew --no-daemon testReleaseUnitTest assembleRelease -PversionCode=140 -PversionName=0.2.140 -PupdateRepo=${{ github.repository }}
+      - uses: actions/upload-artifact@v5
+        with: { name: firestick-test, path: android/app/build/outputs/apk/release/AdamTV-firestick.apk }
+  mac:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v5
+      - run: bash scripts/bundle.sh
+      - name: Launch and video test
+        run: |
+          python3 -m venv ff && ff/bin/pip install --quiet imageio-ffmpeg
+          FF=$(ff/bin/python -c "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())")
+          "$FF" -loglevel error -f lavfi -i testsrc2=size=1280x720:rate=30 -t 5 -c:v libx264 -pix_fmt yuv420p -f mpegts test.ts
+          xattr -cr dist/AdamTV.app
+          ADAMTV_SELFTEST="$PWD/test.ts" dist/AdamTV.app/Contents/MacOS/AdamTV > t.log 2>&1 &
+          PID=$!; for i in $(seq 1 90); do kill -0 $PID 2>/dev/null || break; sleep 1; done; kill $PID 2>/dev/null || true
+          cat t.log; grep -q "SELFTEST PASS" t.log

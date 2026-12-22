@@ -11,6 +11,10 @@ import Libmpv
 final class MPVPlayer: ObservableObject {
     @Published private(set) var position: Double = 0
     @Published private(set) var duration: Double = 0
+    /// How far a movie or episode has loaded, as a position in it.
+    @Published private(set) var loadedTo: Double = 0
+    /// While stalled: how much of what it's waiting for has loaded, 0...100.
+    @Published private(set) var stallPercent = 0
     @Published private(set) var paused = false
     @Published private(set) var buffering = false
     @Published private(set) var playing = false
@@ -66,6 +70,8 @@ final class MPVPlayer: ObservableObject {
         mpv_observe_property(handle, 10, "video-codec-name", MPV_FORMAT_STRING)
         mpv_observe_property(handle, 11, "video-bitrate", MPV_FORMAT_DOUBLE)
         mpv_observe_property(handle, 12, "audio-codec-name", MPV_FORMAT_STRING)
+        mpv_observe_property(handle, 14, "demuxer-cache-time", MPV_FORMAT_DOUBLE)
+        mpv_observe_property(handle, 15, "cache-buffering-state", MPV_FORMAT_DOUBLE)
 
         mpv_set_wakeup_callback(handle, { ctx in
             guard let ctx else { return }
@@ -91,6 +97,15 @@ final class MPVPlayer: ObservableObject {
         prop("hwdec", st.hardwareDecoding ? "auto-safe" : "no")
         prop("cache-secs", String(st.bufferSeconds))
         prop("demuxer-readahead-secs", String(st.bufferSeconds))
+        if movie {
+            // Download without a break, up to half a gigabyte ahead. After a stall, save up more
+            // before carrying on (and more again each time), so a slow file pauses rarely.
+            prop("cache-secs", "3600")
+            prop("demuxer-readahead-secs", "3600")
+            prop("demuxer-max-bytes", "512MiB")
+            prop("demuxer-max-back-bytes", "64MiB")
+            prop("cache-pause-wait", Self.stallWaits[0])
+        }
         prop("deinterlace", st.deinterlace == "on" ? "yes" : "no")
         switch st.aspect {
         case "16:9", "4:3", "21:9":
@@ -112,13 +127,21 @@ final class MPVPlayer: ObservableObject {
 
     /// The live channel to pick up again if its stream drops (nil for movies, episodes and tiles).
     private var liveURL: URL?
+    /// Playing a movie or episode, which loads much further ahead than live TV.
+    private var movie = false
+    private var stalls = 0
+    private var stalled = false
+    /// Seconds to save up after the first stall, the second, and every one after that.
+    private static let stallWaits = ["8", "15", "30"]
     private var streamed = false          // the current stream has shown something
     private var retries = 0
     private var retry: Task<Void, Never>?
 
-    func load(_ url: URL, start: Double = 0, live: Bool = false) {
+    func load(_ url: URL, start: Double = 0, live: Bool = false, movie: Bool = false) {
         retry?.cancel()
         liveURL = live ? url : nil
+        self.movie = movie
+        stalls = 0; stalled = false
         retries = 0
         open(url, start: start)
     }
@@ -142,7 +165,7 @@ final class MPVPlayer: ObservableObject {
         applySettings()
         error = nil
         streamed = false
-        position = 0; duration = 0
+        position = 0; duration = 0; loadedTo = 0
         stats = StreamStats()
         DisplayRefresh.shared.report(self, fps: 0)
         var args = [url.absoluteString, "replace", "-1"]
@@ -275,7 +298,20 @@ final class MPVPlayer: ObservableObject {
             if d == 0 || abs(d - duration) >= 1 { duration = d }
         case "eof-reached": if flag == true { reconnect() }
         case "pause": paused = flag ?? false
-        case "paused-for-cache": buffering = flag ?? false
+        case "demuxer-cache-time":
+            // Only movies show this; live screens needn't redraw for it.
+            guard movie else { break }
+            let t = dbl ?? 0
+            if t == 0 || abs(t - loadedTo) >= 1 { loadedTo = t }
+        case "cache-buffering-state": if movie { stallPercent = Int(dbl ?? 0) }
+        case "paused-for-cache":
+            if flag == true { stalled = true }
+            else if movie, stalled {
+                stalled = false
+                stalls += 1
+                prop("cache-pause-wait", Self.stallWaits[min(stalls, Self.stallWaits.count - 1)])
+            }
+            buffering = flag ?? false
         case "core-idle": if flag == true && playing && !paused { buffering = true } else if flag == false { buffering = false }
         default: break
         }

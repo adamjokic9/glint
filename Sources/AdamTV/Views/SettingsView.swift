@@ -544,7 +544,7 @@ private struct PlayerPane: View {
             SettingRow(title: "Hardware decoding", detail: "Uses the Mac's video chip. Turn off if you see glitches.") {
                 Toggle("", isOn: $settings.hardwareDecoding).labelsHidden().toggleStyle(.switch)
             }
-            SettingRow(title: "Buffer size", detail: "More buffer means fewer stalls but slower start.") {
+            SettingRow(title: "Live TV buffer", detail: "More buffer means fewer stalls but slower start. Movies and series always load as far ahead as they can.") {
                 menu($settings.bufferSeconds, [(2, "2 seconds"), (5, "5 seconds"), (10, "10 seconds"), (20, "20 seconds"), (30, "30 seconds"), (60, "60 seconds")])
             }
             SettingRow(title: "Deinterlacing", detail: "Smooths older broadcast (interlaced) channels.") {

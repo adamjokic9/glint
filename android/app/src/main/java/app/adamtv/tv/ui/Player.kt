@@ -118,13 +118,13 @@ fun openExternal(ctx: Context, url: String, title: String): Boolean {
 }
 
 @Composable
-private fun StatusOverlay() {
+private fun StatusOverlay(percent: Int? = null) {
     val err by PlayerHost.error
     val buf by PlayerHost.buffering
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         when {
             err != null -> T(err!!, Modifier.clip(RoundedCornerShape(12.dp)).background(Color.Black.copy(alpha = 0.7f)).padding(16.dp), size = 15.sp, maxLines = 3)
-            buf -> T("Loading…", color = C.dim)
+            buf -> T(if (percent != null) "Loading… $percent%" else "Loading…", color = C.dim)
         }
     }
 }
@@ -437,6 +437,8 @@ private fun VodPlayerBody(req: VodRequest, onClose: () -> Unit) {
     var poke by remember { mutableLongStateOf(0L) }
     var pos by remember { mutableLongStateOf(0L) }
     var dur by remember { mutableLongStateOf(0L) }
+    var loaded by remember { mutableLongStateOf(0L) }
+    var stall by remember { mutableStateOf<Int?>(null) }
     val playing by PlayerHost.playing
     val p = PlayerHost.player
     val subs = remember { SubtitlePanelState() }
@@ -474,7 +476,8 @@ private fun VodPlayerBody(req: VodRequest, onClose: () -> Unit) {
         var n = 0
         while (true) {
             // Not while stopped or failed, when the player says 0: keep the last real place.
-            if (PlayerHost.duration() > 0) { pos = PlayerHost.position(); dur = PlayerHost.duration() }
+            if (PlayerHost.duration() > 0) { pos = PlayerHost.position(); dur = PlayerHost.duration(); loaded = PlayerHost.loadedTo() }
+            stall = PlayerHost.stallPercent()
             if (++n % 30 == 0) save()   // every 15 s; pausing, leaving and closing save too
             delay(500)
         }
@@ -509,7 +512,7 @@ private fun VodPlayerBody(req: VodRequest, onClose: () -> Unit) {
             }
     ) {
         PlayerSurface(Modifier.fillMaxSize())
-        StatusOverlay()
+        StatusOverlay(stall)
         if (subs.open) SubtitlePanel(subs)
         else if (showUi || !playing) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
@@ -525,12 +528,16 @@ private fun VodPlayerBody(req: VodRequest, onClose: () -> Unit) {
                         SpacerW(14.dp)
                         T(clock(pos), size = 14.sp)
                         SpacerW(12.dp)
-                        GradientBar(if (dur > 0) pos.toFloat() / dur else 0f, Modifier.weight(1f), height = 5.dp)
+                        GradientBar(if (dur > 0) pos.toFloat() / dur else 0f, Modifier.weight(1f), height = 5.dp,
+                            loaded = if (dur > 0) loaded.toFloat() / dur else 0f)
                         SpacerW(12.dp)
                         T(clock(dur), size = 14.sp, color = C.dim)
                     }
                     SpacerH(8.dp)
-                    T("OK play/pause   ◀ ${Prefs.seekBack}s   ${Prefs.seekForward}s ▶   ▼ subtitles", size = 12.sp, color = C.dim)
+                    Row {
+                        T("OK play/pause   ◀ ${Prefs.seekBack}s   ${Prefs.seekForward}s ▶   ▼ subtitles", Modifier.weight(1f), size = 12.sp, color = C.dim)
+                        if (loaded > pos) T("${clock(loaded - pos)} loaded ahead", size = 12.sp, color = C.dim)
+                    }
                 }
             }
         }

@@ -223,7 +223,7 @@ struct VODPlayer: View {
         }
         .onAppear {
             startedFullScreen = AppWindow.isFullScreen
-            player.load(url, start: library.resumePosition(resumeKey))
+            player.load(url, start: library.resumePosition(resumeKey), movie: true)
         }
         .onDisappear { saveProgress(); player.stop() }
         // Save the spot every 30 s and when the app quits, not only when the player is closed,

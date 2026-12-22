@@ -266,8 +266,10 @@ fun Pill(
 }
 
 @Composable
-fun GradientBar(value: Float, modifier: Modifier = Modifier, height: Dp = 3.dp) {
+fun GradientBar(value: Float, modifier: Modifier = Modifier, height: Dp = 3.dp, loaded: Float = 0f) {
     Box(modifier.fillMaxWidth().height(height).clip(RoundedCornerShape(50)).background(C.text.copy(alpha = 0.1f))) {
+        // How much of a movie has loaded, behind the part already played.
+        if (loaded > value) Box(Modifier.fillMaxWidth(loaded.coerceIn(0f, 1f)).height(height).clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = 0.45f)))
         Box(Modifier.fillMaxWidth(value.coerceIn(0f, 1f)).height(height).clip(RoundedCornerShape(50)).background(C.gradient))
     }
 }

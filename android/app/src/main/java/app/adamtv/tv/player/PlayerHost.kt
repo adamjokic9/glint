@@ -40,8 +40,10 @@ object PlayerHost {
     /** "1080p · 50fps" once known. */
     val quality = mutableStateOf<String?>(null)
 
-    private var isLive = false
+    /** Also read on the playback thread, by the loading rules. */
+    @Volatile private var isLive = false
     private var retries = 0
+    private var vodLoad: VodLoadControl? = null
 
     /** Frame rate measured from frame timestamps, for streams that don't declare one (most live TS). */
     private var measuredFps = 0f
@@ -93,6 +95,10 @@ object PlayerHost {
         val load = DefaultLoadControl.Builder()
             .setBufferDurationsMs(buffer, if (light) 8_000 else maxOf(buffer, 30_000), 1_000, 2_000)
             .build()
+            // The shared player also shows movies and episodes, which load much further ahead.
+            .let { if (light) it else VodLoadControl(it) { isLive }.also { v -> vodLoad = v } }
+        val sources = DefaultMediaSourceFactory(http, extractors)
+        if (!light) sources.setLoadErrorHandlingPolicy(VodRetryPolicy { isLive })
         val selector = DefaultTrackSelector(appContext).apply {
             setParameters(
                 buildUponParameters()
@@ -103,7 +109,7 @@ object PlayerHost {
             )
         }
         return ExoPlayer.Builder(appContext, renderers)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(http, extractors))
+            .setMediaSourceFactory(sources)
             .setLoadControl(load)
             .setTrackSelector(selector)
             .setSeekBackIncrementMs(Prefs.seekBack * 1000L)
@@ -250,5 +256,16 @@ object PlayerHost {
     }
 
     fun position() = _player?.currentPosition ?: 0L
+    /** How far the movie or episode has loaded, as a position in it. */
+    fun loadedTo() = _player?.bufferedPosition ?: 0L
+
+    /** While a movie is stalled: how much of what it's waiting for has loaded, 0-99. Null otherwise. */
+    fun stallPercent(): Int? {
+        val wait = vodLoad?.waitMs ?: 0
+        val p = _player ?: return null
+        if (isLive || wait <= 0) return null
+        return (p.totalBufferedDuration * 100 / wait).toInt().coerceIn(0, 99)
+    }
+
     fun duration() = _player?.duration?.takeIf { it > 0 } ?: 0L
 }
