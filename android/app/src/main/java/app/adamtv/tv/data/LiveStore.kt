@@ -319,6 +319,42 @@ class VodStore<T : VodTitle>(
     fun visibleCategories() = Prefs.visible(kind, categories.value)
     fun isLocked(c: Category) = Prefs.isLocked("$kind:${c.id}", c.name)
     fun blockedIds() = categories.value.filter { Prefs.isHidden("$kind:${it.id}") || isLocked(it) }.map { it.id }.toSet()
+
+    // Trending rows, kept with what they were matched from (lists compared by identity, not deeply), so
+    // rows matched in the background at start show the moment the tab opens.
+    private class Rows<T>(val items: List<T>, val charts: Map<String, List<TmdbTitle>>, val blocked: Set<String>, val sig: String, val rows: List<Pair<String, List<T>>>)
+    @Volatile private var rows: Rows<T>? = null
+    @Volatile private var index: Triple<List<T>, Set<String>, TitleMatch.Index<T>>? = null
+    private fun trendingSig() = "${Prefs.trendingRegion}|${Prefs.trendingServices.sorted()}"
+
+    /** The Trending rows already matched for exactly this list, these charts and hidden groups. */
+    fun trendingCached(charts: Map<String, List<TmdbTitle>>, blocked: Set<String>): List<Pair<String, List<T>>>? {
+        val r = rows ?: return null
+        return if (r.items === items.value && r.charts === charts && r.blocked == blocked && r.sig == trendingSig()) r.rows else null
+    }
+
+    /** The enabled charts matched against the playlist, off the main thread (title index reused). */
+    suspend fun matchTrending(charts: Map<String, List<TmdbTitle>>, blocked: Set<String>): List<Pair<String, List<T>>> {
+        trendingCached(charts, blocked)?.let { return it }
+        val list = items.value
+        val sig = trendingSig()
+        val region = Prefs.trendingRegion
+        val result = withContext(Dispatchers.Default) {
+            val idx = index?.takeIf { it.first === list && it.second == blocked }?.third
+                ?: TitleMatch.Index(list, blocked).also { index = Triple(list, blocked, it) }
+            Trending.enabledLists().map { l -> Trending.listTitle(l, region) to idx.match(charts["$kind:$l"].orEmpty(), 40) }
+        }
+        rows = Rows(list, charts, blocked, sig, result)
+        return result
+    }
+
+    /** Loads the list and today's charts and matches them, so the tab opens with its Trending rows. */
+    suspend fun prefetchTrending() {
+        if (!Prefs.showTrending || !Trending.hasKey()) return
+        load()
+        Trending.ensure(kind)
+        if (items.value.isNotEmpty()) matchTrending(Trending.charts.value, blockedIds())
+    }
 }
 
 fun movieStore(api: XtreamApi) = VodStore<Movie>(
