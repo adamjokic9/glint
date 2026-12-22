@@ -16,7 +16,12 @@ struct PlayerOverlay: View {
                 .onTapGesture { player.togglePause(); poke() }
 
             if player.buffering && player.error == nil {
-                ProgressView().controlSize(.large).tint(.white)
+                VStack(spacing: 10) {
+                    ProgressView().controlSize(.large).tint(.white)
+                    if player.stallPercent > 0 && player.stallPercent < 100 {
+                        Text("Loading… \(player.stallPercent)%").font(.callout.monospacedDigit()).foregroundStyle(.white.opacity(0.85))
+                    }
+                }
             }
             if let err = player.error {
                 VStack(spacing: 8) {
@@ -60,13 +65,9 @@ struct PlayerOverlay: View {
             if player.duration > 0 {
                 HStack(spacing: 10) {
                     Text(Self.fmt(scrubbing ?? player.position)).monospacedDigit()
-                    Slider(value: Binding(
-                        get: { scrubbing ?? player.position },
-                        set: { scrubbing = $0 }
-                    ), in: 0...max(player.duration, 1)) { editing in
-                        if !editing, let s = scrubbing { player.seek(to: s); scrubbing = nil }
+                    SeekBar(position: player.position, loaded: player.loadedTo, duration: player.duration, scrubbing: $scrubbing) {
+                        player.seek(to: $0)
                     }
-                    .tint(Theme.cyan)
                     Text(Self.fmt(player.duration)).monospacedDigit()
                 }
                 .font(.caption)
@@ -76,6 +77,10 @@ struct PlayerOverlay: View {
                 button("gobackward") { player.seek(by: -Double(AppSettings.shared.seekBack)) }
                 button(player.paused ? "play.fill" : "pause.fill") { player.togglePause() }
                 button("goforward") { player.seek(by: Double(AppSettings.shared.seekForward)) }
+                if player.loadedTo > player.position + 1 {
+                    Text("\(Self.fmt(player.loadedTo - player.position)) loaded ahead")
+                        .font(.caption.monospacedDigit()).foregroundStyle(.white.opacity(0.65))
+                }
                 Spacer()
                 Image(systemName: player.volume == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill").font(.caption)
                 Slider(value: $player.volume, in: 0...130).frame(width: 100).tint(.white)
@@ -110,6 +115,45 @@ struct PlayerOverlay: View {
         return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s % 3600 / 60, s % 60)
                          : String(format: "%d:%02d", s / 60, s % 60)
     }
+}
+
+/// Seek bar with the loaded part of the movie in light grey behind the played part, like YouTube's.
+struct SeekBar: View {
+    let position: Double
+    let loaded: Double
+    let duration: Double
+    @Binding var scrubbing: Double?
+    let onSeek: (Double) -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        GeometryReader { geo in
+            let w = geo.size.width
+            let at = w * part(scrubbing ?? position)
+            ZStack(alignment: .leading) {
+                Capsule().fill(.white.opacity(0.2)).frame(height: 5)
+                Capsule().fill(.white.opacity(0.45)).frame(width: w * part(max(loaded, position)), height: 5)
+                Capsule().fill(Theme.cyan).frame(width: at, height: 5)
+                Circle().fill(.white).shadow(radius: 2)
+                    .frame(width: 14, height: 14)
+                    .scaleEffect(hovering || scrubbing != nil ? 1.15 : 1)
+                    .offset(x: min(max(at - 7, 0), max(w - 14, 0)))
+            }
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .onHover { hovering = $0 }
+            .gesture(DragGesture(minimumDistance: 0)
+                .onChanged { scrubbing = time(at: $0.location.x, width: w) }
+                .onEnded { onSeek(time(at: $0.location.x, width: w)); scrubbing = nil })
+        }
+        .frame(height: 20)
+        .accessibilityRepresentation {
+            Slider(value: Binding(get: { position }, set: { onSeek($0) }), in: 0...max(duration, 1)) { Text("Position") }
+        }
+    }
+
+    private func part(_ t: Double) -> Double { duration > 0 ? min(max(t / duration, 0), 1) : 0 }
+    private func time(at x: CGFloat, width: CGFloat) -> Double { duration * min(max(Double(x / max(width, 1)), 0), 1) }
 }
 
 /// The app's main window, found even when it isn't key (e.g. right after a click on the video).

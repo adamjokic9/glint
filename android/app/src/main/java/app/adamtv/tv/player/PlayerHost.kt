@@ -40,8 +40,12 @@ object PlayerHost {
     /** "1080p · 50fps" once known. */
     val quality = mutableStateOf<String?>(null)
 
-    private var isLive = false
+    /** Also read on the playback thread, by the loading rules. */
+    @Volatile private var isLive = false
     private var retries = 0
+    private var decoderRestarts = 0
+    private var lastDecoderRestart = 0L
+    private var vodLoad: VodLoadControl? = null
 
     /** Frame rate measured from frame timestamps, for streams that don't declare one (most live TS). */
     private var measuredFps = 0f
@@ -79,7 +83,7 @@ object PlayerHost {
     /** A configured ExoPlayer. [light] = small buffer, used for extra multiview screens. */
     fun newPlayer(light: Boolean = false): ExoPlayer {
         // Text renderer follows the subtitle timing setting (SubtitleDelay).
-        val renderers = SubtitleDelay.renderersFactory(appContext)
+        val renderers = SubtitleDelay.renderersFactory(appContext) { light || isLive }
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
             .setEnableDecoderFallback(true)
         val extractors = DefaultExtractorsFactory()
@@ -93,6 +97,10 @@ object PlayerHost {
         val load = DefaultLoadControl.Builder()
             .setBufferDurationsMs(buffer, if (light) 8_000 else maxOf(buffer, 30_000), 1_000, 2_000)
             .build()
+            // The shared player also shows movies and episodes, which load much further ahead.
+            .let { if (light) it else VodLoadControl(it) { isLive }.also { v -> vodLoad = v } }
+        val sources = DefaultMediaSourceFactory(http, extractors)
+        if (!light) sources.setLoadErrorHandlingPolicy(VodRetryPolicy { isLive })
         val selector = DefaultTrackSelector(appContext).apply {
             setParameters(
                 buildUponParameters()
@@ -103,7 +111,7 @@ object PlayerHost {
             )
         }
         return ExoPlayer.Builder(appContext, renderers)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(http, extractors))
+            .setMediaSourceFactory(sources)
             .setLoadControl(load)
             .setTrackSelector(selector)
             .setSeekBackIncrementMs(Prefs.seekBack * 1000L)
@@ -124,10 +132,27 @@ object PlayerHost {
             override fun onVideoSizeChanged(size: VideoSize) { videoSize.value = size; updateQuality() }
             override fun onPlayerError(e: PlaybackException) {
                 if (isLive && retries < 5) retry()
+                else if (!isLive && isDecoderFailure(e) && restartDecoder()) return
                 else error.value = describe(e)
             }
         })
         return p
+    }
+
+    private fun isDecoderFailure(e: PlaybackException) =
+        e.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED ||
+            e.errorCode == PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED ||
+            e.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED
+
+    /** The TV's decoder gave up mid-movie: carry on from the same place, twice a minute at most. */
+    private fun restartDecoder(): Boolean {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - lastDecoderRestart > 60_000) decoderRestarts = 0
+        if (decoderRestarts >= 2) return false
+        decoderRestarts++; lastDecoderRestart = now
+        buffering.value = true
+        main.postDelayed({ if (!isLive && currentUrl.value != null) player.prepare() }, 700)   // Fire OS restarts its media service first
+        return true
     }
 
     fun describe(e: PlaybackException) = when (e.errorCode) {
@@ -168,7 +193,7 @@ object PlayerHost {
 
     fun play(url: String, live: Boolean, startMs: Long = 0) {
         if (url == currentUrl.value && _player?.isPlaying == true) return
-        isLive = live; retries = 0
+        isLive = live; retries = 0; decoderRestarts = 0
         // A retry still pending for the previous stream would restart this one a moment later.
         main.removeCallbacksAndMessages(null)
         error.value = null; quality.value = null
@@ -250,5 +275,16 @@ object PlayerHost {
     }
 
     fun position() = _player?.currentPosition ?: 0L
+    /** How far the movie or episode has loaded, as a position in it. */
+    fun loadedTo() = _player?.bufferedPosition ?: 0L
+
+    /** While a movie is stalled: how much of what it's waiting for has loaded, 0-99. Null otherwise. */
+    fun stallPercent(): Int? {
+        val wait = vodLoad?.waitMs ?: 0
+        val p = _player ?: return null
+        if (isLive || wait <= 0) return null
+        return (p.totalBufferedDuration * 100 / wait).toInt().coerceIn(0, 99)
+    }
+
     fun duration() = _player?.duration?.takeIf { it > 0 } ?: 0L
 }

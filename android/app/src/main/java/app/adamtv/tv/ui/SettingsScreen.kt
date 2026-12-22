@@ -499,8 +499,8 @@ private fun SportsPane() {
 private fun PlayerPane() = Pane {
     item { Caption("Player") }
     item {
-        ChoiceRow("Buffer", listOf(2, 5, 10, 20, 30, 60).map { "$it" to "$it seconds" }, Prefs.bufferSeconds.toString(),
-            "More buffer = fewer stalls, slower start") { Prefs.bufferSeconds = it.toInt(); PlayerHost.reset() }
+        ChoiceRow("Live TV buffer", listOf(2, 5, 10, 20, 30, 60).map { "$it" to "$it seconds" }, Prefs.bufferSeconds.toString(),
+            "More buffer = fewer stalls, slower start. Movies and series load further ahead by themselves") { Prefs.bufferSeconds = it.toInt(); PlayerHost.reset() }
     }
     item { ChoiceRow("Picture", listOf("fit" to "Fit", "fill" to "Stretch", "zoom" to "Zoom (crop)"), Prefs.aspect) { Prefs.aspect = it } }
     val langs = listOf("" to "Default", "en" to "English", "fr" to "French", "de" to "German", "es" to "Spanish", "it" to "Italian",
