@@ -104,7 +104,7 @@ final class MPVPlayer: ObservableObject {
             prop("demuxer-readahead-secs", "3600")
             prop("demuxer-max-bytes", "512MiB")
             prop("demuxer-max-back-bytes", "64MiB")
-            prop("cache-pause-wait", Self.stallWaits[0])
+            prop("cache-pause-wait", "2")
         }
         prop("deinterlace", st.deinterlace == "on" ? "yes" : "no")
         switch st.aspect {
@@ -130,7 +130,7 @@ final class MPVPlayer: ObservableObject {
     /// Playing a movie or episode, which loads much further ahead than live TV.
     private var movie = false
     private var stalls = 0
-    private var stalled = false
+    private var jumped = Date.distantPast   // when the movie was last opened or seeked
     /// Seconds to save up after the first stall, the second, and every one after that.
     private static let stallWaits = ["8", "15", "30"]
     private var streamed = false          // the current stream has shown something
@@ -141,7 +141,7 @@ final class MPVPlayer: ObservableObject {
         retry?.cancel()
         liveURL = live ? url : nil
         self.movie = movie
-        stalls = 0; stalled = false
+        stalls = 0
         retries = 0
         open(url, start: start)
     }
@@ -166,6 +166,7 @@ final class MPVPlayer: ObservableObject {
         error = nil
         streamed = false
         position = 0; duration = 0; loadedTo = 0
+        jumped = Date()
         stats = StreamStats()
         DisplayRefresh.shared.report(self, fps: 0)
         var args = [url.absoluteString, "replace", "-1"]
@@ -209,8 +210,8 @@ final class MPVPlayer: ObservableObject {
         return String(cString: c)
     }
     func togglePause() { setFlag("pause", !paused) }
-    func seek(to seconds: Double) { command("seek", [String(seconds), "absolute"]) }
-    func seek(by seconds: Double) { command("seek", [String(seconds), "relative"]) }
+    func seek(to seconds: Double) { jumped = Date(); command("seek", [String(seconds), "absolute"]) }
+    func seek(by seconds: Double) { jumped = Date(); command("seek", [String(seconds), "relative"]) }
 
     // MARK: mpv plumbing
 
@@ -305,11 +306,13 @@ final class MPVPlayer: ObservableObject {
             if t == 0 || abs(t - loadedTo) >= 1 { loadedTo = t }
         case "cache-buffering-state": if movie { stallPercent = Int(dbl ?? 0) }
         case "paused-for-cache":
-            if flag == true { stalled = true }
-            else if movie, stalled {
-                stalled = false
-                stalls += 1
-                prop("cache-pause-wait", Self.stallWaits[min(stalls, Self.stallWaits.count - 1)])
+            if movie, flag == true {
+                if Date().timeIntervalSince(jumped) < 4 {
+                    prop("cache-pause-wait", "2")   // just opened or seeked: get going quickly
+                } else {
+                    prop("cache-pause-wait", Self.stallWaits[min(stalls, Self.stallWaits.count - 1)])
+                    stalls += 1
+                }
             }
             buffering = flag ?? false
         case "core-idle": if flag == true && playing && !paused { buffering = true } else if flag == false { buffering = false }
