@@ -179,8 +179,14 @@ private fun MainScreen(account: Account) {
     // Live playback follows the selected channel while Live, Guide or full screen is showing.
     val ch = live.current.value
     val liveVisible = vod == null && multiview == null && (fullscreen != null || section == Section.Live)
+    // The channel last handed to another app: coming back from that app must not open it again.
+    var handedOver by remember { mutableStateOf<Pair<String, Int>?>(null) }
     LaunchedEffect(ch?.id, liveVisible, resumed, Prefs.streamFormat) {
+        if (ch == null) handedOver = null
         if (ch != null && liveVisible) {
+            val h = handedOver
+            if (Prefs.externalPlayer == "ask" && h != null && h.first == ch.id && h.second != resumed) return@LaunchedEffect
+            handedOver = ch.id to resumed
             if (!openExternal(ctx, api.liveUrl(ch), ch.name)) PlayerHost.play(api.liveUrl(ch), live = true)
         } else if (vod == null) PlayerHost.stop()
     }

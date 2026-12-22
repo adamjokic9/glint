@@ -36,7 +36,10 @@ final class VODStore<Item: VODTitle>: ObservableObject {
         if items.isEmpty, let c = await DiskCache.shared.read(cacheKey, as: CachedTitles<Item>.self) { set(c.categories, c.items) }
         error = nil
         do {
-            let (cats, new) = try await fetch()
+            let (newCats, new) = try await fetch()
+            // As for channels: an empty answer never replaces a list that was fine.
+            if new.isEmpty && !items.isEmpty { throw XtreamError.decoding }
+            let cats = newCats.isEmpty ? categories : newCats
             loadedUpdate = update
             let (old, oldCats) = (items, categories)
             guard await Task.detached(operation: { old != new || oldCats != cats }).value else { return }

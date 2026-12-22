@@ -46,6 +46,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import app.adamtv.tv.ui.audioAfterRemoving
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
@@ -133,6 +134,53 @@ class DataTest {
         live.loadSchedule(espn, now, now + 7_200_000)
         assertEquals(before, calls.get())
         s.shutdown()
+    }
+
+    // MARK: A server having trouble
+
+    /** Panels under load answer 200 with an error page, {} or []: the lists we have must survive that. */
+    @Test
+    fun badAnswerKeepsTheChannels() = runBlocking {
+        var body = ""
+        val s = object {
+            val web = MockWebServer().apply {
+                dispatcher = object : Dispatcher() {
+                    override fun dispatch(request: RecordedRequest) = MockResponse().setBody(when {
+                        body.isNotEmpty() -> body
+                        "categories" in request.path.orEmpty() -> """[{"category_id":"1","category_name":"Sports"}]"""
+                        else -> """[{"stream_id":"9","name":"ESPN 2","category_id":"1"}]"""
+                    })
+                }
+                start()
+            }
+        }.web
+        val live = LiveStore(api(s), this)
+        val movies = app.adamtv.tv.data.movieStore(api(s))
+        live.load(force = true); movies.load(force = true)
+        assertEquals("ESPN 2", live.channels.value.single().name)
+        assertEquals(1, movies.items.value.size)
+        for (bad in listOf("<html>Too many connections</html>", "{}", "[]")) {
+            body = bad
+            live.load(force = true); movies.load(force = true)
+            assertEquals(bad, "ESPN 2", live.channels.value.singleOrNull()?.name)
+            assertEquals(bad, "Sports", live.categories.value.singleOrNull()?.name)
+            assertEquals(bad, 1, movies.items.value.size)
+        }
+        // The saved copy is still the good one.
+        body = "[]"
+        val again = LiveStore(api(s), this)
+        again.load(force = true)
+        assertEquals(1, again.channels.value.size)
+        s.shutdown()
+    }
+
+    @Test
+    fun soundStaysOnItsScreen() {
+        val f = ::audioAfterRemoving
+        assertEquals(1, f(0, 2, 3))   // an earlier screen went away
+        assertEquals(1, f(2, 1, 3))   // a later one did
+        assertEquals(2, f(3, 3, 3))   // the one with the sound, last
+        assertEquals(0, f(0, 0, 1))
     }
 
     @Test

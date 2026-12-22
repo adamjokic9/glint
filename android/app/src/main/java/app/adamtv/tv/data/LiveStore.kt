@@ -56,7 +56,10 @@ class LiveStore(val api: XtreamApi, private val scope: CoroutineScope) {
         if (force || !hadCache || Prefs.refreshOnStart) {
             loading.value = channels.value.isEmpty()
             try {
-                val (cats, chans) = both({ api.liveCategories() }, { api.liveStreams() })
+                val (newCats, chans) = both({ api.liveCategories() }, { api.liveStreams() })
+                // A server having trouble can answer with an error page or an empty list: keep what we have.
+                if (chans.isEmpty() && channels.value.isNotEmpty()) throw XtreamException("The server sent an empty channel list.")
+                val cats = newCats.ifEmpty { categories.value }
                 error.value = null
                 // Usually nothing changed since the last start: then don't redraw the guide or write the file again.
                 val old = CachedLive(categories.value, channels.value)
@@ -94,7 +97,11 @@ class LiveStore(val api: XtreamApi, private val scope: CoroutineScope) {
         val blocked = blockedIds()
         var l = when (category) {
             ALL -> if (blocked.isEmpty()) channels.value else channels.value.filter { it.categoryId !in blocked }
-            FAV -> channels.value.filter { Library.isFavorite(it.id) }
+            FAV -> {
+                // Favorites in a group behind the PIN stay behind it too.
+                val locked = categories.value.filter { isLocked(it) }.map { it.id }.toSet()
+                channels.value.filter { Library.isFavorite(it.id) && it.categoryId !in locked }
+            }
             else -> channels.value.filter { it.categoryId == category }
         }
         val q = search.trim()
@@ -157,6 +164,8 @@ class LiveStore(val api: XtreamApi, private val scope: CoroutineScope) {
     private val probeStates = java.util.concurrent.ConcurrentHashMap<String, androidx.compose.runtime.MutableState<Long?>>()
     fun probe(id: String): Long? = probeStates.getOrPut(id) { mutableStateOf(null) }.value
     private val schedInFlight = HashSet<String>()
+    /** Goes up when the guide is thrown away, so the rows on screen load again instead of staying on "Loading…". */
+    val epgVersion = androidx.compose.runtime.mutableIntStateOf(0)
     /** Channels whose full schedule has been asked for (so it isn't asked for again). */
     private val fullTried = HashSet<String>()
     /** At most 6 guide downloads at once, so scrolling a long guide doesn't flood the Fire TV. */
@@ -205,6 +214,7 @@ class LiveStore(val api: XtreamApi, private val scope: CoroutineScope) {
     fun refreshEpg() {
         nowNext.clear(); fullTried.clear()
         scheduleStates.values.forEach { it.value = null }
+        epgVersion.intValue++
         current.value?.let { loadEpg(it) }
     }
 
@@ -288,7 +298,10 @@ class VodStore<T : VodTitle>(
         if (items.value.isEmpty()) read(cacheKey)?.let { categories.value = it.first; items.value = it.second }
         loading.value = items.value.isEmpty()
         try {
-            val new = fetch()
+            val fetched = fetch()
+            // As for channels: an empty answer never replaces a list that was fine.
+            if (fetched.second.isEmpty() && items.value.isNotEmpty()) throw XtreamException("The server sent an empty list.")
+            val new = fetched.first.ifEmpty { categories.value } to fetched.second
             val old = categories.value to items.value
             if (withContext(Dispatchers.Default) { old != new }) {
                 categories.value = new.first; items.value = new.second

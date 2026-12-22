@@ -10,6 +10,8 @@ import android.view.ViewGroup
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebSettings
+import android.util.Log
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
@@ -17,6 +19,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
@@ -37,21 +40,22 @@ import androidx.compose.ui.platform.LocalLifecycleOwner
 fun TrailerSurface(videos: List<String>?, muted: Boolean, modifier: Modifier = Modifier, onPlaying: (Boolean) -> Unit) {
     val ctx = LocalContext.current
     val cb by rememberUpdatedState(onPlaying)
-    val web = remember { TrailerWeb.get(ctx.applicationContext) }
+    // A new one after Android has closed the WebView's process (it does that when memory runs low).
+    val web = remember(TrailerWeb.generation.intValue) { TrailerWeb.get(ctx.applicationContext) }
     DisposableEffect(web) {
         web.listener = { cb(it) }
         onDispose { web.stop(); web.listener = null; (web.view.parent as? ViewGroup)?.removeView(web.view) }
     }
-    LaunchedEffect(videos) { if (videos.isNullOrEmpty()) web.stop() else web.play(videos, muted) }
-    LaunchedEffect(muted) { web.setMuted(muted) }
+    LaunchedEffect(web, videos) { if (videos.isNullOrEmpty()) web.stop() else web.play(videos, muted) }
+    LaunchedEffect(web, muted) { web.setMuted(muted) }
     // Stop when the app goes to the background (Home button, screensaver).
     val owner = LocalLifecycleOwner.current
-    DisposableEffect(owner) {
+    DisposableEffect(owner, web) {
         val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_STOP) { web.stop(); cb(false) } }
         owner.lifecycle.addObserver(obs)
         onDispose { owner.lifecycle.removeObserver(obs) }
     }
-    AndroidView(
+    androidx.compose.runtime.key(web) { AndroidView(
         factory = { c ->
             FrameLayout(c).apply {
                 descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
@@ -61,7 +65,7 @@ fun TrailerSurface(videos: List<String>?, muted: Boolean, modifier: Modifier = M
             }
         },
         modifier = modifier,
-    )
+    ) }
 }
 
 /** The shared WebView and the little page that drives YouTube's IFrame player. */
@@ -69,6 +73,8 @@ fun TrailerSurface(videos: List<String>?, muted: Boolean, modifier: Modifier = M
 private class TrailerWeb private constructor(ctx: Context) {
     val view: WebView = WebView(ctx)
     var listener: ((Boolean) -> Unit)? = null
+    /** The WebView is destroyed: calls on it do nothing until the screen has picked up a new one. */
+    private var dead = false
     private val main = Handler(Looper.getMainLooper())
 
     init {
@@ -87,7 +93,20 @@ private class TrailerWeb private constructor(ctx: Context) {
             useWideViewPort = true
         }
         view.webChromeClient = WebChromeClient()
-        view.webViewClient = WebViewClient()
+        view.webViewClient = object : WebViewClient() {
+            // Without this Android closes the whole app when the WebView's process dies.
+            @android.annotation.TargetApi(26)
+            override fun onRenderProcessGone(v: WebView, detail: RenderProcessGoneDetail): Boolean {
+                Log.w("ATV", "Trailer WebView process gone, crashed=${detail.didCrash()}")
+                dead = true
+                listener?.invoke(false)
+                (v.parent as? ViewGroup)?.removeView(v)
+                v.destroy()
+                if (one === this@TrailerWeb) one = null
+                generation.intValue++
+                return true
+            }
+        }
         view.addJavascriptInterface(object {
             @JavascriptInterface fun state(s: String) { main.post { listener?.invoke(s == "playing") } }
         }, "ATV")
@@ -96,20 +115,24 @@ private class TrailerWeb private constructor(ctx: Context) {
     }
 
     fun play(ids: List<String>, muted: Boolean) {
+        if (dead) return
         view.onResume()
         val arr = ids.joinToString(",", "[", "]") { "'" + it.filter { c -> c.isLetterOrDigit() || c == '-' || c == '_' } + "'" }
         view.evaluateJavascript("play($arr,$muted)", null)
     }
 
     fun stop() {
+        if (dead) return
         view.evaluateJavascript("stop()", null)
         listener?.invoke(false)
     }
 
-    fun setMuted(m: Boolean) = view.evaluateJavascript("setMuted($m)", null)
+    fun setMuted(m: Boolean) { if (!dead) view.evaluateJavascript("setMuted($m)", null) }
 
     companion object {
         private var one: TrailerWeb? = null
+        /** Goes up each time the WebView has to be made again. */
+        val generation = mutableIntStateOf(0)
         fun get(ctx: Context): TrailerWeb = one ?: TrailerWeb(ctx).also { one = it }
 
         private const val ORIGIN = "https://atv.app"

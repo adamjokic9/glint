@@ -86,7 +86,10 @@ final class LiveStore: ObservableObject {
             do {
                 async let cats = api.liveCategories()
                 async let chans = api.liveStreams()
-                let (c, s) = try await (cats, chans)
+                let (newCats, s) = try await (cats, chans)
+                // A server having trouble can answer with an error page or an empty list: keep what we have.
+                if s.isEmpty && !channels.isEmpty { throw XtreamError.decoding }
+                let c = newCats.isEmpty ? categories : newCats
                 // Usually nothing changed since the last start: then don't redraw the guide or write the file again.
                 let (oldCats, old) = (categories, channels)
                 if await Task.detached(operation: { oldCats != c || old != s }).value {
@@ -186,7 +189,10 @@ final class LiveStore: ObservableObject {
         var list: [Channel]
         switch selectedCategory {
         case Self.allId: list = blocked.isEmpty ? source : source.filter { !blocked.contains($0.categoryId) }
-        case Self.favId: list = source.filter { favorites.contains($0.id) }
+        case Self.favId:
+            // Favorites in a group behind the PIN stay behind it too.
+            let locked = Set(categories.filter { isLocked($0) }.map(\.id))
+            list = source.filter { favorites.contains($0.id) && !locked.contains($0.categoryId) }
         default: list = source.filter { $0.categoryId == selectedCategory }
         }
         switch AppSettings.shared.channelSort {

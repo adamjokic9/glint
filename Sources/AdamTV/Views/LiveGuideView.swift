@@ -359,7 +359,7 @@ struct LiveGuideView: View {
                         .lineLimit(1).fixedSize()
                         .foregroundStyle(Theme.textDim).frame(minWidth: 40, alignment: .trailing)
                 }
-                RemoteImage(url: ch.logo, maxPixel: 80).frame(width: 34, height: 24)
+                if settings.showLogos { RemoteImage(url: ch.logo, maxPixel: 80).frame(width: 34, height: 24) }
                 Text(ch.name).lineLimit(1).font(.system(size: 12.5, weight: playing ? .bold : .medium))
                 Spacer(minLength: 0)
                 if library.isFavorite(ch.id) {
@@ -470,7 +470,7 @@ private struct GuideProgrammes: View {
                     GuideCell(programme: p, live: live, selected: selected == p,
                               width: max(CGFloat(e.timeIntervalSince(s)) * ppSec - 2, 2), height: height - 2)
                         .overlay(alignment: .bottomLeading) {
-                            if live {
+                            if live && AppSettings.shared.showProgress {
                                 GeometryReader { g in
                                     Rectangle().fill(Theme.cyan).frame(width: g.size.width * p.progress, height: 2)
                                 }

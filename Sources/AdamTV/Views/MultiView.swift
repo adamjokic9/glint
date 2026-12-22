@@ -293,7 +293,9 @@ struct ChannelPicker: View {
         var list: [Channel]
         switch group {
         case LiveStore.allId: list = store.channels.filter { !blocked.contains($0.categoryId) }
-        case LiveStore.favId: list = store.channels.filter { library.favorites.contains($0.id) }
+        case LiveStore.favId:
+            let locked = Set(store.categories.filter { store.isLocked($0) }.map(\.id))
+            list = store.channels.filter { library.favorites.contains($0.id) && !locked.contains($0.categoryId) }
         default: list = store.channels.filter { $0.categoryId == group }
         }
         let q = query.trimmingCharacters(in: .whitespaces)

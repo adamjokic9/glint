@@ -410,6 +410,8 @@ private struct GroupsPane: View {
     @State private var series: [Category] = []
     /// The group last moved with the arrows; the list keeps it on screen and highlighted.
     @State private var moving: String?
+    /// The group whose lock is being taken off, while its PIN is asked for.
+    @State private var unlocking: Category?
 
     var body: some View {
         Picker("", selection: $kind) {
@@ -443,6 +445,13 @@ private struct GroupsPane: View {
                 .scrollContentBackground(.hidden)
                 .frame(height: 460)
             }
+        }
+        .sheet(item: $unlocking) { c in
+            PinSheet(title: "Enter your PIN to unlock this group") { ok in
+                if ok { settings.lockedCategories.remove(kind + ":" + c.id) }
+                unlocking = nil
+            }
+            .environmentObject(settings)
         }
         .task {
             if let c = try? await api.vodCategories() { vod = c }
@@ -478,7 +487,9 @@ private struct GroupsPane: View {
                 .buttonStyle(.plain).foregroundStyle(Theme.textDim).help("Move down")
                 .disabled(cats.last?.id == c.id)
             Button {
-                if locked { settings.lockedCategories.remove(key) } else { settings.lockedCategories.insert(key) }
+                if !locked { settings.lockedCategories.insert(key) }
+                else if settings.unlocked { settings.lockedCategories.remove(key) }
+                else { unlocking = c }   // taking a lock off needs the PIN
             } label: {
                 Image(systemName: locked ? "lock.fill" : "lock.open").foregroundStyle(locked ? Theme.cyan : Theme.textDim)
             }
@@ -588,7 +599,7 @@ private struct ParentalPane: View {
     @EnvironmentObject var settings: AppSettings
     @State private var mode: Mode?
 
-    enum Mode: String, Identifiable { case set, verifyToChange, verifyToRemove; var id: String { rawValue } }
+    enum Mode: String, Identifiable { case set, verifyToChange, verifyToRemove, verifyToUnlockAdult; var id: String { rawValue } }
 
     var body: some View {
         SettingsCard(title: "PIN", footer: "Lock groups under Settings → Groups. Locked groups stay hidden from “All” until you enter the PIN.") {
@@ -606,7 +617,9 @@ private struct ParentalPane: View {
                 }
             }
             SettingRow(title: "Lock adult groups automatically", detail: "Groups named Adult, XXX or 18+.", last: true) {
-                Toggle("", isOn: $settings.lockAdult).labelsHidden().toggleStyle(.switch).disabled(!settings.hasPIN)
+                Toggle("", isOn: Binding(get: { settings.lockAdult }, set: { on in
+                    if !on && !settings.unlocked { mode = .verifyToUnlockAdult } else { settings.lockAdult = on }
+                })).labelsHidden().toggleStyle(.switch).disabled(!settings.hasPIN)
             }
         }
         .sheet(item: $mode) { m in
@@ -615,6 +628,8 @@ private struct ParentalPane: View {
                 PinSheet(title: "Choose a new PIN", verify: false, onPin: { settings.setPIN($0) }) { _ in mode = nil }
             case .verifyToChange:
                 PinSheet(title: "Enter your current PIN") { ok in mode = ok ? .set : nil }
+            case .verifyToUnlockAdult:
+                PinSheet(title: "Enter your PIN to turn this off") { ok in if ok { settings.lockAdult = false }; mode = nil }
             case .verifyToRemove:
                 PinSheet(title: "Enter your PIN to turn it off") { ok in if ok { settings.setPIN("") }; mode = nil }
             }

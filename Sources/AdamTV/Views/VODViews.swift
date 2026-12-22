@@ -222,6 +222,8 @@ struct VODPlayer: View {
             .opacity(0)
         }
         .onAppear {
+            // A search box behind the player kept the keyboard, so Space typed into it instead of pausing.
+            AppWindow.main?.makeFirstResponder(nil)
             startedFullScreen = AppWindow.isFullScreen
             player.load(url, start: library.resumePosition(resumeKey), movie: true)
         }
@@ -247,7 +249,7 @@ struct VODPlayer: View {
 
     private func saveProgress() {
         // Closed before the stream started: keep the progress saved earlier instead of wiping it.
-        guard player.duration > 0 else { return }
+        guard player.duration > 0, player.position > 0 else { return }
         library.saveResume(resumeKey, seconds: player.position, duration: player.duration)
     }
 }

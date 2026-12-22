@@ -48,6 +48,10 @@ import kotlinx.coroutines.delay
 
 private class Tile(val channel: Channel, val player: TilePlayer)
 
+/** The screen with the sound after screen [removed] is gone and [left] remain: the same channel, unless it was that one. */
+internal fun audioAfterRemoving(removed: Int, audio: Int, left: Int): Int =
+    (if (removed < audio) audio - 1 else audio).coerceIn(0, maxOf(0, left - 1))
+
 /**
  * Up to 4 live channels at once, laid out to use as much of the screen as possible:
  * 2 side by side, 3 or 4 in a 2×2 grid. Only one screen plays sound; press OK on a screen to
@@ -83,7 +87,8 @@ fun MultiView(
         owner.lifecycle.addObserver(obs)
         onDispose { owner.lifecycle.removeObserver(obs) }
     }
-    LaunchedEffect(audio, tiles.size) {
+    // The players are part of the key: a screen whose channel was changed has a new, silent player.
+    LaunchedEffect(audio, tiles.map { it.player }) {
         if (audio >= tiles.size) audio = tiles.size - 1
         tiles.forEachIndexed { i, t -> t.player.setAudio(i == audio) }
     }
@@ -97,7 +102,7 @@ fun MultiView(
         if (tiles.size <= 1) { onExit(tiles[0].channel); return }
         tiles[i].player.release()
         tiles.removeAt(i)
-        if (audio >= tiles.size) audio = tiles.size - 1
+        audio = audioAfterRemoving(i, audio, tiles.size)
     }
 
     // Back leaves multiview straight to the guide, keeping the channel you were listening to.
@@ -163,7 +168,7 @@ fun MultiView(
                         note = if (maxConnections in 1..3 && n + 1 > maxConnections && slot >= n)
                             "Your account allows $maxConnections stream${if (maxConnections == 1) "" else "s"} at once, so another screen may not play." else null,
                     ),
-                    onPick = { ch -> put(slot, ch); if (slot >= n) audio = audio; picking = null },
+                    onPick = { ch -> put(slot, ch); picking = null },
                     onFullscreen = {},
                     onCancel = { picking = null; if (tiles.size <= 1) onExit(tiles[0].channel) },
                 )

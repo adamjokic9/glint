@@ -160,15 +160,16 @@ private fun LiveFullscreenBody(store: LiveStore, list: List<Channel>, onMultivie
     var toast by remember { mutableStateOf<String?>(null) }
     val subs = remember { SubtitlePanelState() }
     val ch = store.current.value
+    // A playlist update can leave fewer groups than before, so never index this list directly.
     val groups = remember(store.categories.value) {
         listOf(Group(LiveStore.FAV, "Favourites"), Group(LiveStore.ALL, "All channels")) +
             store.visibleCategories().filter { !store.isLocked(it) }.map { Group(it.id, it.name) }
     }
     // Kept between key presses: working out a group goes through the whole playlist.
     val panelList = remember(groupIdx, list, groups, store.channels.value, Library.favorites.value) {
-        if (groupIdx < 0) list else store.list(groups[groupIdx].id, "")
+        groups.getOrNull(groupIdx)?.let { store.list(it.id, "") } ?: list
     }
-    val panelName = if (groupIdx < 0) "Channels" else groups[groupIdx].name
+    val panelName = groups.getOrNull(groupIdx)?.name ?: "Channels"
 
     fun openList() {
         cursor = panelList.indexOfFirst { it.id == ch?.id }.coerceAtLeast(0)
@@ -177,7 +178,7 @@ private fun LiveFullscreenBody(store: LiveStore, list: List<Channel>, onMultivie
     }
     fun switchGroup(d: Int) {
         val n = groups.size
-        groupIdx = if (groupIdx < 0) (if (d > 0) 0 else n - 1) else (groupIdx + d + n) % n
+        groupIdx = if (groupIdx !in 0 until n) (if (d > 0) 0 else n - 1) else (groupIdx + d + n) % n
         val l = store.list(groups[groupIdx].id, "")
         cursor = l.indexOfFirst { it.id == ch?.id }.coerceAtLeast(0)
     }
@@ -452,7 +453,11 @@ private fun VodPlayerBody(req: VodRequest, onClose: () -> Unit) {
             // Stopped by an error: OK tries again from the same place.
             PlayerHost.error.value != null -> PlayerHost.play(req.url, live = false, startMs = if (pos > 0) pos else req.startMs)
             p.isPlaying -> { p.pause(); save() }
-            else -> p.play()
+            else -> {
+                // At the end: OK plays it again from the start.
+                if (p.playbackState == androidx.media3.common.Player.STATE_ENDED) p.seekTo(0)
+                p.play()
+            }
         }
     }
 
