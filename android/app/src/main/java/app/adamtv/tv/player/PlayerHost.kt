@@ -100,7 +100,7 @@ object PlayerHost {
             // The shared player also shows movies and episodes, which load much further ahead.
             .let { if (light) it else VodLoadControl(it) { isLive }.also { v -> vodLoad = v } }
         val sources = DefaultMediaSourceFactory(http, extractors)
-        if (!light) sources.setLoadErrorHandlingPolicy(VodRetryPolicy { isLive })
+        if (!light) sources.setLoadErrorHandlingPolicy(VodRetryPolicy({ isLive }) { currentUrl.value?.endsWith(".m3u8") == true })
         val selector = DefaultTrackSelector(appContext).apply {
             setParameters(
                 buildUponParameters()
@@ -168,11 +168,43 @@ object PlayerHost {
         retries++
         main.postDelayed({
             val url = currentUrl.value ?: return@postDelayed
-            if (!isLive) return@postDelayed
-            player.setMediaItem(item(url, true))
-            player.prepare()
-            player.play()
+            if (isLive) reopenLive(url)
         }, 1500L * retries)
+    }
+
+    /**
+     * Opens the live channel from scratch. The stop() matters: without it the new connection went on
+     * in the old decoder and sound session, whose clocks no longer matched, and the picture hung.
+     */
+    private fun reopenLive(url: String) {
+        val p = player
+        p.stop()
+        p.setMediaItem(item(url, true))
+        p.prepare()
+        p.playWhenReady = true
+        liveWatch.reopened(android.os.SystemClock.elapsedRealtime())
+    }
+
+    private val liveWatch = LiveWatch()
+    /** Looks every 2 seconds whether a live channel still shows new pictures, and opens it again if not. */
+    private val checkLive = object : Runnable {
+        override fun run() {
+            val url = currentUrl.value ?: return
+            val p = _player ?: return
+            if (!isLive) return
+            val frames = p.videoDecoderCounters?.let { it.ensureUpdated(); it.renderedOutputBufferCount } ?: 0
+            val wanted = p.playWhenReady && error.value == null
+            when (liveWatch.check(android.os.SystemClock.elapsedRealtime(), frames, wanted)) {
+                LiveWatch.Action.Reopen -> {
+                    android.util.Log.w("ATV", "Live picture hung, opening the channel again")
+                    main.removeCallbacksAndMessages(null)
+                    reopenLive(url)
+                }
+                LiveWatch.Action.GiveUp -> { p.stop(); error.value = "This channel stopped sending video." }
+                LiveWatch.Action.None -> {}
+            }
+            main.postDelayed(this, 2_000)
+        }
     }
 
     private fun updateQuality() {
@@ -203,6 +235,8 @@ object PlayerHost {
         p.setMediaItem(item(url, live), startMs)
         p.prepare()
         p.playWhenReady = true
+        liveWatch.reset(android.os.SystemClock.elapsedRealtime())
+        if (live) main.postDelayed(checkLive, 2_000)
     }
 
     /**

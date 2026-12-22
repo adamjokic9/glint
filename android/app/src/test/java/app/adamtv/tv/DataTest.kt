@@ -276,4 +276,32 @@ class DataTest {
         val o = mix.output
         assertEquals(listOf(495, 495, 495, 0), List(4) { o.short.toInt() })
     }
+
+    @Test fun hungChannelIsOpenedAgain() {
+        val w = app.adamtv.tv.player.LiveWatch()
+        val none = app.adamtv.tv.player.LiveWatch.Action.None
+        val reopen = app.adamtv.tv.player.LiveWatch.Action.Reopen
+        w.reset(0)
+        // Never showed a picture (radio, offline): left alone.
+        assertEquals(none, w.check(60_000, 0, true))
+        // Playing: nothing to do.
+        var f = 0
+        for (t in 62_000L..80_000L step 2_000) { f += 100; assertEquals(none, w.check(t, f, true)) }
+        // Hung: opened again after 8 seconds, then given 15 to start.
+        assertEquals(none, w.check(86_000, f, true))
+        assertEquals(reopen, w.check(88_000, f, true))
+        w.reopened(88_000)
+        assertEquals(none, w.check(100_000, 0, true))
+        assertEquals(reopen, w.check(103_000, 0, true))
+        w.reopened(103_000)
+        // Back, then stopped on purpose: left alone.
+        assertEquals(none, w.check(105_000, 50, true))
+        assertEquals(none, w.check(130_000, 50, false))
+        assertEquals(none, w.check(136_000, 50, true))
+        // It gives up after five tries in a row.
+        w.reset(0); w.check(1_000, 5, true)
+        var now = 1_000L
+        repeat(5) { now += 20_000; assertEquals(reopen, w.check(now, 0, true)); w.reopened(now) }
+        assertEquals(app.adamtv.tv.player.LiveWatch.Action.GiveUp, w.check(now + 20_000, 0, true))
+    }
 }

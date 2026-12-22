@@ -1,0 +1,49 @@
+package app.adamtv.tv.player
+
+/**
+ * Notices a live channel whose picture has stopped. Channels that never showed a picture (radio,
+ * offline) are left to the normal error handling.
+ */
+class LiveWatch {
+    enum class Action { None, Reopen, GiveUp }
+
+    private var frames = 0
+    private var started = false
+    private var movedAt = 0L
+    private var limit = HUNG_MS
+    private var reopens = 0
+
+    /** Another channel was opened. */
+    fun reset(now: Long) { frames = 0; started = false; reopens = 0; limit = HUNG_MS; movedAt = now }
+
+    /** The same channel was opened again: give it time to start. */
+    fun reopened(now: Long) { frames = 0; limit = START_MS; movedAt = now }
+
+    /** [shown] = pictures shown by the decoder so far; [wanted] = it should be playing now. */
+    fun check(now: Long, shown: Int, wanted: Boolean): Action {
+        if (shown != frames) {
+            frames = shown
+            if (shown > 0) { started = true; movedAt = now; limit = HUNG_MS }
+        }
+        if (!wanted) { movedAt = now; return Action.None }
+        if (now - movedAt < limit) {
+            if (limit == HUNG_MS && movedAt == now) steady(now)
+            return Action.None
+        }
+        if (!started) return Action.None
+        if (reopens >= MAX_REOPENS) return Action.GiveUp
+        reopens++
+        lastReopen = now
+        return Action.Reopen
+    }
+
+    private var lastReopen = 0L
+    /** Playing well for a minute: earlier hangs no longer count. */
+    private fun steady(now: Long) { if (reopens > 0 && now - lastReopen > 60_000) reopens = 0 }
+
+    companion object {
+        const val HUNG_MS = 8_000L
+        const val START_MS = 15_000L
+        const val MAX_REOPENS = 5
+    }
+}
