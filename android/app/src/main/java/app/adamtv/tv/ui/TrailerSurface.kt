@@ -127,6 +127,7 @@ private class TrailerWeb private constructor(ctx: Context) {
 
     private fun onState(s: String) {
         if (dead) return
+        if (s != "ready") main.removeCallbacks(watchdog)   // playing, ended or refused: it answers
         when {
             s == "ready" -> { ready = true; wanted?.let { start(it.first, it.second) } }
             s.startsWith("error") || s == "offline" -> Log.w("ATV", "Trailer: $s")
@@ -138,10 +139,17 @@ private class TrailerWeb private constructor(ctx: Context) {
         if (dead) return
         wanted = ids to muted
         view.onResume()
+        main.removeCallbacks(watchdog)
+        main.postDelayed(watchdog, 8_000)
         if (ready) start(ids, muted)
-        // The page is loaded once per run. If YouTube couldn't be reached then (Wi-Fi not back yet
-        // after sleep, say), trailers stayed off until ATV was restarted: load it again.
+        // The page is loaded once per run. When that went wrong (seen on Adam's Fire Stick after an
+        // update), trailers stayed off until ATV was restarted: load it again.
         else if (SystemClock.elapsedRealtime() - loadedAt > 10_000) loadPage()
+    }
+
+    /** Nothing after 8 seconds on one title: YouTube's player is stuck, so start it afresh (once per title). */
+    private val watchdog = Runnable {
+        if (!dead && wanted != null) { Log.w("ATV", "Trailer player stuck (ready=$ready), loading it again"); loadPage() }
     }
 
     private fun start(ids: List<String>, muted: Boolean) {
@@ -151,6 +159,7 @@ private class TrailerWeb private constructor(ctx: Context) {
 
     fun stop() {
         wanted = null
+        main.removeCallbacks(watchdog)
         if (dead) return
         if (ready) view.evaluateJavascript("stop()", null)
         listener?.invoke(false)

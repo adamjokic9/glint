@@ -138,7 +138,8 @@ struct TrailerWebView: NSViewRepresentable {
         /// YouTube's player has loaded and takes commands.
         private var ready = false
         private var loadedAt = Date.distantPast
-        var wanted: (ids: [String], muted: Bool)?
+        var wanted: (ids: [String], muted: Bool)? { didSet { if wanted == nil { watchdog?.cancel() } } }
+        private var watchdog: Task<Void, Never>?
 
         func loadPage() {
             ready = false
@@ -152,6 +153,12 @@ struct TrailerWebView: NSViewRepresentable {
             if ready { start(ids, muted: muted) }
             // YouTube couldn't be reached when the page loaded (Wi-Fi not back yet after sleep): try again.
             else if Date().timeIntervalSince(loadedAt) > 10 { loadPage() }
+            // Nothing after 8 seconds on one title: the player is stuck, so start it afresh (once per title).
+            watchdog?.cancel()
+            watchdog = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(8))
+                if !Task.isCancelled, let self, self.wanted != nil { self.loadPage() }
+            }
         }
 
         private func start(_ ids: [String], muted: Bool) {
@@ -164,6 +171,7 @@ struct TrailerWebView: NSViewRepresentable {
         func userContentController(_ ucc: WKUserContentController, didReceive message: WKScriptMessage) {
             let s = message.body as? String ?? ""
             if s == "ready" { ready = true; if let w = wanted { start(w.ids, muted: w.muted) } }
+            else { watchdog?.cancel() }   // playing, ended or refused: it answers
             onPlaying(s == "playing")
         }
     }
