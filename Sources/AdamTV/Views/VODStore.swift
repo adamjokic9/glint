@@ -23,6 +23,10 @@ final class VODStore<Item: VODTitle>: ObservableObject {
     private let fetch: @Sendable () async throws -> ([Category], [Item])
     private var loadedUpdate: Int?
     private var index: (version: Int, blocked: Set<String>, titles: TitleMatch.Index<Item>)?
+    /// What `trendingRows` were matched from, so opening the tab after the background match doesn't redo it.
+    private var matchedFor: TrendingKey?
+    /// The download in progress, shared by the background prefetch and the tab.
+    private var loading: (update: Int, task: Task<Void, Never>)?
 
     init(kind: String, api: XtreamAPI, fetch: @escaping @Sendable () async throws -> ([Category], [Item])) {
         self.kind = kind
@@ -33,6 +37,14 @@ final class VODStore<Item: VODTitle>: ObservableObject {
     /// From disk first, then from the server: once per run, and again after each playlist update.
     func load(update: Int) async {
         guard loadedUpdate != update else { return }
+        if let l = loading, l.update == update { await l.task.value; return }
+        let t = Task { await loadNow(update: update) }
+        loading = (update, t)
+        await t.value
+        if loading?.update == update { loading = nil }
+    }
+
+    private func loadNow(update: Int) async {
         if items.isEmpty, let c = await DiskCache.shared.read(cacheKey, as: CachedTitles<Item>.self) { set(c.categories, c.items) }
         error = nil
         do {
@@ -72,7 +84,9 @@ final class VODStore<Item: VODTitle>: ObservableObject {
     /// The enabled charts matched against the playlist, off the main thread.
     func matchTrending(_ charts: [String: [TMDBTitle]], blocked: Set<String>) async {
         let s = AppSettings.shared
-        guard s.showTrending, !items.isEmpty else { trendingRows = []; return }
+        guard s.showTrending, !items.isEmpty else { trendingRows = []; matchedFor = nil; return }
+        let key = TrendingKey(version: version, charts: charts, blocked: blocked, on: true, services: s.trendingServices)
+        if key == matchedFor { return }
         let rows = Trending.enabledLists().map { (Trending.listTitle($0, region: s.trendingRegion), charts[kind + ":" + $0] ?? []) }
         guard rows.contains(where: { !$0.1.isEmpty }) else { trendingRows = []; return }
         // Cleaning up every title is the slow part, so it's done once per list and reused for each chart.
@@ -85,7 +99,17 @@ final class VODStore<Item: VODTitle>: ObservableObject {
         let matched = await Task.detached(priority: .utility) {
             rows.map { TrendingMatch(title: $0.0, items: titles.match($0.1, limit: 40)) }
         }.value
-        if !Task.isCancelled { trendingRows = matched }
+        if !Task.isCancelled { trendingRows = matched; matchedFor = key }
+    }
+
+    /// Loads the list and today's charts and matches them in the background when the app opens,
+    /// so the tab shows its Trending rows straight away.
+    func prefetchTrending(update: Int) async {
+        let s = AppSettings.shared
+        guard s.showTrending, Trending.hasKey else { return }
+        await load(update: update)
+        await Trending.shared.ensure(kind)
+        await matchTrending(Trending.shared.charts, blocked: s.blocked(kind, categories))
     }
 }
 

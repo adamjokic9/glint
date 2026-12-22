@@ -85,6 +85,12 @@ struct MainView: View {
         .environmentObject(library)
         .environmentObject(playback)
         .task { await live.load() }
+        // Movies and Series Trending rows, filled in the background a few seconds after start (Live loads first).
+        .task {
+            try? await Task.sleep(for: .seconds(4))
+            await movies.prefetchTrending(update: live.playlistUpdate)
+            await series.prefetchTrending(update: live.playlistUpdate)
+        }
         // Scores for alerts in any tab (and for Sports itself).
         .task { await sports.run() }
         .overlay(alignment: .top) {
