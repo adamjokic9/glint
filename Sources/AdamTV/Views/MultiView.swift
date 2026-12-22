@@ -52,7 +52,7 @@ final class MultiViewModel: ObservableObject {
         case .change(let id):
             guard let i = tiles.firstIndex(where: { $0.id == id }) else { return }
             tiles[i].channel = ch
-            tiles[i].player.load(api.liveURL(ch))
+            tiles[i].player.load(api.liveURL(ch), live: true)
             applyAudio()
         }
     }
@@ -65,7 +65,7 @@ final class MultiViewModel: ObservableObject {
         let tile = Tile(channel: ch, player: p)
         tiles.append(tile)
         if audio == nil { audio = tile.id }
-        p.load(api.liveURL(ch))
+        p.load(api.liveURL(ch), live: true)
         applyAudio()
     }
 

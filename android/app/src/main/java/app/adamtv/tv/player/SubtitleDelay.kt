@@ -54,13 +54,14 @@ object SubtitleDelay {
 
     /** Renderers whose text renderer follows the delay, and whose video renderer skips safely in 4K movies. */
     fun renderersFactory(ctx: Context, plainSound: Boolean, isLive: () -> Boolean): DefaultRenderersFactory = object : DefaultRenderersFactory(ctx) {
-        /** [plainSound]: decode Dolby here instead of passing it to the TV. The stick only has room for a few
-         *  Dolby outputs, so a Multiview screen could fail ("audio track init failed") even while muted. */
+        /** [plainSound]: decode Dolby here and mix it to stereo instead of passing it to the TV. The stick has one
+         *  output for Dolby and surround, so a Multiview screen could fail ("audio track init failed") even while muted. */
         @Suppress("DEPRECATION")
         override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink? =
             if (!plainSound) super.buildAudioSink(context, enableFloatOutput, enableAudioTrackPlaybackParams)
             else DefaultAudioSink.Builder()   // without a context: plain PCM only
                 .setAudioCapabilities(AudioCapabilities.DEFAULT_AUDIO_CAPABILITIES)
+                .setAudioProcessors(arrayOf(StereoMix()))
                 .setEnableFloatOutput(enableFloatOutput)
                 .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
                 .build()

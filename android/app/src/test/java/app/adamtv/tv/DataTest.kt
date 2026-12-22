@@ -261,4 +261,19 @@ class DataTest {
         DiskCache.fileFor("t").writeText("{\"categories\":[")
         assertNull(DiskCache.read<CachedMovies>("t"))
     }
+
+    /** Multiview mixes surround to stereo: the centre goes to both sides, each surround to its own. */
+    @Test fun surroundBecomesStereo() {
+        val mix = app.adamtv.tv.player.StereoMix()
+        val pcm = androidx.media3.common.C.ENCODING_PCM_16BIT
+        val out = mix.configure(androidx.media3.common.audio.AudioProcessor.AudioFormat(48000, 6, pcm))
+        assertEquals(2, out.channelCount)
+        mix.flush()
+        val buf = java.nio.ByteBuffer.allocateDirect(24).order(java.nio.ByteOrder.nativeOrder())
+        for (v in listOf(0, 0, 1000, 9000, 0, 0, 0, 0, 0, 0, 1000, 0)) buf.putShort(v.toShort())
+        buf.flip()
+        mix.queueInput(buf)
+        val o = mix.output
+        assertEquals(listOf(495, 495, 495, 0), List(4) { o.short.toInt() })
+    }
 }
