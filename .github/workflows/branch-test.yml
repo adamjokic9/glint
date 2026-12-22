@@ -20,7 +20,7 @@ jobs:
           TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
         run: |
           cd android && chmod +x gradlew
-          ./gradlew --no-daemon testReleaseUnitTest assembleRelease -PversionCode=141 -PversionName=0.2.141 -PupdateRepo=${{ github.repository }}
+          ./gradlew --no-daemon testReleaseUnitTest assembleRelease -PversionCode=146 -PversionName=0.2.146 -PupdateRepo=${{ github.repository }}
       - name: Put the test APK where the Fire Stick test can fetch it (pre-release, the in-app updater ignores it)
         env: { GH_TOKEN: '${{ github.token }}' }
         run: |
