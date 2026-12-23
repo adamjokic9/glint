@@ -265,10 +265,7 @@ object PlayerHost {
         val p = _player ?: return
         val url = currentUrl.value ?: return
         if (!isLive || p.playbackState != Player.STATE_READY) return
-        p.stop()
-        p.setMediaItem(item(url, true))
-        p.prepare()
-        p.playWhenReady = true
+        reopenLive(url)
     }
 
     fun stop() {
