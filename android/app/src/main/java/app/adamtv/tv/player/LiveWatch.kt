@@ -8,6 +8,8 @@ class LiveWatch {
     enum class Action { None, Reopen, GiveUp }
 
     private var frames = 0
+    /** Pictures have been shown since the channel was last opened. */
+    val showing get() = frames > 0
     private var started = false
     private var movedAt = 0L
     private var limit = HUNG_MS

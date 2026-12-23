@@ -85,7 +85,7 @@ object PlayerHost {
     /** A configured ExoPlayer. [light] = small buffer, used for extra multiview screens. */
     fun newPlayer(light: Boolean = false): ExoPlayer {
         // Text renderer follows the subtitle timing setting (SubtitleDelay).
-        val renderers = SubtitleDelay.renderersFactory(appContext, plainSound = light) { light || isLive }
+        val renderers = SubtitleDelay.renderersFactory(appContext, plainSound = light, onSoundSkipped = { if (!light) soundSkipped() }) { light || isLive }
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
             .setEnableDecoderFallback(true)
         val extractors = DefaultExtractorsFactory()
@@ -130,13 +130,7 @@ object PlayerHost {
             // picture hangs, so open the channel again right away.
             override fun onAudioSinkError(eventTime: AnalyticsListener.EventTime, audioSinkError: Exception) {
                 val e = audioSinkError as? AudioSink.UnexpectedDiscontinuityException ?: return
-                val url = currentUrl.value ?: return
-                if (!isLive || kotlin.math.abs(e.actualPresentationTimeUs - e.expectedPresentationTimeUs) < 5_000_000) return
-                if (!liveWatch.mayReopenAfterJump(android.os.SystemClock.elapsedRealtime())) return
-                android.util.Log.w("ATV", "Live feed started over, opening the channel again")
-                main.removeCallbacksAndMessages(null)
-                reopenLive(url)
-                main.postDelayed(checkLive, 2_000)
+                if (kotlin.math.abs(e.actualPresentationTimeUs - e.expectedPresentationTimeUs) >= 5_000_000) feedJumped()
             }
         })
         p.addListener(object : Player.Listener {
@@ -200,6 +194,27 @@ object PlayerHost {
         p.prepare()
         p.playWhenReady = true
         liveWatch.reopened(android.os.SystemClock.elapsedRealtime())
+    }
+
+    private fun feedJumped() {
+        val url = currentUrl.value ?: return
+        if (!isLive || !liveWatch.mayReopenAfterJump(android.os.SystemClock.elapsedRealtime())) return
+        android.util.Log.w("ATV", "Live feed started over, opening the channel again")
+        main.removeCallbacksAndMessages(null)
+        reopenLive(url)
+        main.postDelayed(checkLive, 2_000)
+    }
+
+    @Volatile private var skippedAt = 0L
+    /**
+     * A feed that jumps to before the point where the channel was opened isn't reported as a jump:
+     * the player throws its sound away as too old. Playback thread, for every piece thrown away.
+     */
+    private fun soundSkipped() {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (!isLive || now - skippedAt < 1_000) return
+        skippedAt = now
+        main.post { if (liveWatch.showing) feedJumped() }
     }
 
     private val liveWatch = LiveWatch()
