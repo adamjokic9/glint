@@ -130,7 +130,7 @@ object PlayerHost {
             // picture hangs, so open the channel again right away.
             override fun onAudioSinkError(eventTime: AnalyticsListener.EventTime, audioSinkError: Exception) {
                 val e = audioSinkError as? AudioSink.UnexpectedDiscontinuityException ?: return
-                if (kotlin.math.abs(e.actualPresentationTimeUs - e.expectedPresentationTimeUs) >= 5_000_000) feedJumped()
+                if (LiveWatch.isRestart(e.actualPresentationTimeUs - e.expectedPresentationTimeUs)) feedJumped()
             }
         })
         p.addListener(object : Player.Listener {
@@ -166,11 +166,18 @@ object PlayerHost {
         return true
     }
 
-    fun describe(e: PlaybackException) = when (e.errorCode) {
-        PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> "The server refused this stream. It may be offline, or your connection limit is reached."
+    fun describe(e: PlaybackException, live: Boolean = isLive) = when (e.errorCode) {
+        PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ->
+            // 458: the provider's code for too many devices at once.
+            if ((e.cause as? androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)?.responseCode == 458)
+                "Your account is already in use on another device. Stop it there, then try again."
+            else "The server refused this stream. It may be offline, or your connection limit is reached."
         PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
         PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> "Couldn't connect to the stream."
-        PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
+        // An offline channel often sends a web page or nothing at all instead of video.
+        PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ->
+            if (live) "This channel isn't sending any video right now. It may be offline."
+            else "This stream's format isn't supported on this device."
         PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED -> "This stream's format isn't supported on this device."
         else -> "Playback failed (${e.errorCodeName})."
     }

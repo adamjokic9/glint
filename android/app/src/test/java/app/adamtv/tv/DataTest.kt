@@ -287,15 +287,15 @@ class DataTest {
         // Playing: nothing to do.
         var f = 0
         for (t in 62_000L..80_000L step 2_000) { f += 100; assertEquals(none, w.check(t, f, true)) }
-        // Hung: opened again after 8 seconds, then given 15 to start.
-        assertEquals(none, w.check(86_000, f, true))
-        assertEquals(reopen, w.check(88_000, f, true))
-        w.reopened(88_000)
-        assertEquals(none, w.check(100_000, 0, true))
-        assertEquals(reopen, w.check(103_000, 0, true))
-        w.reopened(103_000)
+        // Hung: opened again after 12 seconds, then given 15 to start.
+        assertEquals(none, w.check(90_000, f, true))
+        assertEquals(reopen, w.check(92_000, f, true))
+        w.reopened(92_000)
+        assertEquals(none, w.check(104_000, 0, true))
+        assertEquals(reopen, w.check(107_000, 0, true))
+        w.reopened(107_000)
         // Back, then stopped on purpose: left alone.
-        assertEquals(none, w.check(105_000, 50, true))
+        assertEquals(none, w.check(109_000, 50, true))
         assertEquals(none, w.check(130_000, 50, false))
         assertEquals(none, w.check(136_000, 50, true))
         // It gives up after five tries in a row.
@@ -303,6 +303,13 @@ class DataTest {
         var now = 1_000L
         repeat(5) { now += 20_000; assertEquals(reopen, w.check(now, 0, true)); w.reopened(now) }
         assertEquals(app.adamtv.tv.player.LiveWatch.Action.GiveUp, w.check(now + 20_000, 0, true))
+    }
+
+    @Test fun onlyAFeedStartingOverIsOpenedAgain() {
+        val restart = app.adamtv.tv.player.LiveWatch.Companion::isRestart
+        assertTrue(restart(-130_000_000)); assertTrue(restart(-24_000_000)); assertTrue(restart(900_000_000))
+        // Lost seconds, seen on a real channel: plays on.
+        assertFalse(restart(5_200_000)); assertFalse(restart(10_400_000)); assertFalse(restart(-400_000))
     }
 
     @Test fun jumpingFeedIsOpenedAgainButNotForever() {

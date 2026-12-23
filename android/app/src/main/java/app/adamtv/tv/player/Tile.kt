@@ -41,7 +41,7 @@ class TilePlayer(val url: String) {
                 if (retries < 4) retry()
                 else error.value = if (e.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS)
                     "The server refused another stream. Your account may not allow this many at once."
-                else PlayerHost.describe(e)
+                else PlayerHost.describe(e, live = true)
             }
         })
         player.volume = 0f

@@ -54,7 +54,14 @@ class LiveWatch {
     private fun steady(now: Long) { if (reopens > 0 && now - lastReopen > 60_000) reopens = 0 }
 
     companion object {
-        const val HUNG_MS = 8_000L
+        const val HUNG_MS = 12_000L   // longer than the gaps of 5 to 10 s some feeds have
+
+        /**
+         * Is a jump of the stream's clock the feed starting over? Backwards: yes. Forwards it is
+         * usually a few lost seconds, which play on by themselves; opening the channel again only
+         * makes the server send the same gap once more.
+         */
+        fun isRestart(jumpUs: Long) = jumpUs <= -5_000_000 || jumpUs >= 60_000_000
         const val START_MS = 15_000L
         const val MAX_REOPENS = 5
     }
