@@ -18,8 +18,8 @@ class LiveWatch {
     /** Another channel was opened. */
     fun reset(now: Long) { frames = 0; started = false; reopens = 0; limit = HUNG_MS; movedAt = now }
 
-    /** The same channel was opened again: give it time to start. */
-    fun reopened(now: Long) { frames = 0; limit = START_MS; movedAt = now }
+    /** The same channel was opened again: give it time to start, more each time (some take 15 seconds). */
+    fun reopened(now: Long) { frames = 0; limit = START_MS[(reopens - 1).coerceIn(0, START_MS.size - 1)]; movedAt = now }
 
     /** [shown] = pictures shown by the decoder so far; [wanted] = it should be playing now. */
     fun check(now: Long, shown: Int, wanted: Boolean): Action {
@@ -62,7 +62,7 @@ class LiveWatch {
          * makes the server send the same gap once more.
          */
         fun isRestart(jumpUs: Long) = jumpUs <= -5_000_000 || jumpUs >= 60_000_000
-        const val START_MS = 15_000L
+        private val START_MS = longArrayOf(15_000, 25_000, 40_000)
         const val MAX_REOPENS = 5
     }
 }

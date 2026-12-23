@@ -301,8 +301,8 @@ class DataTest {
         // It gives up after five tries in a row.
         w.reset(0); w.check(1_000, 5, true)
         var now = 1_000L
-        repeat(5) { now += 20_000; assertEquals(reopen, w.check(now, 0, true)); w.reopened(now) }
-        assertEquals(app.adamtv.tv.player.LiveWatch.Action.GiveUp, w.check(now + 20_000, 0, true))
+        repeat(5) { now += 41_000; assertEquals(reopen, w.check(now, 0, true)); w.reopened(now) }
+        assertEquals(app.adamtv.tv.player.LiveWatch.Action.GiveUp, w.check(now + 41_000, 0, true))
     }
 
     @Test fun onlyAFeedStartingOverIsOpenedAgain() {
