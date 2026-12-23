@@ -16,6 +16,8 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.extractor.DefaultExtractorsFactory
@@ -122,6 +124,21 @@ object PlayerHost {
     private fun build(): ExoPlayer {
         val p = newPlayer()
         p.setVideoFrameMetadataListener(frameListener)
+        p.addAnalyticsListener(object : AnalyticsListener {
+            // Some channels' feeds start over every few minutes: the clock inside the stream jumps by
+            // minutes while the connection stays open. Sound and picture then no longer line up and the
+            // picture hangs, so open the channel again right away.
+            override fun onAudioSinkError(eventTime: AnalyticsListener.EventTime, audioSinkError: Exception) {
+                val e = audioSinkError as? AudioSink.UnexpectedDiscontinuityException ?: return
+                val url = currentUrl.value ?: return
+                if (!isLive || kotlin.math.abs(e.actualPresentationTimeUs - e.expectedPresentationTimeUs) < 5_000_000) return
+                if (!liveWatch.mayReopenAfterJump(android.os.SystemClock.elapsedRealtime())) return
+                android.util.Log.w("ATV", "Live feed started over, opening the channel again")
+                main.removeCallbacksAndMessages(null)
+                reopenLive(url)
+                main.postDelayed(checkLive, 2_000)
+            }
+        })
         p.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) { playing.value = isPlaying; if (isPlaying) retries = 0 }
             override fun onPlaybackStateChanged(state: Int) {

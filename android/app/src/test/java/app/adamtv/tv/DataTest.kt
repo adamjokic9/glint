@@ -304,4 +304,14 @@ class DataTest {
         repeat(5) { now += 20_000; assertEquals(reopen, w.check(now, 0, true)); w.reopened(now) }
         assertEquals(app.adamtv.tv.player.LiveWatch.Action.GiveUp, w.check(now + 20_000, 0, true))
     }
+
+    @Test fun jumpingFeedIsOpenedAgainButNotForever() {
+        val w = app.adamtv.tv.player.LiveWatch()
+        assertTrue(w.mayReopenAfterJump(100_000))
+        assertFalse(w.mayReopenAfterJump(103_000))
+        assertTrue(w.mayReopenAfterJump(114_000))
+        assertTrue(w.mayReopenAfterJump(125_000))
+        assertFalse(w.mayReopenAfterJump(140_000))
+        assertTrue(w.mayReopenAfterJump(170_000))
+    }
 }

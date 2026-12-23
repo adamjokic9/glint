@@ -37,6 +37,16 @@ class LiveWatch {
         return Action.Reopen
     }
 
+    private val jumps = ArrayDeque<Long>()
+
+    /** The feed's clock jumped. Opened again at most 3 times a minute; [check] covers the rest. */
+    fun mayReopenAfterJump(now: Long): Boolean {
+        while (jumps.isNotEmpty() && now - jumps.first() > 60_000) jumps.removeFirst()
+        if (jumps.size >= 3 || (jumps.isNotEmpty() && now - jumps.last() < 5_000)) return false
+        jumps.addLast(now)
+        return true
+    }
+
     private var lastReopen = 0L
     /** Playing well for a minute: earlier hangs no longer count. */
     private fun steady(now: Long) { if (reopens > 0 && now - lastReopen > 60_000) reopens = 0 }
