@@ -147,7 +147,7 @@ fun SportsScreen(
     var focusId by Sports.focusedGame
     val boxes = remember { mutableStateMapOf<String, BoxScore>() }
     val listState = remember(selected, day) { LazyGridState() }
-    val firstRow = remember { FocusRequester() }
+    val firstRow = remember { FocusTarget() }
     /** Watch (or Stats for a finished game) in the score bug: where holding OK on a game lands. */
     val bugEntry = remember { FocusRequester() }
     /** OK is still held after a hold moved the focus: its repeats and release must not press Watch. */
@@ -256,7 +256,7 @@ fun SportsScreen(
                 picking = picking, picked = Sports.multi.size, openingMulti = openingMulti, note = multiNote,
                 onPickMode = { on -> picking = on; multiNote = null; if (!on) Sports.multi.clear() },
                 onMulti = { openMulti() },
-                onDown = { scope.launch { runCatching { listState.scrollToItem(0) }; focusWhenReady(firstRow) }; true },
+                onDown = { scope.launch { runCatching { listState.scrollToItem(0) }; focusWhenReady(firstRow.requester) }; true },
             ) { scope.launch { Sports.refreshNow() } }
             Row(Modifier.weight(1f).fillMaxWidth()) {
                 Box(Modifier.weight(1f).fillMaxHeight()) {
@@ -439,16 +439,25 @@ private fun Header(
             }
         }
         SpacerW(8.dp)
+        // One button for both steps, so the cursor stays on it when picking starts.
+        val multiFr = remember { FocusRequester() }
+        DayPill(
+            when {
+                picking && openingMulti -> "Finding channels…"
+                picking -> "Open Multiview ($picked)"
+                picked > 0 -> "Multiview ($picked)"
+                else -> "Multiview"
+            }, if (picking) picked >= 2 else picked > 0,
+            Modifier.focusRequester(multiFr),
+        ) { if (!picking) onPickMode(true) else if (picked >= 2) onMulti() }
+        SpacerW(5.dp)
         if (picking) {
             // While picking, the days make way for Open / Cancel.
-            DayPill(if (openingMulti) "Finding channels…" else "Open Multiview ($picked)", picked >= 2) { if (picked >= 2) onMulti() }
-            SpacerW(5.dp)
-            DayPill("Cancel", false) { onPickMode(false) }
+            // Cancel goes away once pressed: hand the cursor to the button next to it first.
+            DayPill("Cancel", false) { runCatching { multiFr.requestFocus() }; onPickMode(false) }
             SpacerW(5.dp)
         } else {
-            DayPill(if (picked > 0) "Multiview ($picked)" else "Multiview", picked > 0) { onPickMode(true) }
-            SpacerW(5.dp)
-            if (onStandings != null) { DayPill("Standings", false, onStandings); SpacerW(5.dp) }
+            if (onStandings != null) { DayPill("Standings", false, onClick = onStandings); SpacerW(5.dp) }
         }
         if (!picking) for (d in DAYS) {
             val label = when (d) {
@@ -469,8 +478,8 @@ private fun Modifier.onDownKey(action: () -> Boolean): Modifier = this.onPreview
 }
 
 @Composable
-internal fun DayPill(text: String, on: Boolean, onClick: () -> Unit) {
-    Focusable(onClick, Modifier.height(28.dp), radius = 14.dp, focusScale = 1.04f) { f ->
+internal fun DayPill(text: String, on: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Focusable(onClick, modifier.height(28.dp), radius = 14.dp, focusScale = 1.04f) { f ->
         Box(
             Modifier.fillMaxHeight().background(if (on) C.text else C.surfaceHigh).padding(horizontal = 11.dp),
             contentAlignment = Alignment.Center,
@@ -490,11 +499,11 @@ private suspend fun focusWhenReady(fr: FocusRequester): Boolean {
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 private fun GameList(
-    sections: List<GameSection>, finding: String?, focused: String?, picking: Boolean, state: LazyGridState, firstRow: FocusRequester,
+    sections: List<GameSection>, finding: String?, focused: String?, picking: Boolean, state: LazyGridState, firstRow: FocusTarget,
     onRestoreFailed: () -> Unit, onFocusGame: (SportsGame) -> Unit, onPick: (SportsGame, Boolean) -> Unit,
 ) {
     val firstKey = sections.firstOrNull()?.let { s -> s.games.firstOrNull()?.let { s.id + "-" + it.id } }
-    val back = remember { FocusRequester() }
+    val back = remember { FocusTarget() }
     // Back from a game: scroll to the row that was opened and focus it.
     val restore = Sports.restoreFocus.value
     LaunchedEffect(restore) {
@@ -508,7 +517,7 @@ private fun GameList(
             for (g in s.games) { if (g.league + "-" + g.id == key && at < 0) { at = i; want = g.id }; i++ }
         }
         delay(150)
-        val ok = at >= 0 && runCatching { state.scrollToItem(maxOf(0, at - 3)) }.isSuccess && focusWhenReady(back)
+        val ok = at >= 0 && runCatching { state.scrollToItem(maxOf(0, at - 3)) }.isSuccess && focusWhenReady(back.requester)
         if (!ok) onRestoreFailed()
         else {
             // Closing the player can hand focus to the first game a moment later (the list's
@@ -517,7 +526,7 @@ private fun GameList(
             val firstId = sections.firstOrNull()?.games?.firstOrNull()?.id
             repeat(8) {
                 delay(150)
-                if (firstId != want && Sports.focusedGame.value == firstId) runCatching { back.requestFocus() }
+                if (firstId != want && Sports.focusedGame.value == firstId) runCatching { back.requester.requestFocus() }
             }
         }
         Sports.restoreFocus.value = false
@@ -528,7 +537,8 @@ private fun GameList(
         GridCells.Fixed(2),
         // Focus arriving from outside (the tabs) lands on the first game, not whichever card is level.
         Modifier.fillMaxSize().focusProperties {
-            enter = { if (Sports.restoreFocus.value) back else if (state.firstVisibleItemIndex <= 1) firstRow else FocusRequester.Default }
+            // Coming back from a game, its card can be further down than what is on screen.
+            enter = { if (Sports.restoreFocus.value) back.orDefault() else if (state.firstVisibleItemIndex <= 1) firstRow.orDefault() else FocusRequester.Default }
         },
         state = state,
         contentPadding = PaddingValues(top = 4.dp, bottom = 16.dp, start = 4.dp, end = 6.dp),
@@ -545,8 +555,8 @@ private fun GameList(
             items(s.games, key = { s.id + "-" + it.id }) { g ->
                 val key = s.id + "-" + g.id
                 val fr = Modifier
-                    .then(if (key == firstKey) Modifier.focusRequester(firstRow) else Modifier)
-                    .then(if (g.league + "-" + g.id == Sports.lastGame) Modifier.focusRequester(back) else Modifier)
+                    .then(if (key == firstKey) Modifier.focusTargetOf(firstRow) else Modifier)
+                    .then(if (g.league + "-" + g.id == Sports.lastGame) Modifier.focusTargetOf(back) else Modifier)
                 GameCard(g, g.id == focused, finding == g.id, Sports.isFavorite(g), Sports.multi.any { it.id == g.id },
                     Sports.hasReminder(g), h24, picking, fr, onFocus = { onFocusGame(g) }, onLongClick = { onPick(g, true) }) { onPick(g, false) }
             }

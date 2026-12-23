@@ -86,15 +86,18 @@ class VodLoadControl(
 
 /**
  * Movies and episodes try longer to pick up a dropped download (Wi-Fi blip, provider hiccup), which
- * often passes unseen while there's video loaded ahead. Live TV keeps the player's normal rules.
+ * often passes unseen while there's video loaded ahead. Live TV keeps the player's normal rules, except
+ * that a channel which was already playing and dropped is opened from scratch (PlayerHost.retry):
+ * joined on by the player itself, the new connection's clock doesn't match and the picture can hang.
  */
-class VodRetryPolicy(private val isLive: () -> Boolean) : DefaultLoadErrorHandlingPolicy() {
+class VodRetryPolicy(private val isLive: () -> Boolean, private val isPlaylist: () -> Boolean = { false }) : DefaultLoadErrorHandlingPolicy() {
     override fun getMinimumLoadableRetryCount(dataType: Int) =
         if (isLive()) super.getMinimumLoadableRetryCount(dataType) else 6
 
     override fun getRetryDelayMsFor(info: LoadErrorHandlingPolicy.LoadErrorInfo): Long =
+        if (isLive() && !isPlaylist() && info.loadEventInfo.bytesLoaded > 0) C.TIME_UNSET
         // The server answered with an error: a few tries are enough to know.
-        if (!isLive() && info.exception is HttpDataSource.InvalidResponseCodeException && info.errorCount > DEFAULT_MIN_LOADABLE_RETRY_COUNT)
+        else if (!isLive() && info.exception is HttpDataSource.InvalidResponseCodeException && info.errorCount > DEFAULT_MIN_LOADABLE_RETRY_COUNT)
             C.TIME_UNSET
         else super.getRetryDelayMsFor(info)
 }

@@ -315,6 +315,7 @@ private fun GroupsPane(live: LiveStore, movies: VodStore<Movie>, series: VodStor
     }
     val ordered = Prefs.ordered(kind, cats)
     var pin by remember { mutableStateOf(false) }
+    var unlocking by remember { mutableStateOf<String?>(null) }
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     // The row being moved, and which arrow you used, so the list follows it and focus stays on it.
     var moved by remember { mutableStateOf<Pair<String, Int>?>(null) }
@@ -363,6 +364,7 @@ private fun GroupsPane(live: LiveStore, movies: VodStore<Movie>, series: VodStor
                 }
                 IconButton(if (locked) Icons.Filled.Lock else Icons.Filled.LockOpen, if (locked) C.warn else C.dim) {
                     if (!Prefs.hasPin) pin = true
+                    else if (locked && !Prefs.unlocked.value) unlocking = key   // taking a lock off needs the PIN
                     else Prefs.lockedCategories = if (locked) Prefs.lockedCategories - key else Prefs.lockedCategories + key
                 }
                 val isMoved = moved?.first == key
@@ -371,6 +373,12 @@ private fun GroupsPane(live: LiveStore, movies: VodStore<Movie>, series: VodStor
             }
         }
         item { Pill("Reset group order", { Prefs.categoryOrder = Prefs.categoryOrder.filter { !it.startsWith("$kind:") } }) }
+    }
+    unlocking?.let { key ->
+        PinDialog("Enter your PIN to unlock this group") { p ->
+            if (p != null && Prefs.checkPin(p)) Prefs.lockedCategories = Prefs.lockedCategories - key
+            unlocking = null
+        }
     }
     if (pin) ChoiceDialog("Set a PIN first in Parental control", listOf("ok" to "OK"), "ok", {}) { pin = false }
 }
@@ -523,12 +531,12 @@ private fun PlayerPane() = Pane {
     }
     item {
         ChoiceRow("Match frame rate", listOf("fullscreen" to "Full screen and movies", "always" to "Always (also the preview)", "off" to "Off"),
-            Prefs.matchFrameRate, "Switches the TV to 50, 60 or 24 Hz to fit the video for smoother motion. The screen blinks once when it changes.") {
+            Prefs.matchFrameRate, "Smoother motion. The screen blinks once when it changes.") {
             Prefs.matchFrameRate = it; app.adamtv.tv.player.RefreshRate.refresh()
         }
     }
     item { ToggleRow("Tunneled playback", Prefs.tunneling, "Can make 4K smoother on some Fire TVs") { Prefs.tunneling = it; PlayerHost.reset() } }
-    item { TextRow("User agent", Prefs.userAgent, "AdamTV/1.0 (leave empty for default)") { Prefs.userAgent = it; PlayerHost.reset() } }
+    item { TextRow("User agent", Prefs.userAgent, "AdamTV/1.0 (leave empty for default)") { Prefs.userAgent = it; app.adamtv.tv.data.XtreamApi.userAgent = it.ifBlank { "AdamTV/1.0" }; PlayerHost.reset() } }
 }
 
 @Composable
@@ -539,7 +547,9 @@ private fun ParentalPane() {
         item { Caption("Parental control") }
         item { SettingRow(if (Prefs.hasPin) "Change PIN" else "Set PIN", if (Prefs.hasPin) "On" else "Off") { mode = if (Prefs.hasPin) "verify-change" else "new" } }
         if (Prefs.hasPin) item { SettingRow("Remove PIN") { mode = "verify-remove" } }
-        item { ToggleRow("Lock adult groups automatically", Prefs.lockAdult, if (Prefs.hasPin) "Groups named Adult, XXX or 18+" else "Set a PIN first") { if (Prefs.hasPin) Prefs.lockAdult = it } }
+        item { ToggleRow("Lock adult groups automatically", Prefs.lockAdult, if (Prefs.hasPin) "Groups named Adult, XXX or 18+" else "Set a PIN first") { 
+            if (Prefs.hasPin) { if (!it && !Prefs.unlocked.value) mode = "verify-adult" else Prefs.lockAdult = it }
+        } }
         item { T("Lock individual groups in Settings > Groups.", size = 12.sp, color = C.dim) }
         if (Prefs.unlocked.value) item { SettingRow("Lock again now") { Prefs.unlocked.value = false } }
     }
@@ -548,6 +558,10 @@ private fun ParentalPane() {
             if (p == null || p.length != 4) { mode = null; first = null }
             else if (first == null) first = p
             else { if (p == first) Prefs.setPin(p); mode = null; first = null }
+        }
+        "verify-adult" -> PinDialog("Enter your PIN to turn this off") { p ->
+            if (p != null && Prefs.checkPin(p)) Prefs.lockAdult = false
+            mode = null
         }
         "verify-change", "verify-remove" -> PinDialog("Enter your current PIN") { p ->
             if (p != null && Prefs.checkPin(p)) {

@@ -16,6 +16,8 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.extractor.DefaultExtractorsFactory
@@ -83,7 +85,7 @@ object PlayerHost {
     /** A configured ExoPlayer. [light] = small buffer, used for extra multiview screens. */
     fun newPlayer(light: Boolean = false): ExoPlayer {
         // Text renderer follows the subtitle timing setting (SubtitleDelay).
-        val renderers = SubtitleDelay.renderersFactory(appContext) { light || isLive }
+        val renderers = SubtitleDelay.renderersFactory(appContext, plainSound = light, onSoundSkipped = { if (!light) soundSkipped() }) { light || isLive }
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
             .setEnableDecoderFallback(true)
         val extractors = DefaultExtractorsFactory()
@@ -100,7 +102,7 @@ object PlayerHost {
             // The shared player also shows movies and episodes, which load much further ahead.
             .let { if (light) it else VodLoadControl(it) { isLive }.also { v -> vodLoad = v } }
         val sources = DefaultMediaSourceFactory(http, extractors)
-        if (!light) sources.setLoadErrorHandlingPolicy(VodRetryPolicy { isLive })
+        if (!light) sources.setLoadErrorHandlingPolicy(VodRetryPolicy({ isLive }) { currentUrl.value?.endsWith(".m3u8") == true })
         val selector = DefaultTrackSelector(appContext).apply {
             setParameters(
                 buildUponParameters()
@@ -122,6 +124,15 @@ object PlayerHost {
     private fun build(): ExoPlayer {
         val p = newPlayer()
         p.setVideoFrameMetadataListener(frameListener)
+        p.addAnalyticsListener(object : AnalyticsListener {
+            // Some channels' feeds start over every few minutes: the clock inside the stream jumps by
+            // minutes while the connection stays open. Sound and picture then no longer line up and the
+            // picture hangs, so open the channel again right away.
+            override fun onAudioSinkError(eventTime: AnalyticsListener.EventTime, audioSinkError: Exception) {
+                val e = audioSinkError as? AudioSink.UnexpectedDiscontinuityException ?: return
+                if (LiveWatch.isRestart(e.actualPresentationTimeUs - e.expectedPresentationTimeUs)) feedJumped()
+            }
+        })
         p.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) { playing.value = isPlaying; if (isPlaying) retries = 0 }
             override fun onPlaybackStateChanged(state: Int) {
@@ -155,11 +166,18 @@ object PlayerHost {
         return true
     }
 
-    fun describe(e: PlaybackException) = when (e.errorCode) {
-        PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> "The server refused this stream. It may be offline, or your connection limit is reached."
+    fun describe(e: PlaybackException, live: Boolean = isLive) = when (e.errorCode) {
+        PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ->
+            // 458: the provider's code for too many devices at once.
+            if ((e.cause as? androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)?.responseCode == 458)
+                "Your account is already in use on another device. Stop it there, then try again."
+            else "The server refused this stream. It may be offline, or your connection limit is reached."
         PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
         PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> "Couldn't connect to the stream."
-        PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
+        // An offline channel often sends a web page or nothing at all instead of video.
+        PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ->
+            if (live) "This channel isn't sending any video right now. It may be offline."
+            else "This stream's format isn't supported on this device."
         PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED -> "This stream's format isn't supported on this device."
         else -> "Playback failed (${e.errorCodeName})."
     }
@@ -168,11 +186,64 @@ object PlayerHost {
         retries++
         main.postDelayed({
             val url = currentUrl.value ?: return@postDelayed
-            if (!isLive) return@postDelayed
-            player.setMediaItem(item(url, true))
-            player.prepare()
-            player.play()
+            if (isLive) reopenLive(url)
         }, 1500L * retries)
+    }
+
+    /**
+     * Opens the live channel from scratch. The stop() matters: without it the new connection went on
+     * in the old decoder and sound session, whose clocks no longer matched, and the picture hung.
+     */
+    private fun reopenLive(url: String) {
+        val p = player
+        p.stop()
+        p.setMediaItem(item(url, true))
+        p.prepare()
+        p.playWhenReady = true
+        liveWatch.reopened(android.os.SystemClock.elapsedRealtime())
+    }
+
+    private fun feedJumped() {
+        val url = currentUrl.value ?: return
+        if (!isLive || !liveWatch.mayReopenAfterJump(android.os.SystemClock.elapsedRealtime())) return
+        android.util.Log.w("ATV", "Live feed started over, opening the channel again")
+        main.removeCallbacksAndMessages(null)
+        reopenLive(url)
+        main.postDelayed(checkLive, 2_000)
+    }
+
+    @Volatile private var skippedAt = 0L
+    /**
+     * A feed that jumps to before the point where the channel was opened isn't reported as a jump:
+     * the player throws its sound away as too old. Playback thread, for every piece thrown away.
+     */
+    private fun soundSkipped() {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (!isLive || now - skippedAt < 1_000) return
+        skippedAt = now
+        main.post { if (liveWatch.showing) feedJumped() }
+    }
+
+    private val liveWatch = LiveWatch()
+    /** Looks every 2 seconds whether a live channel still shows new pictures, and opens it again if not. */
+    private val checkLive = object : Runnable {
+        override fun run() {
+            val url = currentUrl.value ?: return
+            val p = _player ?: return
+            if (!isLive) return
+            val frames = p.videoDecoderCounters?.let { it.ensureUpdated(); it.renderedOutputBufferCount } ?: 0
+            val wanted = p.playWhenReady && error.value == null
+            when (liveWatch.check(android.os.SystemClock.elapsedRealtime(), frames, wanted)) {
+                LiveWatch.Action.Reopen -> {
+                    android.util.Log.w("ATV", "Live picture hung, opening the channel again")
+                    main.removeCallbacksAndMessages(null)
+                    reopenLive(url)
+                }
+                LiveWatch.Action.GiveUp -> { p.stop(); error.value = "This channel stopped sending video." }
+                LiveWatch.Action.None -> {}
+            }
+            main.postDelayed(this, 2_000)
+        }
     }
 
     private fun updateQuality() {
@@ -203,6 +274,8 @@ object PlayerHost {
         p.setMediaItem(item(url, live), startMs)
         p.prepare()
         p.playWhenReady = true
+        liveWatch.reset(android.os.SystemClock.elapsedRealtime())
+        if (live) main.postDelayed(checkLive, 2_000)
     }
 
     /**
@@ -214,10 +287,7 @@ object PlayerHost {
         val p = _player ?: return
         val url = currentUrl.value ?: return
         if (!isLive || p.playbackState != Player.STATE_READY) return
-        p.stop()
-        p.setMediaItem(item(url, true))
-        p.prepare()
-        p.playWhenReady = true
+        reopenLive(url)
     }
 
     fun stop() {

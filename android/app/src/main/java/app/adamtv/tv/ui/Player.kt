@@ -47,6 +47,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
@@ -148,6 +149,8 @@ private fun LiveFullscreenBody(store: LiveStore, list: List<Channel>, onMultivie
     val fr = remember { FocusRequester() }
     // First round button (Channels). Focus lands here, not on Multiview, so OK never jumps straight into it.
     val firstFr = remember { FocusRequester() }
+    // Which end of the round buttons has focus: -1 first, 1 last, 0 neither.
+    var edge by remember { mutableIntStateOf(0) }
     // The OK press that opened the buttons is still held: its repeats and release must not click the focused button.
     var swallowOk by remember { mutableStateOf(false) }
     var showInfo by remember { mutableStateOf(true) }
@@ -160,15 +163,16 @@ private fun LiveFullscreenBody(store: LiveStore, list: List<Channel>, onMultivie
     var toast by remember { mutableStateOf<String?>(null) }
     val subs = remember { SubtitlePanelState() }
     val ch = store.current.value
+    // A playlist update can leave fewer groups than before, so never index this list directly.
     val groups = remember(store.categories.value) {
         listOf(Group(LiveStore.FAV, "Favourites"), Group(LiveStore.ALL, "All channels")) +
             store.visibleCategories().filter { !store.isLocked(it) }.map { Group(it.id, it.name) }
     }
     // Kept between key presses: working out a group goes through the whole playlist.
     val panelList = remember(groupIdx, list, groups, store.channels.value, Library.favorites.value) {
-        if (groupIdx < 0) list else store.list(groups[groupIdx].id, "")
+        groups.getOrNull(groupIdx)?.let { store.list(it.id, "") } ?: list
     }
-    val panelName = if (groupIdx < 0) "Channels" else groups[groupIdx].name
+    val panelName = groups.getOrNull(groupIdx)?.name ?: "Channels"
 
     fun openList() {
         cursor = panelList.indexOfFirst { it.id == ch?.id }.coerceAtLeast(0)
@@ -177,7 +181,7 @@ private fun LiveFullscreenBody(store: LiveStore, list: List<Channel>, onMultivie
     }
     fun switchGroup(d: Int) {
         val n = groups.size
-        groupIdx = if (groupIdx < 0) (if (d > 0) 0 else n - 1) else (groupIdx + d + n) % n
+        groupIdx = if (groupIdx !in 0 until n) (if (d > 0) 0 else n - 1) else (groupIdx + d + n) % n
         val l = store.list(groups[groupIdx].id, "")
         cursor = l.indexOfFirst { it.id == ch?.id }.coerceAtLeast(0)
     }
@@ -236,8 +240,10 @@ private fun LiveFullscreenBody(store: LiveStore, list: List<Channel>, onMultivie
                     Key.DirectionUp, Key.ChannelUp -> { store.step(-1, zapList); true }
                     Key.DirectionDown, Key.ChannelDown -> { store.step(1, zapList); true }
                     Key.Menu -> { ch?.let { Library.toggleFavorite(it.id) }; true }
-                    Key.DirectionLeft -> if (!controls) { store.lastChannel(); true } else false
-                    Key.DirectionRight -> if (!controls) { openList(); true } else false
+                    // Stop at both ends of the buttons: focus went on to the guide hidden behind the
+                    // picture, and OK then changed things there.
+                    Key.DirectionLeft -> if (!controls) { store.lastChannel(); true } else edge < 0
+                    Key.DirectionRight -> if (!controls) { openList(); true } else edge > 0
                     Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> if (!controls) { controls = true; swallowOk = true; true } else false
                     else -> false
                 }
@@ -248,7 +254,7 @@ private fun LiveFullscreenBody(store: LiveStore, list: List<Channel>, onMultivie
         StatusOverlay()
         if (listOpen) ChannelPanel(store, panelList, panelName, cursor)
         else if (subs.open) SubtitlePanel(subs)
-        else if ((showInfo || controls) && ch != null) LiveInfoBar(store, ch, controls, firstFr, onMultiview,
+        else if ((showInfo || controls) && ch != null) LiveInfoBar(store, ch, controls, firstFr, onMultiview, onEdge = { edge = it },
             onChannels = { openList() }, onToast = { toast = it },
             onSubtitleTiming = { controls = false; subs.show(atRow = 1); runCatching { fr.requestFocus() } })
         toast?.let {
@@ -317,7 +323,7 @@ private fun ChannelPanel(store: LiveStore, list: List<Channel>, name: String, cu
 @Composable
 private fun LiveInfoBar(
     store: LiveStore, ch: Channel, controls: Boolean, firstFr: FocusRequester, onMultiview: () -> Unit,
-    onChannels: () -> Unit, onToast: (String) -> Unit, onSubtitleTiming: () -> Unit,
+    onEdge: (Int) -> Unit, onChannels: () -> Unit, onToast: (String) -> Unit, onSubtitleTiming: () -> Unit,
 ) {
     val h24 = Fmt.is24()
     val epg = nowNext(store, ch.id)
@@ -369,13 +375,13 @@ private fun LiveInfoBar(
                 Spacer(Modifier.weight(1f))
                 if (controls) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
-                        RoundButton("Channels", Icons.AutoMirrored.Filled.List, Modifier.focusRequester(firstFr)) { onChannels() }
+                        RoundButton("Channels", Icons.AutoMirrored.Filled.List, Modifier.focusRequester(firstFr).onFocusChanged { onEdge(if (it.isFocused) -1 else 0) }) { onChannels() }
                         RoundButton("Audio", Icons.Filled.Headphones) { onToast(PlayerHost.cycleAudio()) }
                         RoundButton("Subtitles", Icons.Filled.ClosedCaption) { onToast(PlayerHost.cycleSubtitles()) }
                         RoundButton("Subtitle timing", Icons.Filled.AvTimer) { onSubtitleTiming() }
                         RoundButton("Multiview", Icons.Filled.GridView, onClick = onMultiview)
                         RoundButton(if (Library.isFavorite(ch.id)) "Unfavourite" else "Favourite", Icons.Filled.Star) { Library.toggleFavorite(ch.id) }
-                        RoundButton("Last channel", Icons.Filled.History) { store.lastChannel() }
+                        RoundButton("Last channel", Icons.Filled.History, Modifier.onFocusChanged { onEdge(if (it.isFocused) 1 else 0) }) { store.lastChannel() }
                     }
                 } else {
                     T("OK buttons   ▶ channel list   ▲▼ zap   ◀ last", size = 11.sp, color = Color.White.copy(alpha = 0.5f))
@@ -452,7 +458,11 @@ private fun VodPlayerBody(req: VodRequest, onClose: () -> Unit) {
             // Stopped by an error: OK tries again from the same place.
             PlayerHost.error.value != null -> PlayerHost.play(req.url, live = false, startMs = if (pos > 0) pos else req.startMs)
             p.isPlaying -> { p.pause(); save() }
-            else -> p.play()
+            else -> {
+                // At the end: OK plays it again from the start.
+                if (p.playbackState == androidx.media3.common.Player.STATE_ENDED) p.seekTo(0)
+                p.play()
+            }
         }
     }
 

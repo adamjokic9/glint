@@ -17,33 +17,56 @@ class TilePlayer(val url: String) {
     private var retries = 0
     private val main = Handler(Looper.getMainLooper())
 
+    private val steady = Runnable { retries = 0 }
+    /** Loading with nothing arriving and no error either: open the channel again. */
+    private val stalled = Runnable {
+        if (retries < 4) { retries++; start() }
+        else { player.stop(); error.value = "This channel isn't sending any video right now." }
+    }
+
     init {
         player.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
                 buffering.value = state == Player.STATE_BUFFERING || state == Player.STATE_IDLE
-                if (state == Player.STATE_READY) { error.value = null; retries = 0 }
+                main.removeCallbacks(stalled)
+                if (state == Player.STATE_BUFFERING) main.postDelayed(stalled, STALL_MS)
+                // Only a while of playing counts as working: a screen that failed right after each
+                // start was tried again forever.
+                main.removeCallbacks(steady)
+                if (state == Player.STATE_READY) { error.value = null; main.postDelayed(steady, 20_000) }
                 if (state == Player.STATE_ENDED) retry()
             }
             override fun onPlayerError(e: PlaybackException) {
+                main.removeCallbacks(stalled)
                 if (retries < 4) retry()
                 else error.value = if (e.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS)
                     "The server refused another stream. Your account may not allow this many at once."
-                else PlayerHost.describe(e)
+                else PlayerHost.describe(e, live = true)
             }
         })
         player.volume = 0f
+        start()
+    }
+
+    private fun start() {
+        main.removeCallbacks(stalled)
+        main.postDelayed(stalled, STALL_MS)
         player.setMediaItem(PlayerHost.item(url, true))
         player.prepare()
         player.playWhenReady = true
     }
 
+    private var suspended = false
+
+    /** App went to the background: free the decoder and the connection. */
+    fun suspend() { suspended = true; main.removeCallbacksAndMessages(null); player.stop() }
+
+    /** Back in the app: play again. */
+    fun resume() { if (suspended) { suspended = false; retries = 0; start() } }
+
     private fun retry() {
         retries++
-        main.postDelayed({
-            player.setMediaItem(PlayerHost.item(url, true))
-            player.prepare()
-            player.play()
-        }, 1500L * retries)
+        main.postDelayed({ start() }, 1500L * retries)
     }
 
     fun setAudio(on: Boolean) { player.volume = if (on) 1f else 0f }
@@ -54,4 +77,6 @@ class TilePlayer(val url: String) {
         runCatching { player.volume = 0f; player.stop(); player.clearVideoSurface() }
         main.postDelayed({ runCatching { player.release() } }, 300)
     }
+
+    private companion object { const val STALL_MS = 15_000L }
 }

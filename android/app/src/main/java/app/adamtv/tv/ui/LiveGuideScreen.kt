@@ -112,6 +112,7 @@ fun LiveGuide(
     val hours = Prefs.guideHours.coerceIn(1, 6)
     val windowEnd = windowStart + hours * 3_600_000L
     val h24 = Fmt.is24()
+    val epg = store.epgVersion.intValue
     val current = store.current.value
     val currentFr = remember { FocusRequester() }
     val firstFr = remember { FocusRequester() }
@@ -263,7 +264,7 @@ fun LiveGuide(
                         else -> LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             items(list, key = { it.id }) { ch ->
                                 // Short wait first: rows the cursor races past are dropped before they download anything.
-                                LaunchedEffect(ch.id, windowStart, windowEnd) { delay(250); store.loadSchedule(ch, windowStart, windowEnd) }
+                                LaunchedEffect(ch.id, windowStart, windowEnd, epg) { delay(250); store.loadSchedule(ch, windowStart, windowEnd) }
                                 val playing = current?.id == ch.id
                                 val isFirst = ch.id == list.first().id
                                 val fr: Modifier = Modifier
@@ -400,7 +401,7 @@ private fun GuideRow(
                     ) {
                         T(p.title, marquee(f), size = 12.sp, weight = if (now) FontWeight.SemiBold else FontWeight.Normal,
                             color = if (f || now) C.text else C.text.copy(alpha = if (past) 0.45f else 0.75f))
-                        if (now) { SpacerH(3.dp); GradientBar(p.progress(), height = 2.dp) }
+                        if (now && Prefs.showProgress) { SpacerH(3.dp); GradientBar(p.progress(), height = 2.dp) }
                     }
                 }
             }

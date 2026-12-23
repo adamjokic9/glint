@@ -35,15 +35,22 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import app.adamtv.tv.data.Channel
 import app.adamtv.tv.data.LiveStore
 import app.adamtv.tv.player.TilePlayer
 import kotlinx.coroutines.delay
 
 private class Tile(val channel: Channel, val player: TilePlayer)
+
+/** The screen with the sound after screen [removed] is gone and [left] remain: the same channel, unless it was that one. */
+internal fun audioAfterRemoving(removed: Int, audio: Int, left: Int): Int =
+    (if (removed < audio) audio - 1 else audio).coerceIn(0, maxOf(0, left - 1))
 
 /**
  * Up to 4 live channels at once, laid out to use as much of the screen as possible:
@@ -60,18 +67,28 @@ fun MultiView(
     /** Extra screens to open with (Multiview from Sports); empty = pick screen 2 straight away. */
     more: List<Channel> = emptyList(),
 ) {
-    val tiles = remember { mutableStateListOf<Tile>() }
+    val tiles = remember {
+        mutableStateListOf<Tile>().apply { for (ch in listOf(first) + more.take(3)) add(Tile(ch, TilePlayer(store.api.liveUrl(ch)))) }
+    }
     var audio by remember { mutableIntStateOf(0) }
     var picking by remember { mutableStateOf<Int?>(if (more.isEmpty()) 1 else null) }   // slot being filled; opens straight away for screen 2
     var menuFor by remember { mutableStateOf<Int?>(null) }
     val focus = remember { List(4) { FocusRequester() } }
 
-    if (tiles.isEmpty()) {
-        tiles.add(Tile(first, TilePlayer(store.api.liveUrl(first))))
-        for (ch in more.take(3)) tiles.add(Tile(ch, TilePlayer(store.api.liveUrl(ch))))
-    }
     DisposableEffect(Unit) { onDispose { tiles.forEach { it.player.release() } } }
-    LaunchedEffect(audio, tiles.size) {
+    // Home button: stop the streams (they kept their video decoders in the background), and pick
+    // them up again on return.
+    val owner = LocalLifecycleOwner.current
+    DisposableEffect(owner) {
+        val obs = LifecycleEventObserver { _, e ->
+            if (e == Lifecycle.Event.ON_STOP) tiles.forEach { it.player.suspend() }
+            if (e == Lifecycle.Event.ON_START) tiles.forEach { it.player.resume() }
+        }
+        owner.lifecycle.addObserver(obs)
+        onDispose { owner.lifecycle.removeObserver(obs) }
+    }
+    // The players are part of the key: a screen whose channel was changed has a new, silent player.
+    LaunchedEffect(audio, tiles.map { it.player }) {
         if (audio >= tiles.size) audio = tiles.size - 1
         tiles.forEachIndexed { i, t -> t.player.setAudio(i == audio) }
     }
@@ -85,7 +102,7 @@ fun MultiView(
         if (tiles.size <= 1) { onExit(tiles[0].channel); return }
         tiles[i].player.release()
         tiles.removeAt(i)
-        if (audio >= tiles.size) audio = tiles.size - 1
+        audio = audioAfterRemoving(i, audio, tiles.size)
     }
 
     // Back leaves multiview straight to the guide, keeping the channel you were listening to.
@@ -151,7 +168,7 @@ fun MultiView(
                         note = if (maxConnections in 1..3 && n + 1 > maxConnections && slot >= n)
                             "Your account allows $maxConnections stream${if (maxConnections == 1) "" else "s"} at once, so another screen may not play." else null,
                     ),
-                    onPick = { ch -> put(slot, ch); if (slot >= n) audio = audio; picking = null },
+                    onPick = { ch -> put(slot, ch); picking = null },
                     onFullscreen = {},
                     onCancel = { picking = null; if (tiles.size <= 1) onExit(tiles[0].channel) },
                 )

@@ -29,9 +29,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -63,6 +65,12 @@ fun Backdrop(backdrop: String, poster: String, modifier: Modifier = Modifier) {
 @Composable
 fun HomeScreen(api: XtreamApi, live: LiveStore, onOpen: (HistoryItem) -> Unit, onLiveGuide: () -> Unit) {
     val history = Library.history
+    val focus = LocalFocusManager.current
+    // Move to a neighbour first: removing the card that has focus threw the cursor to the main menu.
+    val removeCard = { h: HistoryItem ->
+        focus.moveFocus(FocusDirection.Right) || focus.moveFocus(FocusDirection.Down) || focus.moveFocus(FocusDirection.Up)
+        Library.remove(h.key)
+    }
     val cont = history.filter { it.inProgress }.distinctBy { it.key }
     val channels = history.filter { it.kind == "live" }.take(12)
     val hero = cont.firstOrNull() ?: history.firstOrNull { it.kind != "live" }
@@ -89,7 +97,7 @@ fun HomeScreen(api: XtreamApi, live: LiveStore, onOpen: (HistoryItem) -> Unit, o
                 T("Continue watching", size = 16.sp, weight = FontWeight.Bold); SpacerH(8.dp)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(4.dp)) {
                     items(cont, key = { it.key }) { h ->
-                        Focusable({ onOpen(h) }, Modifier.width(210.dp), onLongClick = { Library.remove(h.key) }, radius = 12.dp, focusScale = 1.05f) {
+                        Focusable({ onOpen(h) }, Modifier.width(210.dp), onLongClick = { removeCard(h) }, radius = 12.dp, focusScale = 1.05f) {
                             Column {
                                 Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(12.dp)).background(C.surfaceHigh)) {
                                     RemoteImage(h.image, Modifier.fillMaxSize(), ContentScale.Crop, sizePx = 400)
@@ -111,7 +119,7 @@ fun HomeScreen(api: XtreamApi, live: LiveStore, onOpen: (HistoryItem) -> Unit, o
                         val ch = live.channels.value.firstOrNull { it.id == h.streamId }
                         LaunchedEffect(ch?.id) { ch?.let { live.loadEpg(it) } }
                         val now = nowNext(live, h.streamId).firstOrNull { it.isNow() }
-                        Focusable({ onOpen(h) }, Modifier.width(220.dp).height(64.dp), onLongClick = { Library.remove(h.key) }, radius = 12.dp, focusScale = 1.04f) {
+                        Focusable({ onOpen(h) }, Modifier.width(220.dp).height(64.dp), onLongClick = { removeCard(h) }, radius = 12.dp, focusScale = 1.04f) {
                             Row(Modifier.fillMaxSize().card(radius = 12.dp).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Box(Modifier.size(44.dp, 36.dp).clip(RoundedCornerShape(8.dp)).background(C.surfaceHigh).padding(4.dp)) {
                                     RemoteImage(h.image, Modifier.fillMaxSize(), sizePx = 120)

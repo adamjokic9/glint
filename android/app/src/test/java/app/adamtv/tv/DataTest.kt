@@ -46,6 +46,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import app.adamtv.tv.ui.audioAfterRemoving
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
@@ -135,6 +136,53 @@ class DataTest {
         s.shutdown()
     }
 
+    // MARK: A server having trouble
+
+    /** Panels under load answer 200 with an error page, {} or []: the lists we have must survive that. */
+    @Test
+    fun badAnswerKeepsTheChannels() = runBlocking {
+        var body = ""
+        val s = object {
+            val web = MockWebServer().apply {
+                dispatcher = object : Dispatcher() {
+                    override fun dispatch(request: RecordedRequest) = MockResponse().setBody(when {
+                        body.isNotEmpty() -> body
+                        "categories" in request.path.orEmpty() -> """[{"category_id":"1","category_name":"Sports"}]"""
+                        else -> """[{"stream_id":"9","name":"ESPN 2","category_id":"1"}]"""
+                    })
+                }
+                start()
+            }
+        }.web
+        val live = LiveStore(api(s), this)
+        val movies = app.adamtv.tv.data.movieStore(api(s))
+        live.load(force = true); movies.load(force = true)
+        assertEquals("ESPN 2", live.channels.value.single().name)
+        assertEquals(1, movies.items.value.size)
+        for (bad in listOf("<html>Too many connections</html>", "{}", "[]")) {
+            body = bad
+            live.load(force = true); movies.load(force = true)
+            assertEquals(bad, "ESPN 2", live.channels.value.singleOrNull()?.name)
+            assertEquals(bad, "Sports", live.categories.value.singleOrNull()?.name)
+            assertEquals(bad, 1, movies.items.value.size)
+        }
+        // The saved copy is still the good one.
+        body = "[]"
+        val again = LiveStore(api(s), this)
+        again.load(force = true)
+        assertEquals(1, again.channels.value.size)
+        s.shutdown()
+    }
+
+    @Test
+    fun soundStaysOnItsScreen() {
+        val f = ::audioAfterRemoving
+        assertEquals(1, f(0, 2, 3))   // an earlier screen went away
+        assertEquals(1, f(2, 1, 3))   // a later one did
+        assertEquals(2, f(3, 3, 3))   // the one with the sound, last
+        assertEquals(0, f(0, 0, 1))
+    }
+
     @Test
     fun cancelledRequestLetsGoAtOnce() = runBlocking {
         val s = server { MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE) }
@@ -212,5 +260,65 @@ class DataTest {
         assertEquals(saved, DiskCache.read<CachedMovies>("t"))
         DiskCache.fileFor("t").writeText("{\"categories\":[")
         assertNull(DiskCache.read<CachedMovies>("t"))
+    }
+
+    /** Multiview mixes surround to stereo: the centre goes to both sides, each surround to its own. */
+    @Test fun surroundBecomesStereo() {
+        val mix = app.adamtv.tv.player.StereoMix()
+        val pcm = androidx.media3.common.C.ENCODING_PCM_16BIT
+        val out = mix.configure(androidx.media3.common.audio.AudioProcessor.AudioFormat(48000, 6, pcm))
+        assertEquals(2, out.channelCount)
+        mix.flush()
+        val buf = java.nio.ByteBuffer.allocateDirect(24).order(java.nio.ByteOrder.nativeOrder())
+        for (v in listOf(0, 0, 1000, 9000, 0, 0, 0, 0, 0, 0, 1000, 0)) buf.putShort(v.toShort())
+        buf.flip()
+        mix.queueInput(buf)
+        val o = mix.output
+        assertEquals(listOf(495, 495, 495, 0), List(4) { o.short.toInt() })
+    }
+
+    @Test fun hungChannelIsOpenedAgain() {
+        val w = app.adamtv.tv.player.LiveWatch()
+        val none = app.adamtv.tv.player.LiveWatch.Action.None
+        val reopen = app.adamtv.tv.player.LiveWatch.Action.Reopen
+        w.reset(0)
+        // Never showed a picture (radio, offline): left alone.
+        assertEquals(none, w.check(60_000, 0, true))
+        // Playing: nothing to do.
+        var f = 0
+        for (t in 62_000L..80_000L step 2_000) { f += 100; assertEquals(none, w.check(t, f, true)) }
+        // Hung: opened again after 12 seconds, then given 15 to start.
+        assertEquals(none, w.check(90_000, f, true))
+        assertEquals(reopen, w.check(92_000, f, true))
+        w.reopened(92_000)
+        assertEquals(none, w.check(104_000, 0, true))
+        assertEquals(reopen, w.check(107_000, 0, true))
+        w.reopened(107_000)
+        // Back, then stopped on purpose: left alone.
+        assertEquals(none, w.check(109_000, 50, true))
+        assertEquals(none, w.check(130_000, 50, false))
+        assertEquals(none, w.check(136_000, 50, true))
+        // It gives up after five tries in a row.
+        w.reset(0); w.check(1_000, 5, true)
+        var now = 1_000L
+        repeat(5) { now += 41_000; assertEquals(reopen, w.check(now, 0, true)); w.reopened(now) }
+        assertEquals(app.adamtv.tv.player.LiveWatch.Action.GiveUp, w.check(now + 41_000, 0, true))
+    }
+
+    @Test fun onlyAFeedStartingOverIsOpenedAgain() {
+        val restart = app.adamtv.tv.player.LiveWatch.Companion::isRestart
+        assertTrue(restart(-130_000_000)); assertTrue(restart(-24_000_000)); assertTrue(restart(900_000_000))
+        // Lost seconds, seen on a real channel: plays on.
+        assertFalse(restart(5_200_000)); assertFalse(restart(10_400_000)); assertFalse(restart(-400_000))
+    }
+
+    @Test fun jumpingFeedIsOpenedAgainButNotForever() {
+        val w = app.adamtv.tv.player.LiveWatch()
+        assertTrue(w.mayReopenAfterJump(100_000))
+        assertFalse(w.mayReopenAfterJump(103_000))
+        assertTrue(w.mayReopenAfterJump(114_000))
+        assertTrue(w.mayReopenAfterJump(125_000))
+        assertFalse(w.mayReopenAfterJump(140_000))
+        assertTrue(w.mayReopenAfterJump(170_000))
     }
 }
