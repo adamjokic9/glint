@@ -8,22 +8,11 @@ adb shell am start -n app.adamtv.tv/.MainActivity; sleep 15; shot 01-start
 k 22; sleep 1; k 22; sleep 1
 for i in 1 2 3 4; do k 23; sleep 3; grep -q "OPEN 1" <(tail -1 mock.log) && break; done; sleep 5; shot 02-preview
 k 23; sleep 8; shot 03-full
-k 85; sleep 1; shot 04-paused; sleep 9; shot 05-paused10
-k 85; sleep 3; shot 06-resumed
-k 21 21; sleep 3; shot 07-back20
-k 22; sleep 3; shot 08-fwd30
-k 89 89; sleep 3; shot 09-rew-key
-k 23; sleep 1; shot 10-buttons
-k 22 22; k 23; sleep 3; shot 11-golive
-k 4; sleep 1; k 85; sleep 3; k 4; sleep 4; shot 12-guide-after-pause
-adb shell input keyevent --longpress 4; sleep 5; shot 12b-full-again; k 20; sleep 8; shot 13-ch2-full
-k 85; sleep 42; shot 14-ch2-paused-through-drop
-k 85; sleep 3; shot 15-ch2-resumed
-sleep 40; shot 16-ch2-after-break
-k 20; sleep 39; shot 17-ch3
-k 89; sleep 14; shot 18-ch3-rewound-over-jump
-k 89 89 89 ; sleep 3; shot 19-ch3-back
-sleep 25; shot 20-ch3-later
+k 20; sleep 5; k 20; sleep 56; shot 04-ch3-live-after-restart
+k 89 89 89 89; sleep 2; for i in 05 06 07 08 09 10 11 12; do shot $i-ch3-across; sleep 3; done
+k 23; sleep 1; k 22 22; k 23; sleep 3; shot 13-ch3-golive
+k 4; sleep 1; k 20; sleep 9; k 85; sleep 1; shot 14-ch4-paused; sleep 30; k 85; sleep 1
+for i in 15 16 17 18 19 20 21; do shot $i-ch4-across; sleep 3; done
 k 3; sleep 4; echo "after home:"; tail -2 mock.log
 cat mock.log | sed 's/^/MOCK /'
 adb logcat -d | grep -E " ATV |FATAL|E AndroidRuntime|ExoPlayerImplInternal|Playback error" | tail -80 | sed "s/^/LOGC /"

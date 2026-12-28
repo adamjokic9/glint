@@ -268,7 +268,8 @@ final class MPVPlayer: ObservableObject {
     private func update(_ tape: LiveRewind, _ cache: LiveRewind.Cache) {
         guard streamed, let r = tape.range(cache, position: position) else { return }
         tape.trim(cache, start: r.start, end: r.end)
-        if !behindLive { liveLag = min(max(r.end - position, 0), 20) }
+        // Not right after going back to live, while the position is still the old one.
+        if !behindLive, Date().timeIntervalSince(jumped) > 2 { liveLag = min(max(r.end - position, 0), 120) }
         let live = max(r.start, r.end - liveLag)
         rewind = RewindState(start: r.start, at: behindLive ? min(skipTo ?? position, live) : live, live: live)
     }
@@ -319,6 +320,7 @@ final class MPVPlayer: ObservableObject {
     func goLive() {
         guard behindLive, let r = rewind else { return }
         skip?.cancel(); skipTo = nil
+        jumped = Date()
         command("seek", [String(max(r.start, r.live - max(0, 2 - liveLag))), "absolute"])
         behindLive = false
         setFlag("pause", false)

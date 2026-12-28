@@ -20,7 +20,7 @@ jobs:
           TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          cd android && chmod +x gradlew && ./gradlew --no-daemon testReleaseUnitTest assembleRelease -PversionCode=166 -PversionName=0.2.166
+          cd android && chmod +x gradlew && ./gradlew --no-daemon testReleaseUnitTest assembleRelease -PversionCode=167 -PversionName=0.2.167
           cd ..
           gh release delete test-live-rewind --yes --cleanup-tag 2>/dev/null || true
           gh release create test-live-rewind android/app/build/outputs/apk/release/AdamTV-firestick.apk --prerelease --target "$GITHUB_SHA" --title "Test build: live rewind" --notes "For testing only."

@@ -78,7 +78,7 @@ def stream(h, sid):
         while True:
             el = time.time() - t0
             if sid == "102" and el > 40: break
-            if sid == "103" and el > 40 and not jumped: pos = 0; jumped = True
+            if sid in ("103", "104") and el > (40 if sid == "103" else 25) and not jumped: pos = 0; jumped = True
             if sent < (el + 4) * R:
                 b = D[pos:pos + 188 * 200]; h.wfile.write(b); pos = (pos + len(b)) % len(D); sent += len(b)
             else: time.sleep(.02)

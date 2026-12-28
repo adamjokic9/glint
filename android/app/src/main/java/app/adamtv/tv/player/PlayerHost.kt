@@ -350,7 +350,7 @@ object PlayerHost {
         if (Prefs.rewindMinutes <= 0) return "Live rewind is off. Turn it on in Settings, Player"
         if (currentUrl.value!!.endsWith(".m3u8")) return "Rewind needs the MPEG-TS stream format (Settings, Live TV)"
         if (error.value != null || !tape.ready || _player?.playbackState == Player.STATE_IDLE) return "Nothing to rewind yet"
-        if (!onTape) liveLag = (tape.endMs - playMs()).coerceIn(0, 20_000)
+        if (!onTape) liveLag = (tape.endMs - playMs()).coerceIn(0, 120_000)   // as much as the "Live TV buffer" setting and the server's head start can add up to
         if (!tape.detach()) return "Can't rewind: not enough free storage"
         behindLive.value = true
         return null
