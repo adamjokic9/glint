@@ -213,7 +213,7 @@ final class LiveStore: ObservableObject {
         if ExternalPlayer.openIfPreferred(api.liveURL(ch)) { return }
         previous = current
         current = ch
-        player.load(api.liveURL(ch), live: true)
+        player.load(api.liveURL(ch), live: true, canRewind: true)
         loadEPG(ch)
     }
 
@@ -254,7 +254,7 @@ final class LiveStore: ObservableObject {
 
     func attachViewer() {
         viewers += 1
-        if suspended, let ch = current { suspended = false; player.load(api.liveURL(ch), live: true) }
+        if suspended, let ch = current { suspended = false; player.load(api.liveURL(ch), live: true, canRewind: true) }
     }
 
     func detachViewer() {

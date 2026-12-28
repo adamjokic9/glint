@@ -492,6 +492,7 @@ private struct GuideProgrammes: View {
 /// One channel filling the screen.
 /// ↑/↓ zap, ← last channel, Return or → opens the channel list on the left (↑/↓ browse, ←/→ switch
 /// group, Return watch, Esc close). Moving the mouse shows the bottom bar with the round buttons.
+/// Space pauses live TV and carries on; J and L skip back and forward, and so do ← → while behind live.
 struct LiveFullscreen: View {
     @ObservedObject var store: LiveStore
     var onMultiview: () -> Void
@@ -536,13 +537,22 @@ struct LiveFullscreen: View {
             return .handled
         }
         .onKeyPress(.leftArrow) {
-            if listOpen { switchGroup(-1) } else { store.lastChannel(); poke() }
+            if listOpen { switchGroup(-1) }
+            else if store.player.behindLive { skip(-1) }
+            else { store.lastChannel(); poke() }
             return .handled
         }
         .onKeyPress(.rightArrow) {
-            if listOpen { switchGroup(1) } else { openList(list) }
+            if listOpen { switchGroup(1) }
+            else if store.player.behindLive { skip(1) }
+            else { openList(list) }
             return .handled
         }
+        .onKeyPress(.space) { pause(); return .handled }
+        .onKeyPress("j") { skip(-1); return .handled }
+        .onKeyPress("l") { skip(1); return .handled }
+        // The preview has no pause button, so nothing stays paused there.
+        .onDisappear { if store.player.behindLive && store.player.paused { _ = store.player.pauseLive() } }
         .onKeyPress(.return) {
             if listOpen {
                 if list.indices.contains(cursor) { store.play(list[cursor]) }
@@ -659,7 +669,7 @@ struct LiveFullscreen: View {
                     Spacer()
                     controlButtons(ch)
                 }
-                progressRow(p)
+                LiveProgress(player: store.player) { progressRow(p) }
             }
             .padding(.horizontal, 30).padding(.bottom, 26).padding(.top, 60)
             .background(LinearGradient(colors: [.clear, Color(red: 0.02, green: 0.03, blue: 0.08).opacity(0.88)],
@@ -694,7 +704,7 @@ struct LiveFullscreen: View {
                 }
                 Text(p?.title ?? "Live").font(.system(size: 13)).foregroundStyle(.white.opacity(0.75)).lineLimit(1)
                 HStack(spacing: 6) {
-                    LiveBadge()
+                    LiveOrBehind(player: store.player)
                     if let p { Text("\(Fmt.time(p.start)) – \(Fmt.time(p.end))") }
                     if let next { Text("·  Next: \(next.title)").lineLimit(1) }
                 }
@@ -709,6 +719,14 @@ struct LiveFullscreen: View {
 
     private func controlButtons(_ ch: Channel?) -> some View {
         HStack(spacing: 10) {
+            LiveTransport(player: store.player) { behind, paused in
+                roundButton("Back \(AppSettings.shared.seekBack)s", "gobackward") { skip(-1) }
+                roundButton(paused ? "Play" : "Pause", paused ? "play.fill" : "pause.fill") { pause() }
+                if behind {
+                    roundButton("Forward \(AppSettings.shared.seekForward)s", "goforward") { skip(1) }
+                    roundButton("Go to live", "forward.end.fill") { store.player.goLive(); hoverButton = nil }
+                }
+            }
             roundButton("Channels", "list.bullet") { openList(store.visible(favorites: library.favorites)) }
             roundButton("Audio", "headphones") { toast = store.player.cycleAudio() }
             roundButton("Subtitles", "captions.bubble") { toast = store.player.cycleSubtitles() }
@@ -760,12 +778,19 @@ struct LiveFullscreen: View {
 
     // MARK: Actions
 
+    private func pause() { if let m = store.player.pauseLive() { toast = m }; poke() }
+    private func skip(_ d: Double) {
+        let st = AppSettings.shared
+        if let m = store.player.skipLive(d < 0 ? -Double(st.seekBack) : Double(st.seekForward)) { toast = m }
+        poke()
+    }
+
     private func poke() {
         chrome = true
         hideTask?.cancel()
         hideTask = Task {
             try? await Task.sleep(for: .seconds(3))
-            if !Task.isCancelled && hoverButton == nil { chrome = false }
+            if !Task.isCancelled && hoverButton == nil && !store.player.paused { chrome = false }
         }
     }
 
@@ -814,6 +839,51 @@ struct PlayerStatus: View {
             }
         }
         .allowsHitTesting(false)
+    }
+}
+
+// The parts of full-screen live TV that follow the player closely. Views of their own, so its updates
+// (several a second) redraw only these.
+
+/// Pause and skip buttons.
+private struct LiveTransport<Content: View>: View {
+    @ObservedObject var player: MPVPlayer
+    @ViewBuilder let content: (_ behind: Bool, _ paused: Bool) -> Content
+    var body: some View { content(player.behindLive, player.paused) }
+}
+
+/// The programme's progress; while behind live, how far back there is to go and where the picture is.
+private struct LiveProgress<Normal: View>: View {
+    @ObservedObject var player: MPVPlayer
+    @ViewBuilder let normal: () -> Normal
+    @State private var scrubbing: Double?
+
+    var body: some View {
+        if player.behindLive, let r = player.rewind {
+            HStack(spacing: 12) {
+                Text("−" + PlayerOverlay.fmt(r.live - r.start)).foregroundStyle(.white.opacity(0.6))
+                SeekBar(position: r.at - r.start, loaded: r.live - r.start, duration: r.live - r.start, scrubbing: $scrubbing) {
+                    player.seekLive(to: r.start + $0)
+                }
+                LiveOrBehind(player: player)
+            }
+            .font(.system(size: 11.5).monospacedDigit())
+        } else { normal() }
+    }
+}
+
+/// "● LIVE", or how far behind live the picture is.
+private struct LiveOrBehind: View {
+    @ObservedObject var player: MPVPlayer
+    var body: some View {
+        if player.behindLive {
+            HStack(spacing: 4) {
+                if player.paused { Image(systemName: "pause.fill").font(.system(size: 8)) }
+                Text((player.paused ? "PAUSED " : "") + "−" + PlayerOverlay.fmt(player.rewind?.behind ?? 0))
+                    .font(.system(size: 10, weight: .heavy).monospacedDigit())
+            }
+            .foregroundStyle(Theme.cyan)
+        } else { LiveBadge() }
     }
 }
 

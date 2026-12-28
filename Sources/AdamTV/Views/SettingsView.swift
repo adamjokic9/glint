@@ -558,6 +558,9 @@ private struct PlayerPane: View {
             SettingRow(title: "Live TV buffer", detail: "More buffer means fewer stalls but slower start. Movies and series always load as far ahead as they can.") {
                 menu($settings.bufferSeconds, [(2, "2 seconds"), (5, "5 seconds"), (10, "10 seconds"), (20, "20 seconds"), (30, "30 seconds"), (60, "60 seconds")])
             }
+            SettingRow(title: "Live rewind", detail: "Pause and rewind the live channel you're watching. Uses up to 2 GB of storage per half hour while you watch.") {
+                menu($settings.rewindMinutes, [(0, "Off"), (15, "15 minutes"), (30, "30 minutes"), (60, "1 hour"), (120, "2 hours")])
+            }
             SettingRow(title: "Deinterlacing", detail: "Smooths older broadcast (interlaced) channels.") {
                 menu($settings.deinterlace, [("auto", "Off"), ("on", "On")])
             }

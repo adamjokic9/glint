@@ -36,6 +36,8 @@ object PlayerHost {
 
     val playing = mutableStateOf(false)
     val buffering = mutableStateOf(false)
+    /** Paused by the viewer, as opposed to waiting for data. */
+    val paused = mutableStateOf(false)
     val error = mutableStateOf<String?>(null)
     val videoSize = mutableStateOf(VideoSize.UNKNOWN)
     val currentUrl = mutableStateOf<String?>(null)
@@ -75,7 +77,10 @@ object PlayerHost {
 
     private fun resetFrameRate() { frameCount = 0; measuredFps = 0f; RefreshRate.onFrameRate(0f) }
 
-    fun init(ctx: Context) { appContext = ctx.applicationContext }
+    fun init(ctx: Context) {
+        appContext = ctx.applicationContext
+        kotlin.concurrent.thread(isDaemon = true) { tape.deleteLeftovers() }
+    }
 
     val player: ExoPlayer get() = _player ?: build().also { _player = it }
 
@@ -101,7 +106,11 @@ object PlayerHost {
             .build()
             // The shared player also shows movies and episodes, which load much further ahead.
             .let { if (light) it else VodLoadControl(it) { isLive }.also { v -> vodLoad = v } }
-        val sources = DefaultMediaSourceFactory(http, extractors)
+        // Multiview screens (light) can't be rewound, so they load straight from the server.
+        val sources = DefaultMediaSourceFactory(
+            if (light) http
+            else androidx.media3.datasource.DataSource.Factory { TapeSource(http, tape, { keepsTape(it.toString()) }) { reader = it } },
+            extractors)
         if (!light) sources.setLoadErrorHandlingPolicy(VodRetryPolicy({ isLive }) { currentUrl.value?.endsWith(".m3u8") == true })
         val selector = DefaultTrackSelector(appContext).apply {
             setParameters(
@@ -135,10 +144,11 @@ object PlayerHost {
         })
         p.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) { playing.value = isPlaying; if (isPlaying) retries = 0 }
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) { paused.value = !playWhenReady }
             override fun onPlaybackStateChanged(state: Int) {
                 buffering.value = state == Player.STATE_BUFFERING
                 if (state == Player.STATE_READY) { error.value = null; updateQuality() }
-                if (state == Player.STATE_ENDED && isLive) retry()
+                if (state == Player.STATE_ENDED && isLive) ended()
             }
             override fun onVideoSizeChanged(size: VideoSize) { videoSize.value = size; updateQuality() }
             override fun onPlayerError(e: PlaybackException) {
@@ -186,7 +196,9 @@ object PlayerHost {
         retries++
         main.postDelayed({
             val url = currentUrl.value ?: return@postDelayed
-            if (isLive) reopenLive(url)
+            if (!isLive) return@postDelayed
+            // While behind live, a hiccup only skips a little; the channel itself is still being kept.
+            if (tape.detached && !tape.failed) openTape(playMs() + 2_000) else reopenLive(url)
         }, 1500L * retries)
     }
 
@@ -195,6 +207,7 @@ object PlayerHost {
      * in the old decoder and sound session, whose clocks no longer matched, and the picture hung.
      */
     private fun reopenLive(url: String) {
+        backToServer()
         val p = player
         p.stop()
         p.setMediaItem(item(url, true))
@@ -205,10 +218,12 @@ object PlayerHost {
 
     private fun feedJumped() {
         val url = currentUrl.value ?: return
+        // From the tape, playback already stops at such places and goes on right after them.
+        if (onTape) return
         if (!isLive || !liveWatch.mayReopenAfterJump(android.os.SystemClock.elapsedRealtime())) return
         android.util.Log.w("ATV", "Live feed started over, opening the channel again")
         main.removeCallbacksAndMessages(null)
-        reopenLive(url)
+        if (tape.detached && !tape.failed) openTape(tape.cutAfter(playMs()) ?: return) else reopenLive(url)
         main.postDelayed(checkLive, 2_000)
     }
 
@@ -237,7 +252,7 @@ object PlayerHost {
                 LiveWatch.Action.Reopen -> {
                     android.util.Log.w("ATV", "Live picture hung, opening the channel again")
                     main.removeCallbacksAndMessages(null)
-                    reopenLive(url)
+                    if (tape.detached && !tape.failed) openTape(playMs()) else reopenLive(url)
                 }
                 LiveWatch.Action.GiveUp -> { p.stop(); error.value = "This channel stopped sending video." }
                 LiveWatch.Action.None -> {}
@@ -265,6 +280,8 @@ object PlayerHost {
     fun play(url: String, live: Boolean, startMs: Long = 0) {
         if (url == currentUrl.value && _player?.isPlaying == true) return
         isLive = live; retries = 0; decoderRestarts = 0
+        backToServer()
+        if (url != currentUrl.value) tape.clear()
         // A retry still pending for the previous stream would restart this one a moment later.
         main.removeCallbacksAndMessages(null)
         error.value = null; quality.value = null
@@ -287,11 +304,121 @@ object PlayerHost {
         val p = _player ?: return
         val url = currentUrl.value ?: return
         if (!isLive || p.playbackState != Player.STATE_READY) return
-        reopenLive(url)
+        if (tape.detached && !tape.failed) openTape(playMs()) else reopenLive(url)
+    }
+
+    // MARK: Pause and rewind live TV
+
+    /** The last part of the live channel being watched. */
+    private val tape by lazy {
+        LiveTape(java.io.File(appContext.cacheDir, "rewind"), keepMs = { Prefs.rewindMinutes * 60_000L })
+    }
+    /** What the player is reading now; set on the loading thread. */
+    @Volatile private var reader: LiveTape.Reader? = null
+    /** Playing from the tape, not straight from the server. Still true after going back to live. */
+    private var onTape = false
+    /** Tape time where the current playback from the tape began. */
+    private var tapeFrom = 0L
+    /** How far playback normally runs behind the newest picture received: that much still counts as live. */
+    private var liveLag = 0L
+    /** Paused or rewound: showing something older than live. */
+    val behindLive = mutableStateOf(false)
+    /** Where skipping will land. Presses in quick succession add up, and then it opens once. */
+    private var skipTo: Long? = null
+    private val skips = Handler(Looper.getMainLooper())
+
+    private fun keepsTape(url: String) = isLive && url == currentUrl.value && Prefs.rewindMinutes > 0 && !url.endsWith(".m3u8")
+
+    /** The tape time on screen. */
+    private fun playMs(): Long {
+        val from = if (onTape) tapeFrom else reader?.fromMs ?: tape.endMs
+        return (from + (_player?.currentPosition ?: 0L)).coerceIn(tape.startMs, maxOf(tape.startMs, tape.endMs))
+    }
+
+    /** Where the picture is, for the screen. All in ms of tape time. */
+    data class Rewind(val start: Long, val at: Long, val live: Long) { val behind get() = maxOf(0L, live - at) }
+    fun rewind(): Rewind? {
+        if (!isLive || !tape.ready) return null
+        val live = maxOf(tape.startMs, tape.endMs - liveLag)
+        return Rewind(tape.startMs, if (behindLive.value) (skipTo ?: playMs()).coerceAtMost(live) else live, live)
+    }
+
+    /** Why this channel can't be paused or rewound right now, or null when it can. */
+    private fun leaveLive(): String? {
+        if (behindLive.value && tape.detached) return null
+        if (!isLive || currentUrl.value == null) return "Nothing playing"
+        if (Prefs.rewindMinutes <= 0) return "Live rewind is off. Turn it on in Settings, Player"
+        if (currentUrl.value!!.endsWith(".m3u8")) return "Rewind needs the MPEG-TS stream format (Settings, Live TV)"
+        if (error.value != null || !tape.ready || _player?.playbackState == Player.STATE_IDLE) return "Nothing to rewind yet"
+        if (!onTape) liveLag = (tape.endMs - playMs()).coerceIn(0, 120_000)   // as much as the "Live TV buffer" setting and the server's head start can add up to
+        if (!tape.detach()) return "Can't rewind: not enough free storage"
+        behindLive.value = true
+        return null
+    }
+
+    /** Pauses live TV, or carries on from there. Returns a message when it can't. */
+    fun pauseLive(): String? {
+        val p = _player ?: return "Nothing playing"
+        if (!p.playWhenReady) { p.play(); return null }
+        leaveLive()?.let { return it }
+        p.pause()
+        return null
+    }
+
+    /** Carries on after a pause, from where it was. */
+    fun resumeLive() { if (isLive && behindLive.value) _player?.play() }
+
+    /** Skips back (negative) or forward. Reaching the newest picture goes back to live. */
+    fun skipLive(ms: Long): String? {
+        if (ms > 0 && !behindLive.value) return null
+        leaveLive()?.let { return it }
+        val r = rewind() ?: return "Nothing to rewind yet"
+        val to = r.at + ms
+        skips.removeCallbacksAndMessages(null)
+        if (ms > 0 && to >= r.live - 1_000) { goLive(); return null }
+        skipTo = maxOf(to, r.start)
+        skips.postDelayed({ skipTo?.let { openTape(it) } }, 450)
+        return if (to < r.start) "That's as far back as it goes" else null
+    }
+
+    /** Back to the newest picture. */
+    fun goLive() {
+        val url = currentUrl.value ?: return
+        if (!isLive || !behindLive.value) return
+        if (tape.detached && !tape.failed) openTape(tape.endMs - maxOf(liveLag, 3_000)) else reopenLive(url)
+        behindLive.value = false
+        player.playWhenReady = true
+    }
+
+    private fun openTape(ms: Long) { tape.markAt(ms)?.let { openTape(it) } }
+    private fun openTape(m: LiveTape.Mark) {
+        skips.removeCallbacksAndMessages(null); skipTo = null
+        val p = player
+        onTape = true; tapeFrom = m.ms
+        // As in reopenLive: a new decoder and sound session, or the clocks don't match. Stays paused if it was.
+        p.stop()
+        p.setMediaItem(MediaItem.fromUri(TapeSource.uri(m)))
+        p.prepare()
+        liveWatch.reopened(android.os.SystemClock.elapsedRealtime())
+    }
+
+    /** The next thing opened comes from the server again. */
+    private fun backToServer() {
+        skips.removeCallbacksAndMessages(null); skipTo = null
+        tape.halt()
+        reader = null; onTape = false; behindLive.value = false; liveLag = 0
+    }
+
+    /** The stream ended: a break in the tape (the feed started over, or was connected again), or the channel dropped. */
+    private fun ended() {
+        val next = reader?.next
+        if (tape.detached && next != null) openTape(next) else retry()
     }
 
     fun stop() {
         currentUrl.value = null
+        backToServer()
+        tape.clear()
         main.removeCallbacksAndMessages(null)
         _player?.stop()
         _player?.clearMediaItems()

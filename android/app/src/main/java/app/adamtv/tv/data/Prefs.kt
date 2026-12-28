@@ -102,6 +102,8 @@ object Prefs {
 
     // Player
     var bufferSeconds by Pref("bufferSeconds", 10)
+    /** How much of the live channel being watched is kept for rewinding, in minutes (0 = off). */
+    var rewindMinutes by Pref("rewindMinutes", 30)
     var aspect by Pref("aspect", "fit")          // fit | fill | zoom
     var audioLanguage by Pref("audioLanguage", "")
     var subtitleLanguage by Pref("subtitleLanguage", "")
