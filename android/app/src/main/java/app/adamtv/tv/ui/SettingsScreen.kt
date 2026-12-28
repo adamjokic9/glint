@@ -510,6 +510,10 @@ private fun PlayerPane() = Pane {
         ChoiceRow("Live TV buffer", listOf(2, 5, 10, 20, 30, 60).map { "$it" to "$it seconds" }, Prefs.bufferSeconds.toString(),
             "More buffer = fewer stalls, slower start. Movies and series load further ahead by themselves") { Prefs.bufferSeconds = it.toInt(); PlayerHost.reset() }
     }
+    item {
+        ChoiceRow("Live rewind", listOf("0" to "Off", "15" to "15 minutes", "30" to "30 minutes", "60" to "1 hour", "120" to "2 hours"), Prefs.rewindMinutes.toString(),
+            "Pause and rewind the live channel you're watching. Uses up to 2 GB per half hour while you watch, less when space is short") { Prefs.rewindMinutes = it.toInt() }
+    }
     item { ChoiceRow("Picture", listOf("fit" to "Fit", "fill" to "Stretch", "zoom" to "Zoom (crop)"), Prefs.aspect) { Prefs.aspect = it } }
     val langs = listOf("" to "Default", "en" to "English", "fr" to "French", "de" to "German", "es" to "Spanish", "it" to "Italian",
         "pt" to "Portuguese", "nl" to "Dutch", "ar" to "Arabic", "tr" to "Turkish", "sr" to "Serbian", "hr" to "Croatian", "bs" to "Bosnian", "pl" to "Polish")

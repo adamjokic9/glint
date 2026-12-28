@@ -76,6 +76,8 @@ final class AppSettings: ObservableObject {
     // MARK: Player
     @Published var hardwareDecoding: Bool { didSet { d.set(hardwareDecoding, forKey: "hwdec") } }
     @Published var bufferSeconds: Int { didSet { d.set(bufferSeconds, forKey: "bufferSeconds") } }
+    /// How much of the live channel being watched is kept for rewinding, in minutes (0 = off).
+    @Published var rewindMinutes: Int { didSet { d.set(rewindMinutes, forKey: "rewindMinutes") } }
     @Published var deinterlace: String { didSet { d.set(deinterlace, forKey: "deinterlace") } }
     /// "fullscreen": switch a TV / external display to the video's refresh rate in full screen. "off".
     @Published var matchFrameRate: String { didSet { d.set(matchFrameRate, forKey: "matchFrameRate"); DisplayRefresh.shared.update() } }
@@ -101,7 +103,7 @@ final class AppSettings: ObservableObject {
             "startupScreen": "live", "autoplayLast": false, "refreshOnStart": true, "epgRefreshMinutes": 720,
             "timeFormat": "system", "streamFormat": "ts", "channelSort": "provider", "showNumbers": true,
             "showLogos": true, "showProgress": true, "showBadges": true, "zapDelay": 250,
-            "epgShiftHours": 0.0, "guideHours": 2, "hwdec": true, "bufferSeconds": 10, "deinterlace": "auto", "matchFrameRate": "fullscreen",
+            "epgShiftHours": 0.0, "guideHours": 2, "hwdec": true, "bufferSeconds": 10, "rewindMinutes": 30, "deinterlace": "auto", "matchFrameRate": "fullscreen",
             "aspect": "auto", "audioLanguage": "", "subtitleLanguage": "", "subtitlesOn": false,
             "defaultVolume": 100.0, "userAgent": "", "externalPlayer": "builtin", "seekBack": 10,
             "seekForward": 30, "pinHash": "", "lockAdult": false, "autoUpdateCheck": true, "collapseSidebars": true, "vodSort": "provider", "seriesSort": "provider",
@@ -133,6 +135,7 @@ final class AppSettings: ObservableObject {
         guideHours = d.integer(forKey: "guideHours")
         hardwareDecoding = d.bool(forKey: "hwdec")
         bufferSeconds = d.integer(forKey: "bufferSeconds")
+        rewindMinutes = d.integer(forKey: "rewindMinutes")
         deinterlace = d.string(forKey: "deinterlace")!
         matchFrameRate = d.string(forKey: "matchFrameRate")!
         aspect = d.string(forKey: "aspect")!

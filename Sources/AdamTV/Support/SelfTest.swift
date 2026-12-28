@@ -36,6 +36,7 @@ struct SelfTestView: View {
     @MainActor private func run() async {
         var last = (w: 0, h: 0, light: 0.0)
         var draws = 0
+        if path.hasPrefix("http") { await runRewind(); return }
         MPVVideoLayer.probe = { w, h, light in DispatchQueue.main.async { last = (w, h, light); draws += 1 } }
         player.prop("loop-file", "inf")
         player.loadRaw(path)
@@ -55,6 +56,41 @@ struct SelfTestView: View {
         print("SELFTEST frames drawn: \(draws)")
         // CI Macs have no GPU (software OpenGL), so frame rate isn't checked here, only that frames arrive.
         let ok = draws > 1 && windowed.light > 0.05 && fs.light > 0.05 && fs.w >= screen.w * 9 / 10 && fs.h >= screen.h * 9 / 10
+        print(ok ? "SELFTEST PASS" : "SELFTEST FAIL")
+        fflush(stdout)
+        exit(ok ? 0 : 1)
+    }
+
+    /// With the address of a live channel instead of a file: pauses it, rewinds it and goes back to live.
+    @MainActor private func runRewind() async {
+        var ok = true
+        func check(_ what: String, _ good: Bool) {
+            ok = ok && good
+            let r = player.rewind ?? RewindState()
+            print("SELFTEST rewind \(good ? "ok  " : "BAD ") \(what): at \(String(format: "%.1f", player.position)) behind \(String(format: "%.1f", r.behind)) of \(String(format: "%.1f", r.live - r.start)) s, error \(player.error ?? "none")")
+        }
+        func wait(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
+        player.load(URL(string: path)!, live: true, canRewind: true)
+        await wait(20)
+        check("plays live", player.position > 10 && player.rewind != nil && !player.behindLive)
+        _ = player.pauseLive()
+        await wait(1)
+        let at = player.position
+        await wait(9)
+        check("stays paused", player.paused && abs(player.position - at) < 0.3 && (player.rewind?.behind ?? 0) > 8)
+        _ = player.pauseLive()
+        await wait(4)
+        check("carries on from there", !player.paused && player.position > at + 2 && player.position < at + 6 && player.behindLive)
+        let from = player.position
+        _ = player.skipLive(-5); _ = player.skipLive(-5)
+        await wait(2)
+        check("two presses go back 10 s", player.position > from - 10.5 && player.position < from - 6)
+        _ = player.skipLive(-1000)
+        await wait(2)
+        check("stops at the start", player.position < 5 && player.error == nil)
+        player.goLive()
+        await wait(4)
+        check("goes to live", !player.behindLive && player.position > at + 15 && (player.rewind?.behind ?? 9) < 1)
         print(ok ? "SELFTEST PASS" : "SELFTEST FAIL")
         fflush(stdout)
         exit(ok ? 0 : 1)

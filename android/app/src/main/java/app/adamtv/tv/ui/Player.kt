@@ -26,6 +26,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.FastForward
+import androidx.compose.material.icons.filled.FastRewind
+import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.History
@@ -134,6 +137,9 @@ private fun StatusOverlay(percent: Int? = null) {
  * Full-screen live TV. ▲▼ zap, ◀ last channel, ▶ opens the channel list on the left (▲▼ browse,
  * ◀▶ switch group, OK watch), OK shows the round buttons (Channels, Audio, Subtitles, Multiview,
  * Favourite, Last channel), Menu toggles favourite, Back closes whatever is open, then leaves.
+ *
+ * Play/pause, rewind and fast forward on the remote pause and rewind the channel; so do the first
+ * round buttons. While behind live, ◀▶ skip as in a movie.
  */
 @Composable
 fun LiveFullscreen(store: LiveStore, list: List<Channel>, onMultiview: () -> Unit, onExit: () -> Unit) {
@@ -147,7 +153,7 @@ private data class Group(val id: String, val name: String)
 @Composable
 private fun LiveFullscreenBody(store: LiveStore, list: List<Channel>, onMultiview: () -> Unit, onExit: () -> Unit) {
     val fr = remember { FocusRequester() }
-    // First round button (Channels). Focus lands here, not on Multiview, so OK never jumps straight into it.
+    // Channels button. Focus lands here, not on Multiview, so OK never jumps straight into it. (On Pause while behind live.)
     val firstFr = remember { FocusRequester() }
     // Which end of the round buttons has focus: -1 first, 1 last, 0 neither.
     var edge by remember { mutableIntStateOf(0) }
@@ -162,7 +168,11 @@ private fun LiveFullscreenBody(store: LiveStore, list: List<Channel>, onMultivie
     var cursor by remember { mutableIntStateOf(0) }
     var toast by remember { mutableStateOf<String?>(null) }
     val subs = remember { SubtitlePanelState() }
+    val behind by PlayerHost.behindLive
+    val paused by PlayerHost.paused
     val ch = store.current.value
+    // The preview has no pause button, so nothing stays paused there.
+    DisposableEffect(Unit) { onDispose { PlayerHost.resumeLive() } }
     // A playlist update can leave fewer groups than before, so never index this list directly.
     val groups = remember(store.categories.value) {
         listOf(Group(LiveStore.FAV, "Favourites"), Group(LiveStore.ALL, "All channels")) +
@@ -194,10 +204,10 @@ private fun LiveFullscreenBody(store: LiveStore, list: List<Channel>, onMultivie
             else -> onExit()
         }
     }
-    LaunchedEffect(poke, ch?.id, controls, listOpen, subs.open) {
+    LaunchedEffect(poke, ch?.id, controls, listOpen, subs.open, paused) {
         showInfo = true
         if (listOpen || subs.open) return@LaunchedEffect
-        delay(if (controls) 8000 else 4500); showInfo = false
+        delay(if (controls) 8000 else 4500); if (!paused) showInfo = false
         if (controls) { controls = false; runCatching { fr.requestFocus() } }
     }
     LaunchedEffect(controls) { if (controls) { delay(50); runCatching { firstFr.requestFocus() } } else swallowOk = false }
@@ -224,6 +234,13 @@ private fun LiveFullscreenBody(store: LiveStore, list: List<Channel>, onMultivie
                 if (e.type != KeyEventType.KeyDown) return@onKeyEvent false
                 // Back must not count as activity, or it would keep re-showing the info bar.
                 if (e.key != Key.Back && e.key != Key.Escape) poke = System.nanoTime()
+                when (e.key) {
+                    Key.MediaPlayPause, Key.Spacebar -> { PlayerHost.pauseLive()?.let { toast = it }; return@onKeyEvent true }
+                    Key.MediaPause -> { if (!paused) PlayerHost.pauseLive()?.let { toast = it }; return@onKeyEvent true }
+                    Key.MediaPlay -> { PlayerHost.resumeLive(); return@onKeyEvent true }
+                    Key.MediaRewind -> { PlayerHost.skipLive(-Prefs.seekBack * 1000L)?.let { toast = it }; return@onKeyEvent true }
+                    Key.MediaFastForward -> { PlayerHost.skipLive(Prefs.seekForward * 1000L)?.let { toast = it }; return@onKeyEvent true }
+                }
                 if (subs.open) return@onKeyEvent subs.key(e.key)
                 if (listOpen) return@onKeyEvent when (e.key) {
                     Key.DirectionUp -> { cursor = (cursor - 1).coerceAtLeast(0); true }
@@ -242,8 +259,16 @@ private fun LiveFullscreenBody(store: LiveStore, list: List<Channel>, onMultivie
                     Key.Menu -> { ch?.let { Library.toggleFavorite(it.id) }; true }
                     // Stop at both ends of the buttons: focus went on to the guide hidden behind the
                     // picture, and OK then changed things there.
-                    Key.DirectionLeft -> if (!controls) { store.lastChannel(); true } else edge < 0
-                    Key.DirectionRight -> if (!controls) { openList(); true } else edge > 0
+                    Key.DirectionLeft -> when {
+                        controls -> edge < 0
+                        behind -> { PlayerHost.skipLive(-Prefs.seekBack * 1000L)?.let { toast = it }; true }
+                        else -> { store.lastChannel(); true }
+                    }
+                    Key.DirectionRight -> when {
+                        controls -> edge > 0
+                        behind -> { PlayerHost.skipLive(Prefs.seekForward * 1000L); true }
+                        else -> { openList(); true }
+                    }
                     Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> if (!controls) { controls = true; swallowOk = true; true } else false
                     else -> false
                 }
@@ -328,8 +353,15 @@ private fun LiveInfoBar(
     val h24 = Fmt.is24()
     val epg = nowNext(store, ch.id)
     val q by PlayerHost.quality
-    val now = epg.firstOrNull { it.isNow() }
-    val next = epg.firstOrNull { it.start >= (now?.end ?: System.currentTimeMillis()) }
+    val behind by PlayerHost.behindLive
+    val paused by PlayerHost.paused
+    var rw by remember { mutableStateOf(PlayerHost.rewind()) }
+    LaunchedEffect(ch.id) { while (true) { rw = PlayerHost.rewind(); delay(250) } }
+    val back = if (behind) rw?.behind ?: 0 else 0
+    // What was on at the moment being watched.
+    val watched = System.currentTimeMillis() - back
+    val now = epg.firstOrNull { it.isNow(watched) }
+    val next = epg.firstOrNull { it.start >= (now?.end ?: watched) }
     Box(Modifier.fillMaxSize()) {
         // Top right: stream quality, ping, clock.
         Row(Modifier.align(Alignment.TopEnd).padding(top = 14.dp, end = 22.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -366,7 +398,8 @@ private fun LiveInfoBar(
                         }
                         T(now?.title ?: "Live", size = 12.sp, color = Color.White.copy(alpha = 0.75f))
                         Row {
-                            T("● LIVE  ", size = 9.sp, weight = FontWeight.Bold, color = Color(0xFFFF4D63))
+                            LiveOrBehind(behind, paused, back, 9.sp)
+                            SpacerW(6.dp)
                             T(listOfNotNull(now?.let { "${Fmt.time(it.start, h24)} – ${Fmt.time(it.end, h24)}" }, next?.let { "Next: ${it.title}" }).joinToString("  ·  "),
                                 size = 9.sp, color = Color.White.copy(alpha = 0.5f))
                         }
@@ -375,7 +408,17 @@ private fun LiveInfoBar(
                 Spacer(Modifier.weight(1f))
                 if (controls) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
-                        RoundButton("Channels", Icons.AutoMirrored.Filled.List, Modifier.focusRequester(firstFr).onFocusChanged { onEdge(if (it.isFocused) -1 else 0) }) { onChannels() }
+                        // Always all there: a button that disappeared under the cursor would send it to the guide behind.
+                        val startOnPause = remember { behind }
+                        RoundButton("Back ${Prefs.seekBack}s", Icons.Filled.FastRewind, Modifier.onFocusChanged { onEdge(if (it.isFocused) -1 else 0) }) {
+                            PlayerHost.skipLive(-Prefs.seekBack * 1000L)?.let(onToast) }
+                        RoundButton(if (paused) "Play" else "Pause", if (paused) Icons.Filled.PlayArrow else Icons.Filled.Pause,
+                            if (startOnPause) Modifier.focusRequester(firstFr) else Modifier) { PlayerHost.pauseLive()?.let(onToast) }
+                        RoundButton("Forward ${Prefs.seekForward}s", Icons.Filled.FastForward) {
+                            if (behind) PlayerHost.skipLive(Prefs.seekForward * 1000L) else onToast("Already live") }
+                        RoundButton("Go to live", Icons.Filled.LiveTv) { if (behind) PlayerHost.goLive() else onToast("Already live") }
+                        SpacerW(4.dp)
+                        RoundButton("Channels", Icons.AutoMirrored.Filled.List, if (startOnPause) Modifier else Modifier.focusRequester(firstFr)) { onChannels() }
                         RoundButton("Audio", Icons.Filled.Headphones) { onToast(PlayerHost.cycleAudio()) }
                         RoundButton("Subtitles", Icons.Filled.ClosedCaption) { onToast(PlayerHost.cycleSubtitles()) }
                         RoundButton("Subtitle timing", Icons.Filled.AvTimer) { onSubtitleTiming() }
@@ -384,11 +427,19 @@ private fun LiveInfoBar(
                         RoundButton("Last channel", Icons.Filled.History, Modifier.onFocusChanged { onEdge(if (it.isFocused) 1 else 0) }) { store.lastChannel() }
                     }
                 } else {
-                    T("OK buttons   ▶ channel list   ▲▼ zap   ◀ last", size = 11.sp, color = Color.White.copy(alpha = 0.5f))
+                    T(if (behind) "◀ ${Prefs.seekBack}s   ${Prefs.seekForward}s ▶   OK buttons   ▲▼ zap" else "OK buttons   ▶ channel list   ▲▼ zap   ◀ last", size = 11.sp, color = Color.White.copy(alpha = 0.5f))
                 }
             }
             SpacerH(12.dp)
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            val r = rw
+            if (behind && r != null) Row(verticalAlignment = Alignment.CenterVertically) {
+                // How far back there is to go, and where the picture is in it.
+                T("−${clock(r.live - r.start)}", size = 11.sp, color = Color.White.copy(alpha = 0.6f))
+                SpacerW(10.dp)
+                GradientBar(if (r.live > r.start) (r.at - r.start).toFloat() / (r.live - r.start) else 1f, Modifier.weight(1f), height = 4.dp, loaded = 1f)
+                SpacerW(10.dp)
+                LiveOrBehind(true, paused, back, 11.sp)
+            } else Row(verticalAlignment = Alignment.CenterVertically) {
                 T(now?.let { Fmt.time(it.start, h24) } ?: "", size = 11.sp, color = Color.White.copy(alpha = 0.6f))
                 SpacerW(10.dp)
                 GradientBar(now?.progress() ?: 1f, Modifier.weight(1f), height = 3.dp)
@@ -398,6 +449,13 @@ private fun LiveInfoBar(
             }
         }
     }
+}
+
+/** "● LIVE", or how far behind live the picture is. */
+@Composable
+private fun LiveOrBehind(behind: Boolean, paused: Boolean, back: Long, size: androidx.compose.ui.unit.TextUnit) {
+    if (behind) T("${if (paused) "❚❚ PAUSED " else ""}−${clock(back)}", size = size, weight = FontWeight.Bold, color = C.cyan)
+    else T("● LIVE", size = size, weight = FontWeight.Bold, color = Color(0xFFFF4D63))
 }
 
 /** Round control with its name shown above it while focused. */

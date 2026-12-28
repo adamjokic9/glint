@@ -21,6 +21,10 @@ final class MPVPlayer: ObservableObject {
     @Published var error: String? { didSet { if error != nil { reconnect() } } }
     @Published var volume: Double = 100 { didSet { setDouble("volume", volume) } }
     @Published private(set) var stats = StreamStats()
+    /// Live TV is paused or rewound: showing something older than live.
+    @Published private(set) var behindLive = false
+    /// How far live TV can go back and where it is now. Nil when it can't be rewound.
+    @Published private(set) var rewind: RewindState?
 
     nonisolated(unsafe) let handle: OpaquePointer
     private let events: MPVEvents
@@ -114,6 +118,7 @@ final class MPVPlayer: ObservableObject {
             prop("demuxer-max-back-bytes", "64MiB")
             prop("cache-pause-wait", "2")
         }
+        applyRewind()
         prop("deinterlace", st.deinterlace == "on" ? "yes" : "no")
         switch st.aspect {
         case "16:9", "4:3", "21:9":
@@ -145,9 +150,10 @@ final class MPVPlayer: ObservableObject {
     private var retries = 0
     private var retry: Task<Void, Never>?
 
-    func load(_ url: URL, start: Double = 0, live: Bool = false, movie: Bool = false) {
+    func load(_ url: URL, start: Double = 0, live: Bool = false, movie: Bool = false, canRewind: Bool = false) {
         retry?.cancel()
         liveURL = live ? url : nil
+        self.canRewind = canRewind
         self.movie = movie
         stalls = 0
         retries = 0
@@ -191,7 +197,132 @@ final class MPVPlayer: ObservableObject {
         setFlag("pause", false)
     }
 
-    func stop() { retry?.cancel(); liveURL = nil; command("stop", []); playing = false; DisplayRefresh.shared.report(self, fps: 0) }
+    func stop() {
+        retry?.cancel(); liveURL = nil; endRewind(); command("stop", []); playing = false; DisplayRefresh.shared.report(self, fps: 0)
+    }
+
+    // MARK: Pause and rewind live TV
+
+    /// The main live player, whose channel can be rewound. Multiview screens can't.
+    private var canRewind = false
+    private var tape: LiveRewind?
+    private var tapeWatch: Task<Void, Never>?
+    /// Why the channel can't be rewound, for the message when someone tries.
+    private var noRewind = "Nothing to rewind yet"
+    /// How far playback normally runs behind the newest picture received: that much still counts as live.
+    private var liveLag = 0.0
+    /// Where skipping will land. Presses in quick succession add up.
+    private var skipTo: Double?
+    private var skip: Task<Void, Never>?
+
+    private func endRewind() {
+        tapeWatch?.cancel(); skip?.cancel()
+        tape = nil; skipTo = nil; liveLag = 0
+        noRewind = "Nothing to rewind yet"
+        if behindLive { behindLive = false }
+        if rewind != nil { rewind = nil }
+    }
+
+    /// Called for every stream that opens: sets up the recording, or makes sure there is none.
+    private func applyRewind() {
+        guard !movie else { return }
+        endRewind()
+        let minutes = AppSettings.shared.rewindMinutes
+        if canRewind, let url = liveURL {
+            if minutes <= 0 { noRewind = "Live rewind is off. Turn it on in Settings, Player" }
+            else if url.pathExtension == "m3u8" { noRewind = "Rewind needs the MPEG-TS stream format (Settings, Live TV)" }
+            else {
+                tape = LiveRewind(minutes: minutes)
+                if tape == nil { noRewind = "Can't rewind: this Mac is low on free storage" }
+            }
+        }
+        guard let tape else {
+            prop("cache-on-disk", "no")
+            prop("demuxer-lavf-linearize-timestamps", "auto")
+            prop("demuxer-max-bytes", "64MiB")
+            prop("demuxer-max-back-bytes", "16MiB")
+            return
+        }
+        prop("demuxer-cache-dir", tape.dir.path)
+        prop("demuxer-cache-unlink-files", "whendone")
+        prop("cache-on-disk", "yes")
+        // Keep receiving however far behind live the picture is, or the server would drop the connection.
+        prop("cache-secs", "36000")
+        prop("demuxer-readahead-secs", "36000")
+        prop("demuxer-max-bytes", String(tape.listBytes))
+        prop("demuxer-max-back-bytes", String(tape.listBytes))
+        // Some feeds' clocks start over every few minutes; without this everything before that is lost.
+        prop("demuxer-lavf-linearize-timestamps", "yes")
+        tapeWatch = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(500))
+                guard let self, let tape = self.tape, !Task.isCancelled else { return }
+                self.events.readCache { [weak self] cache in
+                    guard let self, self.tape === tape else { return }
+                    self.update(tape, cache)
+                }
+            }
+        }
+    }
+
+    private func update(_ tape: LiveRewind, _ cache: LiveRewind.Cache) {
+        guard streamed, let r = tape.range(cache, position: position) else { return }
+        tape.trim(cache, start: r.start, end: r.end)
+        if !behindLive { liveLag = min(max(r.end - position, 0), 20) }
+        let live = max(r.start, r.end - liveLag)
+        rewind = RewindState(start: r.start, at: behindLive ? min(skipTo ?? position, live) : live, live: live)
+    }
+
+    /// Pauses live TV, or carries on from there. Returns a message when it can't.
+    func pauseLive() -> String? {
+        if paused { setFlag("pause", false); return nil }
+        guard rewind != nil else { return noRewind }
+        behindLive = true
+        setFlag("pause", true)
+        return nil
+    }
+
+    /// Skips back (negative) or forward. Reaching the newest picture goes back to live.
+    func skipLive(_ seconds: Double) -> String? {
+        if seconds > 0 && !behindLive { return nil }
+        guard let r = rewind else { return noRewind }
+        let to = (skipTo ?? (behindLive ? position : r.live)) + seconds
+        if seconds > 0 && to >= r.live - 1 { goLive(); return nil }
+        behindLive = true
+        goTo(to)
+        return to < r.start ? "That's as far back as it goes" : nil
+    }
+
+    /// Goes to a moment on the rewind bar.
+    func seekLive(to: Double) {
+        guard let r = rewind else { return }
+        if to >= r.live - 2 { goLive() } else { behindLive = true; goTo(to) }
+    }
+
+    private func goTo(_ to: Double) {
+        guard let r = rewind else { return }
+        let target = max(to, r.start + 0.5)
+        skipTo = target
+        rewind?.at = target
+        skip?.cancel()
+        skip = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(250))
+            guard let self, !Task.isCancelled else { return }
+            self.command("seek", [String(target), "absolute+exact"])
+            // The position catches up a moment later; until then the bar stays where it will be.
+            try? await Task.sleep(for: .milliseconds(600))
+            if !Task.isCancelled { self.skipTo = nil }
+        }
+    }
+
+    /// Back to the newest picture.
+    func goLive() {
+        guard behindLive, let r = rewind else { return }
+        skip?.cancel(); skipTo = nil
+        command("seek", [String(max(r.start, r.live - max(0, 2 - liveLag))), "absolute"])
+        behindLive = false
+        setFlag("pause", false)
+    }
 
     /// Next audio track; returns a short label for a toast, e.g. "Audio: English (2/3)".
     func cycleAudio() -> String { cycle("aid", kind: "audio", label: "Audio") }
@@ -309,6 +440,16 @@ private final class MPVEvents: @unchecked Sendable {
     func drain() { queue.sync {} }
 
     func wake() { queue.async { self.read() } }
+
+    /// What mpv has kept of the stream. Asked here because the answer can take a moment.
+    func readCache(_ done: @escaping @MainActor (LiveRewind.Cache) -> Void) {
+        queue.async {
+            guard let c = mpv_get_property_string(self.handle, "demuxer-cache-state") else { return }
+            defer { mpv_free(c) }
+            guard let cache = try? JSONDecoder().decode(LiveRewind.Cache.self, from: Data(String(cString: c).utf8)) else { return }
+            Task { @MainActor in done(cache) }
+        }
+    }
 
     private func read() {
         while true {
