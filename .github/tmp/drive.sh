@@ -5,7 +5,8 @@ k() { for c in "$@"; do adb shell input keyevent $c; sleep 0.15; done; }
 adb install -r android/app/build/outputs/apk/debug/AdamTV-debug.apk
 adb logcat -c
 adb shell am start -n app.adamtv.tv/.MainActivity; sleep 15; shot 01-start
-k 22; sleep 1; k 22; sleep 1; k 23; sleep 6; shot 02-preview
+k 22; sleep 1; k 22; sleep 1
+for i in 1 2 3 4; do k 23; sleep 3; grep -q "OPEN 1" <(tail -1 mock.log) && break; done; sleep 5; shot 02-preview
 k 23; sleep 8; shot 03-full
 k 85; sleep 1; shot 04-paused; sleep 9; shot 05-paused10
 k 85; sleep 3; shot 06-resumed
@@ -15,7 +16,7 @@ k 89 89; sleep 3; shot 09-rew-key
 k 23; sleep 1; shot 10-buttons
 k 22 22; k 23; sleep 3; shot 11-golive
 k 4; sleep 1; k 85; sleep 3; k 4; sleep 4; shot 12-guide-after-pause
-k 22; sleep 1; k 22; sleep 1; k 23; sleep 5; shot 12b-full-again; k 20; sleep 8; shot 13-ch2-full
+adb shell input keyevent --longpress 4; sleep 5; shot 12b-full-again; k 20; sleep 8; shot 13-ch2-full
 k 85; sleep 42; shot 14-ch2-paused-through-drop
 k 85; sleep 3; shot 15-ch2-resumed
 sleep 40; shot 16-ch2-after-break
