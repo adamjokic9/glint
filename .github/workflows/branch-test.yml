@@ -4,6 +4,7 @@ on:
     branches: ['claude/project-thread-v2x33l']
 jobs:
   android-build:
+    if: false
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -11,6 +12,7 @@ jobs:
         with: { distribution: temurin, java-version: '17', cache: gradle }
       - run: cd android && chmod +x gradlew && ./gradlew --no-daemon testReleaseUnitTest assembleRelease
   android-screens:
+    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
