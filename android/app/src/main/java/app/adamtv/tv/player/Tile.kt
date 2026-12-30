@@ -69,6 +69,12 @@ class TilePlayer(val url: String) {
         main.postDelayed({ start() }, 1500L * retries)
     }
 
+    /**
+     * The picture moved to a new surface while playing: open the channel again, because many Fire TV
+     * decoders freeze otherwise. Does nothing while it's still starting.
+     */
+    fun onNewSurface() { if (!suspended && player.playbackState == Player.STATE_READY) start() }
+
     fun setAudio(on: Boolean) { player.volume = if (on) 1f else 0f }
 
     /** Stops right away; the heavy release happens a moment later so leaving multiview never stalls. */

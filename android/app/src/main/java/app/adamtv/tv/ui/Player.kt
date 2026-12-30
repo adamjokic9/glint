@@ -83,7 +83,14 @@ import androidx.lifecycle.LifecycleEventObserver
  * new surface mid-stream (picture freezes, sound carries on), so the stream restarts on this one.
  */
 @Composable
-fun PlayerSurface(modifier: Modifier = Modifier, player: androidx.media3.common.Player? = null, handoff: Boolean = false) {
+fun PlayerSurface(
+    modifier: Modifier = Modifier,
+    player: androidx.media3.common.Player? = null,
+    handoff: Boolean = false,
+    /** Drawn over the other videos on screen. Fixed for the life of the view: use key() to change it. */
+    overlay: Boolean = false,
+    onSurface: (() -> Unit)? = null,
+) {
     val target = player ?: PlayerHost.player
     val resize = when (Prefs.aspect) {
         "fill" -> AspectRatioFrameLayout.RESIZE_MODE_FILL
@@ -100,8 +107,11 @@ fun PlayerSurface(modifier: Modifier = Modifier, player: androidx.media3.common.
                 isFocusableInTouchMode = false
                 layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
                 this.player = target
-                if (handoff) (videoSurfaceView as? android.view.SurfaceView)?.holder?.addCallback(object : android.view.SurfaceHolder.Callback {
-                    override fun surfaceCreated(h: android.view.SurfaceHolder) { postDelayed({ PlayerHost.restartLiveOnNewSurface() }, 120) }
+                val sv = videoSurfaceView as? android.view.SurfaceView
+                if (overlay) sv?.setZOrderMediaOverlay(true)
+                val created = onSurface ?: if (handoff) ({ PlayerHost.restartLiveOnNewSurface() }) else null
+                if (created != null) sv?.holder?.addCallback(object : android.view.SurfaceHolder.Callback {
+                    override fun surfaceCreated(h: android.view.SurfaceHolder) { postDelayed({ created() }, 120) }
                     override fun surfaceChanged(h: android.view.SurfaceHolder, f: Int, w: Int, ht: Int) {}
                     override fun surfaceDestroyed(h: android.view.SurfaceHolder) {}
                 })
