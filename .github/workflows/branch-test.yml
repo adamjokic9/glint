@@ -41,6 +41,7 @@ jobs:
       - if: always()
         run: cd android/shots && for f in *.jpg; do echo "SHOT $f"; base64 -w 4000 "$f" | sed 's/^/B64 /'; echo "END $f"; done
   mac:
+    if: false   # the first run still has its place in the Mac queue
     strategy:
       fail-fast: false
       matrix: { os: [macos-15-intel, macos-26, macos-15] }
