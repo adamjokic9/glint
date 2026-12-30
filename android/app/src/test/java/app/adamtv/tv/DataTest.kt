@@ -46,7 +46,9 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import app.adamtv.tv.ui.MultiSize
 import app.adamtv.tv.ui.audioAfterRemoving
+import app.adamtv.tv.ui.tileRects
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
@@ -181,6 +183,23 @@ class DataTest {
         assertEquals(1, f(2, 1, 3))   // a later one did
         assertEquals(2, f(3, 3, 3))   // the one with the sound, last
         assertEquals(0, f(0, 0, 1))
+    }
+
+    @Test
+    fun multiviewSizes() {
+        // Larger: the small screen right under the big one, in the middle, covering nothing.
+        val (b, s) = tileRects(2, MultiSize.Larger, 0, 4)
+        assertEquals(b.y + b.h, s.y, 0.001f)
+        assertEquals(1f, s.y + s.h, 0.001f)
+        assertEquals(b.x + b.w / 2, s.x + s.w / 2, 0.001f)
+        // Either screen can be the big one.
+        assertEquals(listOf(s, b), tileRects(2, MultiSize.Larger, 1, 4))
+        // Full: six different places for the small screen, all inside the picture.
+        val spots = (0..5).map { tileRects(2, MultiSize.Full, 0, it)[1] }
+        assertEquals(6, spots.toSet().size)
+        assertTrue(spots.all { it.x > 0 && it.y > 0 && it.x + it.w < 1 && it.y + it.h < 1 })
+        // With three or four screens the sizes don't apply.
+        assertEquals(tileRects(4, MultiSize.Equal, 0, 0), tileRects(3, MultiSize.Full, 1, 2))
     }
 
     @Test

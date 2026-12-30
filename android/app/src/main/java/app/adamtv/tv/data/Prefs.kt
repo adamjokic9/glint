@@ -116,6 +116,8 @@ object Prefs {
     var seekForward by Pref("seekForward", 30)
     var tunneling by Pref("tunneling", false)
     var matchFrameRate by Pref("matchFrameRate", "fullscreen") // off | fullscreen | always
+    /** Multiview, full screen + small: where the small screen sits (0-2 top left/middle/right, 3-5 bottom). */
+    var multiSmallSpot by Pref("multiSmallSpot", 4)
 
     // Parental
     var pinHash by Pref("pinHash", "")
