@@ -108,6 +108,13 @@ fun PlayerSurface(
                 layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
                 this.player = target
                 val sv = videoSurfaceView as? android.view.SurfaceView
+                android.util.Log.i("MVTEST", "view made overlay=$overlay ${System.identityHashCode(this)}")
+                val dbg = this
+                sv?.holder?.addCallback(object : android.view.SurfaceHolder.Callback {
+                    override fun surfaceCreated(h: android.view.SurfaceHolder) { android.util.Log.i("MVTEST", "surface created ${System.identityHashCode(dbg)}") }
+                    override fun surfaceChanged(h: android.view.SurfaceHolder, f: Int, w: Int, ht: Int) { android.util.Log.i("MVTEST", "surface changed $w x $ht ${System.identityHashCode(dbg)}") }
+                    override fun surfaceDestroyed(h: android.view.SurfaceHolder) { android.util.Log.i("MVTEST", "surface destroyed ${System.identityHashCode(dbg)} " + Throwable().stackTrace.drop(1).take(14).joinToString(" < ") { it.className.substringAfterLast('.') + "." + it.methodName }) }
+                })
                 if (overlay) sv?.setZOrderMediaOverlay(true)
                 val created = onSurface ?: if (handoff) ({ PlayerHost.restartLiveOnNewSurface() }) else null
                 if (created != null) sv?.holder?.addCallback(object : android.view.SurfaceHolder.Callback {

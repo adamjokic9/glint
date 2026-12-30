@@ -41,10 +41,9 @@ jobs:
       - if: always()
         run: cd android/shots && for f in *.jpg; do echo "SHOT $f"; base64 -w 4000 "$f" | sed 's/^/B64 /'; echo "END $f"; done
   mac:
-    if: false   # the first run still has its place in the Mac queue
     strategy:
       fail-fast: false
-      matrix: { os: [macos-15-intel, macos-26, macos-15] }
+      matrix: { os: [macos-15-intel] }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     steps:
@@ -52,6 +51,7 @@ jobs:
       - run: swift build -c debug 2>&1 | grep -vE "^\[" | tail -60; exit ${PIPESTATUS[0]}
       - name: Screens
         run: |
+          set +e
           python3 -m venv ff && ff/bin/pip install --quiet imageio-ffmpeg
           FF=$(ff/bin/python -c "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())")
           "$FF" -loglevel error -f lavfi -i testsrc2=size=1280x720:rate=25 -f lavfi -i sine -t 120 -c:v libx264 -preset veryfast -b:v 900k -pix_fmt yuv420p -g 25 -c:a aac -f mpegts clip.ts
@@ -65,5 +65,6 @@ jobs:
           PID=$!
           for i in $(seq 1 120); do kill -0 $PID 2>/dev/null || break; sleep 1; done
           kill -9 $PID 2>/dev/null; tail -40 t.log
+          sleep 6; for f in ~/Library/Logs/DiagnosticReports/AdamTV*; do [ -f "$f" ] && python3 -c "import sys,json;t=open(sys.argv[1]).read().split(chr(10),1)[1];d=json.loads(t);print('CRASH',d.get('exception'),d.get('asi'));th=[x for x in d['threads'] if x.get('triggered')][0];[print('CRASH',f.get('symbol'),f.get('sourceFile'),f.get('sourceLine')) for f in th['frames'][:30]]" "$f"; done
           cd shots && for f in *.jpg; do sips -Z 960 "$f" >/dev/null; echo "SHOT $f"; base64 -i "$f" | fold -w 4000 | sed 's/^/B64 /'; echo; echo "END $f"; done
           grep -q "MSIZE DONE" ../t.log
