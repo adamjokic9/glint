@@ -1,41 +1,5 @@
 import SwiftUI
 
-/// How two Multiview screens share the picture.
-enum MultiSize: String, CaseIterable {
-    case equal, larger, full
-
-    var title: String {
-        switch self { case .equal: return "Equal"; case .larger: return "Larger"; case .full: return "Full screen + small" }
-    }
-
-    static let spotNames = ["Top left", "Top middle", "Top right", "Bottom left", "Bottom middle", "Bottom right"]
-
-    /// The small screen's place on the full one: 0-2 along the top, 3-5 along the bottom.
-    static func smallRect(_ spot: Int, in s: CGSize) -> CGRect {
-        let w = s.width * 0.28, h = min(w * 9 / 16, s.height * 0.28)
-        let x = [s.width * 0.02, (s.width - w) / 2, s.width * 0.98 - w][min(max(spot, 0), 5) % 3]
-        return CGRect(x: x, y: spot < 3 ? s.height * 0.03 : s.height * 0.97 - h, width: w, height: h)
-    }
-
-    /// The big and the small screen's places.
-    func rects(spot: Int, in s: CGSize) -> (big: CGRect, small: CGRect) {
-        switch self {
-        case .equal:
-            return (CGRect(x: 0, y: 0, width: s.width / 2, height: s.height),
-                    CGRect(x: s.width / 2, y: 0, width: s.width / 2, height: s.height))
-        case .larger:
-            // The small one rests right under the big one, also when the display isn't 16:9.
-            let bw = s.width * 0.7, bh = min(bw * 9 / 16, s.height * 0.7)
-            let sw = s.width * 0.3, sh = min(sw * 9 / 16, s.height * 0.3)
-            let top = (s.height - bh - sh) / 2
-            return (CGRect(x: (s.width - bw) / 2, y: top, width: bw, height: bh),
-                    CGRect(x: (s.width - sw) / 2, y: top + bh, width: sw, height: sh))
-        case .full:
-            return (CGRect(origin: .zero, size: s), Self.smallRect(spot, in: s))
-        }
-    }
-}
-
 /// Up to four live channels at once, each with its own lightweight player. One tile has the sound.
 @MainActor
 final class MultiViewModel: ObservableObject {
@@ -60,10 +24,6 @@ final class MultiViewModel: ObservableObject {
     @Published private(set) var tiles: [Tile] = []
     @Published var audio: UUID?
     @Published private(set) var active = false
-    /// Only used while there are exactly two screens.
-    @Published private(set) var size = MultiSize.equal
-    /// The larger of the two.
-    @Published private(set) var big: UUID?
 
     var audioChannel: Channel? { tiles.first { $0.id == audio }?.channel ?? tiles.first?.channel }
 
@@ -104,7 +64,6 @@ final class MultiViewModel: ObservableObject {
         p.prop("demuxer-max-back-bytes", "4MiB")
         let tile = Tile(channel: ch, player: p)
         tiles.append(tile)
-        size = .equal
         if audio == nil { audio = tile.id }
         p.load(api.liveURL(ch), live: true)
         applyAudio()
@@ -113,20 +72,12 @@ final class MultiViewModel: ObservableObject {
     func remove(_ id: UUID) {
         guard let i = tiles.firstIndex(where: { $0.id == id }) else { return }
         let t = tiles.remove(at: i)
-        size = .equal
         release(t.player)
         if audio == id { audio = tiles.first?.id }
         applyAudio()
     }
 
     func listen(_ id: UUID) { audio = id; applyAudio() }
-
-    /// Gives `id` this size. From the buttons at the top (no id) the big screen stays the big one;
-    /// coming from Equal it's the one you're listening to.
-    func resize(_ s: MultiSize, _ id: UUID? = nil) {
-        if let id { big = id } else if size == .equal || !tiles.contains(where: { $0.id == big }) { big = audio }
-        size = s
-    }
 
     private func applyAudio() {
         for t in tiles { t.player.prop("mute", t.id == audio ? "no" : "yes") }
@@ -135,8 +86,6 @@ final class MultiViewModel: ObservableObject {
     func stopAll() {
         for t in tiles { release(t.player) }
         tiles = []
-        size = .equal
-        big = nil
         audio = nil
         active = false
     }
@@ -153,161 +102,63 @@ struct MultiView: View {
     @ObservedObject var store: LiveStore
     var onPick: (MultiViewModel.PickPurpose) -> Void
     var onExit: () -> Void
-    @EnvironmentObject var settings: AppSettings
     @FocusState private var focused: Bool
-    @State private var chrome = true
-    @State private var overChrome = false
-    @State private var spotsOpen = false
-    @State private var hideTask: Task<Void, Never>?
 
     var body: some View {
         let tiles = model.tiles
         GeometryReader { geo in
-            // One layout for every arrangement: a screen that moves or changes size keeps its video view.
-            ZStack(alignment: .topLeading) {
-                ForEach(Array(tiles.enumerated()), id: \.element.id) { i, t in
-                    let r = place(i, in: geo.size)
-                    tile(t).frame(width: r.width, height: r.height).offset(x: r.minX, y: r.minY)
-                        .zIndex(isSmall(t) ? 1 : 0)
-                }
-                if tiles.isEmpty || tiles.count == 3 {
-                    let r = place(tiles.count, in: geo.size)
-                    addCell.frame(width: r.width, height: r.height).offset(x: r.minX, y: r.minY)
+            let w = geo.size.width, h = geo.size.height
+            Group {
+                switch tiles.count {
+                case 0:
+                    addCell.frame(width: w, height: h)
+                case 1:
+                    tile(tiles[0]).frame(width: w, height: h)
+                case 2:
+                    HStack(spacing: 0) {
+                        tile(tiles[0]).frame(width: w / 2, height: h)
+                        tile(tiles[1]).frame(width: w / 2, height: h)
+                    }
+                default:
+                    VStack(spacing: 0) {
+                        HStack(spacing: 0) {
+                            tile(tiles[0]).frame(width: w / 2, height: h / 2)
+                            tile(tiles[1]).frame(width: w / 2, height: h / 2)
+                        }
+                        HStack(spacing: 0) {
+                            tile(tiles[2]).frame(width: w / 2, height: h / 2)
+                            if tiles.count > 3 { tile(tiles[3]).frame(width: w / 2, height: h / 2) }
+                            else { addCell.frame(width: w / 2, height: h / 2) }
+                        }
+                    }
                 }
             }
-            .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
         }
         .background(Color.black)
         .ignoresSafeArea()
-        .overlay(alignment: .top) {
-            if chrome || tiles.isEmpty { controls.transition(.opacity) }
+        .overlay(alignment: .topLeading) {
+            Button { onExit() } label: {
+                Label("Back to guide", systemImage: "chevron.left").font(.system(size: 12, weight: .semibold))
+                    .padding(.horizontal, 10).padding(.vertical, 6)
+                    .background(.black.opacity(0.55), in: Capsule())
+            }
+            .buttonStyle(.plain).padding(14)
         }
-        .animation(.easeOut(duration: 0.2), value: chrome)
-        .onContinuousHover { phase in if case .active = phase { poke() } }
-        .onChange(of: model.size) { _, s in if s != .full { spotsOpen = false } }
-        .onDisappear { hideTask?.cancel() }
+        .overlay(alignment: .topTrailing) {
+            if tiles.count < MultiViewModel.maxTiles && tiles.count != 3 && !tiles.isEmpty {
+                Button { onPick(.add) } label: {
+                    Label("Add screen", systemImage: "plus").font(.system(size: 12, weight: .semibold))
+                        .padding(.horizontal, 10).padding(.vertical, 6)
+                        .background(.black.opacity(0.55), in: Capsule())
+                }
+                .buttonStyle(.plain).padding(14)
+            }
+        }
         .focusable()
         .focusEffectDisabled()
         .focused($focused)
-        .onAppear { focused = true; poke() }
-        .onKeyPress(.escape) {
-            if spotsOpen { spotsOpen = false } else { onExit() }
-            return .handled
-        }
-    }
-
-    // MARK: Where the screens go
-
-    private func isSmall(_ t: MultiViewModel.Tile) -> Bool {
-        model.tiles.count == 2 && model.size == .full && t.id != model.big
-    }
-
-    private func place(_ i: Int, in s: CGSize) -> CGRect {
-        let tiles = model.tiles
-        if tiles.count <= 1 { return CGRect(origin: .zero, size: s) }
-        if tiles.count == 2 {
-            let r = model.size.rects(spot: settings.multiSmallSpot, in: s)
-            if model.size == .equal { return i == 0 ? r.big : r.small }
-            return tiles[i].id == model.big ? r.big : r.small
-        }
-        return CGRect(x: CGFloat(i % 2) * s.width / 2, y: CGFloat(i / 2) * s.height / 2, width: s.width / 2, height: s.height / 2)
-    }
-
-    // MARK: Buttons at the top (hidden while the mouse is still)
-
-    private func poke() {
-        chrome = true
-        hideTask?.cancel()
-        hideTask = Task {
-            try? await Task.sleep(for: .seconds(3))
-            if !Task.isCancelled && !overChrome && !spotsOpen { chrome = false }
-        }
-    }
-
-    private var controls: some View {
-        ZStack(alignment: .top) {
-            HStack {
-                pill("Back to guide", "chevron.left", action: onExit)
-                Spacer()
-                if model.tiles.count == 1 || model.tiles.count == 2 { pill("Add screen", "plus") { onPick(.add) } }
-            }
-            if model.tiles.count == 2 {
-                VStack(spacing: 8) {
-                    sizeButtons
-                    if spotsOpen { spotGrid }
-                }
-            }
-        }
-        .padding(14)
-        .onHover { overChrome = $0; if !$0 { poke() } }
-    }
-
-    private func pill(_ title: String, _ icon: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Label(title, systemImage: icon).font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(.white)
-                .padding(.horizontal, 10).padding(.vertical, 6)
-                .background(.black.opacity(0.55), in: Capsule())
-        }
-        .buttonStyle(.plain)
-    }
-
-    private var sizeButtons: some View {
-        HStack(spacing: 4) {
-            ForEach(MultiSize.allCases, id: \.self) { s in
-                let on = s == model.size
-                Button {
-                    if s == .full { spotsOpen = on ? !spotsOpen : true }
-                    model.resize(s)
-                } label: {
-                    HStack(spacing: 7) {
-                        SizeIcon(size: s)
-                        Text(s == .full ? "Full + small" : s.title)
-                        if s == .full { Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)) }
-                    }
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.white.opacity(on ? 1 : 0.75))
-                    .padding(.horizontal, 10).padding(.vertical, 6)
-                    .background { if on { RoundedRectangle(cornerRadius: 8).fill(Theme.gradient) } }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .padding(4)
-        .background(.black.opacity(0.7), in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(.white.opacity(0.18), lineWidth: 1))
-    }
-
-    private var spotGrid: some View {
-        let cell = CGSize(width: 76, height: 43)
-        return VStack(spacing: 8) {
-            ForEach(0..<2, id: \.self) { row in
-                HStack(spacing: 8) {
-                    ForEach(row * 3..<row * 3 + 3, id: \.self) { i in
-                        let on = i == settings.multiSmallSpot
-                        let r = MultiSize.smallRect(i, in: cell)
-                        Button { settings.multiSmallSpot = i; spotsOpen = false; poke() } label: {
-                            ZStack(alignment: .topLeading) {
-                                RoundedRectangle(cornerRadius: 7).fill(.white.opacity(0.1))
-                                if on { RoundedRectangle(cornerRadius: 7).fill(Theme.gradient) }
-                                RoundedRectangle(cornerRadius: 2).fill(.white.opacity(on ? 1 : 0.6))
-                                    .frame(width: r.width, height: r.height).offset(x: r.minX, y: r.minY)
-                            }
-                            .frame(width: cell.width, height: cell.height)
-                            .overlay(RoundedRectangle(cornerRadius: 7).stroke(.white.opacity(on ? 0.9 : 0.2), lineWidth: on ? 2 : 1))
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .help(MultiSize.spotNames[i])
-                        .accessibilityLabel(MultiSize.spotNames[i])
-                    }
-                }
-            }
-        }
-        .padding(12)
-        .background(.black.opacity(0.8), in: RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(.white.opacity(0.18), lineWidth: 1))
+        .onAppear { focused = true }
+        .onKeyPress(.escape) { onExit(); return .handled }
     }
 
     private var addCell: some View {
@@ -327,10 +178,7 @@ struct MultiView: View {
 
     private func tile(_ t: MultiViewModel.Tile) -> some View {
         let hasAudio = t.id == model.audio
-        let small = isSmall(t)
-        // Keep the big screen's name out from under the small one.
-        let nameRight = model.tiles.count == 2 && model.size == .full && !small && settings.multiSmallSpot == 3
-        return ZStack(alignment: nameRight ? .bottomTrailing : .bottomLeading) {
+        return ZStack(alignment: .bottomLeading) {
             Color.black
             VideoSurface(player: t.player)
             TileStatus(player: t.player)
@@ -342,32 +190,16 @@ struct MultiView: View {
             .background(.black.opacity(0.55), in: Capsule())
             .padding(10)
         }
-        .overlay(Rectangle().stroke(hasAudio ? Theme.accent : Color.white.opacity(small ? 0.8 : 0.15), lineWidth: hasAudio || small ? 2 : 0.5))
+        .overlay(Rectangle().stroke(hasAudio ? Theme.accent : Color.white.opacity(0.15), lineWidth: hasAudio ? 2 : 0.5))
         .contentShape(Rectangle())
         .onTapGesture(count: 2) { fullScreen(t) }
         .onTapGesture { model.listen(t.id) }
         .onLongPressGesture(minimumDuration: 0.5) { model.listen(t.id) }
         .contextMenu {
             Button("Listen to this screen") { model.listen(t.id) }
-            if model.tiles.count == 2 {
-                Section("Size of this screen") {
-                    ForEach(MultiSize.allCases, id: \.self) { s in
-                        Button { model.resize(s, t.id) } label: {
-                            if s == model.size && (s == .equal || t.id == model.big) { Label(s.title, systemImage: "checkmark") }
-                            else { Text(s.title) }
-                        }
-                    }
-                }
-                if model.size == .full {
-                    Picker("Move small screen", selection: $settings.multiSmallSpot) {
-                        ForEach(0..<6, id: \.self) { Text(MultiSize.spotNames[$0]).tag($0) }
-                    }
-                }
-                Divider()
-            }
             Button("Change channel…") { onPick(.change(t.id)) }
             if model.tiles.count < MultiViewModel.maxTiles { Button("Add screen…") { onPick(.add) } }
-            Button("Watch only this channel") { fullScreen(t) }
+            Button("Full screen") { fullScreen(t) }
             Divider()
             Button("Remove", role: .destructive) { model.remove(t.id) }
         }
@@ -380,30 +212,6 @@ struct MultiView: View {
         store.current = nil
         store.play(ch)
         // store.fullScreen stays on, so this lands in single full screen.
-    }
-}
-
-/// A tiny drawing of the two pictures in this size.
-private struct SizeIcon: View {
-    let size: MultiSize
-
-    var body: some View {
-        let s = CGSize(width: 26, height: 15)
-        var (big, small) = size.rects(spot: 4, in: s)
-        if size == .equal {
-            // Side by side, each picture is only half as tall as its screen.
-            big = big.insetBy(dx: 0, dy: s.height / 4)
-            small = small.insetBy(dx: 0, dy: s.height / 4)
-        }
-        return ZStack(alignment: .topLeading) {
-            box(big, .white)
-            box(small, size == .full ? .black : .white)
-        }
-        .frame(width: s.width, height: s.height, alignment: .topLeading)
-    }
-
-    private func box(_ r: CGRect, _ c: Color) -> some View {
-        Rectangle().fill(c).frame(width: r.width - 1, height: r.height - 1).offset(x: r.minX + 0.5, y: r.minY + 0.5)
     }
 }
 
