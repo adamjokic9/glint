@@ -180,14 +180,13 @@ fun MultiView(
             val small = full && i != big
             TileView(
                 tiles[i], i == audio, focus[i],
-                place(rects[i]).zIndex(if (small) 1f else 0f).then(
+                place(rects[i]).zIndex(if (tiles[i].overlay) 1f else 0f).onPreviewKeyEvent { e ->
                     // The small screen lies inside the big one, so the arrows can't find their way by position.
-                    if (full) Modifier.onPreviewKeyEvent { e ->
-                        val arrow = e.key == Key.DirectionUp || e.key == Key.DirectionDown || e.key == Key.DirectionLeft || e.key == Key.DirectionRight
-                        if (arrow && e.type == KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0) runCatching { focus[1 - i].requestFocus() }
-                        arrow
-                    } else Modifier
-                ),
+                    // (Always part of the modifier: adding it only for this size made the screen lose focus.)
+                    val arrow = full && (e.key == Key.DirectionUp || e.key == Key.DirectionDown || e.key == Key.DirectionLeft || e.key == Key.DirectionRight)
+                    if (arrow && e.type == KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0) runCatching { focus[1 - i].requestFocus() }
+                    arrow
+                },
                 small = small,
                 // Keep the big screen's texts out from under the small one.
                 labelRight = full && !small && spot == 0,
