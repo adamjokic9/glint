@@ -73,18 +73,19 @@ internal enum class MultiSize(val label: String) { Equal("Equal"), Larger("Large
 internal data class TileRect(val x: Float, val y: Float, val w: Float, val h: Float)
 
 /** Where the small screen can sit: top left, middle, right, then the same along the bottom. */
-internal fun smallSpot(spot: Int): TileRect {
+internal fun smallSpot(spot: Int, bigger: Boolean): TileRect {
     val s = spot.coerceIn(0, 5)
-    return TileRect(listOf(0.02f, 0.36f, 0.70f)[s % 3], if (s < 3) 0.03f else 0.69f, 0.28f, 0.28f)
+    val w = if (bigger) 0.36f else 0.28f
+    return TileRect(listOf(0.02f, (1 - w) / 2, 0.98f - w)[s % 3], if (s < 3) 0.03f else 0.97f - w, w, w)
 }
 
-/** The places of [n] screens. [size], [big] and [spot] only matter when there are two. */
-internal fun tileRects(n: Int, size: MultiSize, big: Int, spot: Int): List<TileRect> = when {
+/** The places of [n] screens. The rest only matters when there are two. */
+internal fun tileRects(n: Int, size: MultiSize, big: Int, spot: Int, bigger: Boolean = false): List<TileRect> = when {
     n <= 1 -> listOf(TileRect(0f, 0f, 1f, 1f))
     n == 2 && size == MultiSize.Equal -> listOf(TileRect(0f, 0f, 0.5f, 1f), TileRect(0.5f, 0f, 0.5f, 1f))
     n == 2 -> {
         val (b, s) = if (size == MultiSize.Larger) TileRect(0.15f, 0f, 0.7f, 0.7f) to TileRect(0.35f, 0.7f, 0.3f, 0.3f)
-        else TileRect(0f, 0f, 1f, 1f) to smallSpot(spot)
+        else TileRect(0f, 0f, 1f, 1f) to smallSpot(spot, bigger)
         if (big == 0) listOf(b, s) else listOf(s, b)
     }
     else -> List(4) { TileRect(it % 2 * 0.5f, it / 2 * 0.5f, 0.5f, 0.5f) }
@@ -170,7 +171,8 @@ fun MultiView(
     val n = tiles.size
     val full = n == 2 && size == MultiSize.Full
     val spot = Prefs.multiSmallSpot
-    val rects = tileRects(n, size, big, spot)
+    val bigger = Prefs.multiSmallBigger
+    val rects = tileRects(n, size, big, spot, bigger)
     BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
         val w = maxWidth
         val h = maxHeight
@@ -205,12 +207,13 @@ fun MultiView(
             TileMenu(
                 t.channel.name, n,
                 sizeNow = if (size == MultiSize.Equal || i == big) size else null,
-                canMove = full,
+                small = if (full) bigger else null,
                 onSize = { resize(i, it) },
                 onPick = { id ->
                     when (id) {
                         "audio" -> audio = i
                         "move" -> moving = true
+                        "bigger" -> Prefs.multiSmallBigger = !bigger
                         "change" -> picking = i
                         "add" -> picking = n
                         "full" -> onExit(t.channel)
@@ -221,7 +224,7 @@ fun MultiView(
         }
     }
 
-    if (moving) MoveSmallScreen(spot, { Prefs.multiSmallSpot = it }) { moving = false }
+    if (moving) MoveSmallScreen(spot, bigger, { Prefs.multiSmallSpot = it }) { moving = false }
 
     picking?.let { slot ->
         Box(Modifier.fillMaxSize()) {
@@ -288,7 +291,8 @@ private fun TileMenu(
     title: String,
     n: Int,
     sizeNow: MultiSize?,
-    canMove: Boolean,
+    /** Full screen + small: whether the small screen is the bigger size. Null in the other sizes. */
+    small: Boolean?,
     onSize: (MultiSize) -> Unit,
     onPick: (String) -> Unit,
     onDismiss: () -> Unit,
@@ -317,7 +321,10 @@ private fun TileMenu(
                 line()
                 T("SIZE OF THIS SCREEN", Modifier.padding(start = 14.dp, top = 2.dp, bottom = 2.dp), size = 11.sp, weight = FontWeight.Bold, color = C.dim)
                 for (s in MultiSize.entries) row(s.label, icon = s, checked = s == sizeNow) { onSize(s) }
-                if (canMove) row("Move small screen") { onPick("move") }
+                if (small != null) {
+                    row("Move small screen") { onPick("move") }
+                    row(if (small) "Make small screen smaller" else "Make small screen bigger") { onPick("bigger") }
+                }
                 line()
             }
             row("Change channel") { onPick("change") }
@@ -351,7 +358,7 @@ private fun SizeIcon(s: MultiSize) {
 
 /** Six places for the small screen. The arrows move it straight away; OK or Back keeps it there. */
 @Composable
-private fun MoveSmallScreen(spot: Int, onMove: (Int) -> Unit, onDone: () -> Unit) {
+private fun MoveSmallScreen(spot: Int, bigger: Boolean, onMove: (Int) -> Unit, onDone: () -> Unit) {
     val fr = remember { FocusRequester() }
     var pressed by remember { mutableStateOf(false) }
     BackHandler { onDone() }
@@ -381,7 +388,7 @@ private fun MoveSmallScreen(spot: Int, onMove: (Int) -> Unit, onDone: () -> Unit
             for (line in 0..1) Row(Modifier.padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 for (i in line * 3 until line * 3 + 3) {
                     val on = i == spot
-                    val r = smallSpot(i)
+                    val r = smallSpot(i, bigger)
                     val shape = RoundedCornerShape(7.dp)
                     Box(
                         Modifier.size(76.dp, 43.dp).clip(shape)
