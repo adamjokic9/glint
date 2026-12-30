@@ -388,18 +388,22 @@ private struct SizeIcon: View {
     let size: MultiSize
 
     var body: some View {
-        Canvas { ctx, s in
-            var (big, small) = size.rects(spot: 4, in: s)
-            if size == .equal {
-                // Side by side, each picture is only half as tall as its screen.
-                big = big.insetBy(dx: 0, dy: s.height / 4)
-                small = small.insetBy(dx: 0, dy: s.height / 4)
-            }
-            ctx.fill(Path(big.insetBy(dx: 0.5, dy: 0.5)), with: .foreground)
-            if size == .full { ctx.blendMode = .clear }
-            ctx.fill(Path(small.insetBy(dx: 0.5, dy: 0.5)), with: .foreground)
+        let s = CGSize(width: 26, height: 15)
+        var (big, small) = size.rects(spot: 4, in: s)
+        if size == .equal {
+            // Side by side, each picture is only half as tall as its screen.
+            big = big.insetBy(dx: 0, dy: s.height / 4)
+            small = small.insetBy(dx: 0, dy: s.height / 4)
         }
-        .frame(width: 26, height: 15)
+        return ZStack(alignment: .topLeading) {
+            box(big, .white)
+            box(small, size == .full ? .black : .white)
+        }
+        .frame(width: s.width, height: s.height, alignment: .topLeading)
+    }
+
+    private func box(_ r: CGRect, _ c: Color) -> some View {
+        Rectangle().fill(c).frame(width: r.width - 1, height: r.height - 1).offset(x: r.minX + 0.5, y: r.minY + 0.5)
     }
 }
 
