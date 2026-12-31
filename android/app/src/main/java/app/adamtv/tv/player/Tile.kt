@@ -17,6 +17,7 @@ class TilePlayer(val url: String) {
     private var retries = 0
     private val main = Handler(Looper.getMainLooper())
 
+    private val opener = Runnable { open() }
     private val steady = Runnable { retries = 0 }
     /** Loading with nothing arriving and no error either: open the channel again. */
     private val stalled = Runnable {
@@ -34,21 +35,37 @@ class TilePlayer(val url: String) {
                 // start was tried again forever.
                 main.removeCallbacks(steady)
                 if (state == Player.STATE_READY) { error.value = null; main.postDelayed(steady, 20_000) }
-                if (state == Player.STATE_ENDED) retry()
+                // The server hung up. Not forever: where only one stream is allowed, two screens would keep
+                // cutting each other off and neither would play properly.
+                if (state == Player.STATE_ENDED) {
+                    if (retries < 4) retry()
+                    else { main.removeCallbacks(steady); player.stop(); error.value = "Your provider keeps ending this stream. Your account may not allow this many at once." }
+                }
             }
             override fun onPlayerError(e: PlaybackException) {
                 main.removeCallbacks(stalled)
                 if (retries < 4) retry()
                 else error.value = if (e.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS)
-                    "The server refused another stream. Your account may not allow this many at once."
+                    "The server refused another stream. Your account may not allow this many at once, or it's in use on another device."
                 else PlayerHost.describe(e, live = true)
             }
         })
         player.volume = 0f
-        start()
+        // Not at once: the single channel that was on before Multiview is only just closing its connection.
+        main.postDelayed(opener, CLOSE_MS)
     }
 
+    /**
+     * Opens the channel again, closing the old connection first. Opening the new one while the old was
+     * still there counted as one device more, and providers answer that by cutting a stream off.
+     */
     private fun start() {
+        player.stop()
+        main.removeCallbacks(opener)
+        main.postDelayed(opener, CLOSE_MS)
+    }
+
+    private fun open() {
         main.removeCallbacks(stalled)
         main.postDelayed(stalled, STALL_MS)
         player.setMediaItem(PlayerHost.item(url, true))
@@ -70,7 +87,7 @@ class TilePlayer(val url: String) {
     }
 
     /**
-     * The picture moved to a new surface while playing: open the channel again, because many Fire TV
+     * The video view was made again, so the picture moved to a new surface while playing: open the channel again, because many Fire TV
      * decoders freeze otherwise. Does nothing while it's still starting.
      */
     fun onNewSurface() { if (!suspended && player.playbackState == Player.STATE_READY) start() }
@@ -84,5 +101,5 @@ class TilePlayer(val url: String) {
         main.postDelayed({ runCatching { player.release() } }, 300)
     }
 
-    private companion object { const val STALL_MS = 15_000L }
+    private companion object { const val STALL_MS = 15_000L; const val CLOSE_MS = 400L }
 }

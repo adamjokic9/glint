@@ -64,6 +64,8 @@ import kotlinx.coroutines.delay
 private class Tile(val channel: Channel, val player: TilePlayer, overlay: Boolean) {
     /** Its video is drawn over the other one. Changing this rebuilds the video view. */
     var overlay by mutableStateOf(overlay)
+    /** Its video view was made again while playing. */
+    var remade = false
 }
 
 /** How two screens share the picture. */
@@ -160,8 +162,7 @@ fun MultiView(
         // The small screen's video has to be the upper one. Only touched when it isn't, because it
         // makes both channels load again.
         if (s == MultiSize.Full && tiles.size == 2 && (tiles[big].overlay || !tiles[1 - big].overlay)) {
-            tiles[big].overlay = false
-            tiles[1 - big].overlay = true
+            tiles.forEachIndexed { k, t -> t.remade = true; t.overlay = k != big }
         }
     }
 
@@ -261,7 +262,7 @@ private fun TileViewBody(t: Tile, hasAudio: Boolean, fr: FocusRequester, modifie
         onLongClick = onMenu, radius = 6.dp,
     ) { f ->
         Box(Modifier.fillMaxSize().background(Color.Black)) {
-            key(t.overlay) { PlayerSurface(Modifier.fillMaxSize(), t.player.player, overlay = t.overlay, onSurface = t.player::onNewSurface) }
+            key(t.overlay) { PlayerSurface(Modifier.fillMaxSize(), t.player.player, overlay = t.overlay, onSurface = if (t.remade) t.player::onNewSurface else null) }
             val err = t.player.error.value
             when {
                 err != null -> T(err, Modifier.align(Alignment.Center).padding(16.dp), size = 13.sp, maxLines = 3)
