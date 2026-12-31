@@ -195,9 +195,12 @@ class DataTest {
         // Either screen can be the big one.
         assertEquals(listOf(s, b), tileRects(2, MultiSize.Larger, 1, 4))
         // Full: six different places for the small screen, all inside the picture.
-        val spots = (0..5).map { tileRects(2, MultiSize.Full, 0, it)[1] }
-        assertEquals(6, spots.toSet().size)
-        assertTrue(spots.all { it.x > 0 && it.y > 0 && it.x + it.w < 1 && it.y + it.h < 1 })
+        for (bigger in listOf(false, true)) {
+            val spots = (0..5).map { tileRects(2, MultiSize.Full, 0, it, bigger)[1] }
+            assertEquals(6, spots.toSet().size)
+            assertTrue(spots.all { it.x > 0 && it.y > 0 && it.x + it.w < 1 && it.y + it.h < 1 })
+        }
+        assertTrue(tileRects(2, MultiSize.Full, 0, 4, true)[1].w > tileRects(2, MultiSize.Full, 0, 4)[1].w)
         // With three or four screens the sizes don't apply.
         assertEquals(tileRects(4, MultiSize.Equal, 0, 0), tileRects(3, MultiSize.Full, 1, 2))
     }

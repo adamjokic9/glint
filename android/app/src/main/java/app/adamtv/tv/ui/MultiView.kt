@@ -39,6 +39,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -61,9 +62,19 @@ import app.adamtv.tv.data.Prefs
 import app.adamtv.tv.player.TilePlayer
 import kotlinx.coroutines.delay
 
-private class Tile(val channel: Channel, val player: TilePlayer, overlay: Boolean) {
-    /** Its video is drawn over the other one. Changing this rebuilds the video view. */
-    var overlay by mutableStateOf(overlay)
+/** One screen. [overlay]: its video is drawn over the others; fixed when the video view is made. */
+private class Tile(channel: Channel, player: TilePlayer, val overlay: Boolean) {
+    var channel by mutableStateOf(channel); private set
+    var player by mutableStateOf(player); private set
+
+    /**
+     * The two channels trade screens. The video views stay: rebuilding both at once crashed Compose.
+     */
+    fun exchange(o: Tile) {
+        player.moveScreen(); o.player.moveScreen()
+        val c = channel; channel = o.channel; o.channel = c
+        val p = player; player = o.player; o.player = p
+    }
 }
 
 /** How two screens share the picture. */
@@ -73,18 +84,19 @@ internal enum class MultiSize(val label: String) { Equal("Equal"), Larger("Large
 internal data class TileRect(val x: Float, val y: Float, val w: Float, val h: Float)
 
 /** Where the small screen can sit: top left, middle, right, then the same along the bottom. */
-internal fun smallSpot(spot: Int): TileRect {
+internal fun smallSpot(spot: Int, bigger: Boolean): TileRect {
     val s = spot.coerceIn(0, 5)
-    return TileRect(listOf(0.02f, 0.36f, 0.70f)[s % 3], if (s < 3) 0.03f else 0.69f, 0.28f, 0.28f)
+    val w = if (bigger) 0.36f else 0.28f
+    return TileRect(listOf(0.02f, (1 - w) / 2, 0.98f - w)[s % 3], if (s < 3) 0.03f else 0.97f - w, w, w)
 }
 
-/** The places of [n] screens. [size], [big] and [spot] only matter when there are two. */
-internal fun tileRects(n: Int, size: MultiSize, big: Int, spot: Int): List<TileRect> = when {
+/** The places of [n] screens. The rest only matters when there are two. */
+internal fun tileRects(n: Int, size: MultiSize, big: Int, spot: Int, bigger: Boolean = false): List<TileRect> = when {
     n <= 1 -> listOf(TileRect(0f, 0f, 1f, 1f))
     n == 2 && size == MultiSize.Equal -> listOf(TileRect(0f, 0f, 0.5f, 1f), TileRect(0.5f, 0f, 0.5f, 1f))
     n == 2 -> {
         val (b, s) = if (size == MultiSize.Larger) TileRect(0.15f, 0f, 0.7f, 0.7f) to TileRect(0.35f, 0.7f, 0.3f, 0.3f)
-        else TileRect(0f, 0f, 1f, 1f) to smallSpot(spot)
+        else TileRect(0f, 0f, 1f, 1f) to smallSpot(spot, bigger)
         if (big == 0) listOf(b, s) else listOf(s, b)
     }
     else -> List(4) { TileRect(it % 2 * 0.5f, it / 2 * 0.5f, 0.5f, 0.5f) }
@@ -97,8 +109,8 @@ internal fun audioAfterRemoving(removed: Int, audio: Int, left: Int): Int =
 /**
  * Up to 4 live channels at once, laid out to use as much of the screen as possible:
  * 2 side by side (or one bigger than the other), 3 or 4 in a 2×2 grid. Only one screen plays sound;
- * press OK on a screen to listen to it. Menu (or long-press OK) on a screen: size, change channel,
- * watch only that one, remove.
+ * press OK on a screen to listen to it. Menu (or long-press OK, when both are the same size) on a
+ * screen: size, change channel, watch only that one, remove. With one bigger, long-press OK swaps them.
  */
 @Composable
 fun MultiView(
@@ -120,6 +132,8 @@ fun MultiView(
     var big by remember { mutableIntStateOf(0) }   // the larger of two screens
     var moving by remember { mutableStateOf(false) }   // choosing a place for the small screen
     val focus = remember { List(4) { FocusRequester() } }
+    var cursor by remember { mutableIntStateOf(0) }   // the screen that had the cursor last
+    var inside by remember { mutableStateOf(false) }   // the cursor is on one of the screens
 
     DisposableEffect(Unit) { onDispose { tiles.forEach { it.player.release() } } }
     // Home button: stop the streams (they kept their video decoders in the background), and pick
@@ -156,12 +170,26 @@ fun MultiView(
     fun resize(i: Int, s: MultiSize) {
         if (s != MultiSize.Equal) big = i
         size = s
-        // The small screen's video has to be the upper one. Only touched when it isn't, because it
-        // makes both channels load again.
-        if (s == MultiSize.Full && tiles.size == 2 && (tiles[big].overlay || !tiles[1 - big].overlay)) {
-            tiles[big].overlay = false
-            tiles[1 - big].overlay = true
+        if (s != MultiSize.Full || tiles.size != 2) return
+        // The small screen's video has to be the upper one. When it isn't, the channels trade
+        // screens, which makes both load again.
+        if (tiles[0].overlay == tiles[1].overlay) {   // left over after removing screens: make one of them anew
+            val t = tiles[1 - big]
+            t.player.release()
+            tiles[1 - big] = Tile(t.channel, TilePlayer(store.api.liveUrl(t.channel)), overlay = !tiles[big].overlay)
         }
+        if (tiles[big].overlay) {
+            tiles[0].exchange(tiles[1])
+            big = 1 - big; cursor = big; audio = 1 - audio
+        }
+    }
+
+    /** Trades the places of the big and the small screen. The cursor stays on the big one, and so does the sound if it was there. */
+    fun swap() {
+        val hadSound = audio == big
+        resize(1 - big, size)
+        if (hadSound) audio = big
+        runCatching { focus[big].requestFocus() }
     }
 
     // Back leaves multiview straight to the guide, keeping the channel you were listening to.
@@ -170,17 +198,18 @@ fun MultiView(
     val n = tiles.size
     val full = n == 2 && size == MultiSize.Full
     val spot = Prefs.multiSmallSpot
-    val rects = tileRects(n, size, big, spot)
-    BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
+    val bigger = Prefs.multiSmallBigger
+    val rects = tileRects(n, size, big, spot, bigger)
+    BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black).onFocusChanged { inside = it.hasFocus }) {
         val w = maxWidth
         val h = maxHeight
         fun place(r: TileRect) = Modifier.offset(w * r.x, h * r.y).size(w * r.w, h * r.h)
         // One layout for every arrangement: a screen that moves or changes size keeps its video view.
-        for (i in 0 until n) key(tiles[i].player) {
+        for (i in 0 until n) key(tiles[i]) {
             val small = full && i != big
             TileView(
                 tiles[i], i == audio, focus[i],
-                place(rects[i]).zIndex(if (tiles[i].overlay) 1f else 0f).onPreviewKeyEvent { e ->
+                place(rects[i]).zIndex(if (tiles[i].overlay) 1f else 0f).onFocusChanged { if (it.hasFocus) cursor = i }.onPreviewKeyEvent { e ->
                     // The small screen lies inside the big one, so the arrows can't find their way by position.
                     // (Always part of the modifier: adding it only for this size made the screen lose focus.)
                     val arrow = full && (e.key == Key.DirectionUp || e.key == Key.DirectionDown || e.key == Key.DirectionLeft || e.key == Key.DirectionRight)
@@ -193,11 +222,21 @@ fun MultiView(
                 hintRight = full && !small && spot == 3,
                 onClick = { audio = i },
                 onMenu = { menuFor = i },
+                // With one screen bigger, holding OK swaps them (the menu is still on ☰).
+                onSwap = if (n == 2 && size != MultiSize.Equal) ({ swap() }) else null,
             )
         }
         if (n == 3) AddTile(focus[3], place(rects[3])) { picking = 3 }
     }
     LaunchedEffect(n, picking, moving) { if (picking == null && !moving) { delay(80); runCatching { focus[audio.coerceIn(0, n - 1)].requestFocus() } } }
+    // Picking a size in the menu could leave the cursor in the guide hidden behind Multiview: the remote
+    // then worked that, and it opened connections of its own. Bring the cursor back whenever it gets out.
+    LaunchedEffect(inside, menuFor, picking, moving) {
+        while (!inside && menuFor == null && picking == null && !moving) {
+            delay(120)
+            runCatching { focus[cursor.coerceIn(0, tiles.size - 1)].requestFocus() }
+        }
+    }
 
     menuFor?.let { i ->
         val t = tiles.getOrNull(i)
@@ -205,12 +244,13 @@ fun MultiView(
             TileMenu(
                 t.channel.name, n,
                 sizeNow = if (size == MultiSize.Equal || i == big) size else null,
-                canMove = full,
+                small = if (full) bigger else null,
                 onSize = { resize(i, it) },
                 onPick = { id ->
                     when (id) {
                         "audio" -> audio = i
                         "move" -> moving = true
+                        "bigger" -> Prefs.multiSmallBigger = !bigger
                         "change" -> picking = i
                         "add" -> picking = n
                         "full" -> onExit(t.channel)
@@ -221,7 +261,7 @@ fun MultiView(
         }
     }
 
-    if (moving) MoveSmallScreen(spot, { Prefs.multiSmallSpot = it }) { moving = false }
+    if (moving) MoveSmallScreen(spot, bigger, { Prefs.multiSmallSpot = it }) { moving = false }
 
     picking?.let { slot ->
         Box(Modifier.fillMaxSize()) {
@@ -243,22 +283,22 @@ fun MultiView(
 }
 
 @Composable
-private fun TileView(t: Tile, hasAudio: Boolean, fr: FocusRequester, modifier: Modifier, small: Boolean, labelRight: Boolean, hintRight: Boolean, onClick: () -> Unit, onMenu: () -> Unit) {
+private fun TileView(t: Tile, hasAudio: Boolean, fr: FocusRequester, modifier: Modifier, small: Boolean, labelRight: Boolean, hintRight: Boolean, onClick: () -> Unit, onMenu: () -> Unit, onSwap: (() -> Unit)?) {
     // Drawn over video: white text whatever the theme.
-    androidx.compose.runtime.CompositionLocalProvider(LocalFg provides Color.White) { TileViewBody(t, hasAudio, fr, modifier, small, labelRight, hintRight, onClick, onMenu) }
+    androidx.compose.runtime.CompositionLocalProvider(LocalFg provides Color.White) { TileViewBody(t, hasAudio, fr, modifier, small, labelRight, hintRight, onClick, onMenu, onSwap) }
 }
 
 @Composable
-private fun TileViewBody(t: Tile, hasAudio: Boolean, fr: FocusRequester, modifier: Modifier, small: Boolean, labelRight: Boolean, hintRight: Boolean, onClick: () -> Unit, onMenu: () -> Unit) {
+private fun TileViewBody(t: Tile, hasAudio: Boolean, fr: FocusRequester, modifier: Modifier, small: Boolean, labelRight: Boolean, hintRight: Boolean, onClick: () -> Unit, onMenu: () -> Unit, onSwap: (() -> Unit)?) {
     val epg = remember(t.channel.id) { t.channel }
     Focusable(
         onClick, modifier.padding(2.dp).onPreviewKeyEvent { e ->
             if (e.type == KeyEventType.KeyDown && e.key == Key.Menu) { onMenu(); true } else false
         }.focusRequester(fr),
-        onLongClick = onMenu, radius = 6.dp,
+        onLongClick = onSwap ?: onMenu, radius = 6.dp,
     ) { f ->
         Box(Modifier.fillMaxSize().background(Color.Black)) {
-            key(t.overlay) { PlayerSurface(Modifier.fillMaxSize(), t.player.player, overlay = t.overlay, onSurface = t.player::onNewSurface) }
+            PlayerSurface(Modifier.fillMaxSize(), t.player.player, overlay = t.overlay)
             val err = t.player.error.value
             when {
                 err != null -> T(err, Modifier.align(Alignment.Center).padding(16.dp), size = 13.sp, maxLines = 3)
@@ -273,7 +313,7 @@ private fun TileViewBody(t: Tile, hasAudio: Boolean, fr: FocusRequester, modifie
                 if (hasAudio) { Icon(Icons.AutoMirrored.Filled.VolumeUp, tint = C.cyan, size = 14.dp); SpacerW(6.dp) }
                 T(epg.name, size = 12.sp, weight = FontWeight.SemiBold)
             }
-            if (f) T("OK: listen   ☰: options", Modifier.align(if (hintRight) Alignment.BottomEnd else Alignment.BottomStart).padding(8.dp)
+            if (f) T(if (onSwap != null) "OK: listen   Hold OK: swap   ☰: options" else "OK: listen   ☰: options", Modifier.align(if (hintRight) Alignment.BottomEnd else Alignment.BottomStart).padding(8.dp)
                 .clip(RoundedCornerShape(8.dp)).background(Color.Black.copy(alpha = 0.6f)).padding(horizontal = 8.dp, vertical = 3.dp),
                 size = 11.sp, color = C.dim)
             if (hasAudio) Box(Modifier.fillMaxSize().border(3.dp, C.cyan.copy(alpha = 0.8f)))
@@ -288,13 +328,16 @@ private fun TileMenu(
     title: String,
     n: Int,
     sizeNow: MultiSize?,
-    canMove: Boolean,
+    /** Full screen + small: whether the small screen is the bigger size. Null in the other sizes. */
+    small: Boolean?,
     onSize: (MultiSize) -> Unit,
     onPick: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
     Dialog(onDismissRequest = onDismiss) {
         val first = remember { FocusRequester() }
+        // Opened by holding OK: that same press went on in the menu and picked its first line.
+        var pressed by remember { mutableStateOf(false) }
         @Composable
         fun row(label: String, modifier: Modifier = Modifier, icon: MultiSize? = null, checked: Boolean = false, act: () -> Unit) =
             Focusable({ act(); onDismiss() }, modifier.fillMaxWidth().height(40.dp), radius = 10.dp) {
@@ -309,6 +352,11 @@ private fun TileMenu(
         Column(
             Modifier.width(380.dp).clip(RoundedCornerShape(20.dp)).background(C.panel)
                 .border(1.dp, C.stroke, RoundedCornerShape(20.dp)).verticalScroll(rememberScrollState()).padding(14.dp)
+                .onPreviewKeyEvent { e ->
+                    val ok = e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter
+                    if (ok && e.type == KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0) pressed = true
+                    ok && !pressed
+                }
         ) {
             T(title, size = 18.sp, weight = FontWeight.Bold)
             SpacerH(6.dp)
@@ -317,7 +365,10 @@ private fun TileMenu(
                 line()
                 T("SIZE OF THIS SCREEN", Modifier.padding(start = 14.dp, top = 2.dp, bottom = 2.dp), size = 11.sp, weight = FontWeight.Bold, color = C.dim)
                 for (s in MultiSize.entries) row(s.label, icon = s, checked = s == sizeNow) { onSize(s) }
-                if (canMove) row("Move small screen") { onPick("move") }
+                if (small != null) {
+                    row("Move small screen") { onPick("move") }
+                    row(if (small) "Make small screen smaller" else "Make small screen bigger") { onPick("bigger") }
+                }
                 line()
             }
             row("Change channel") { onPick("change") }
@@ -351,7 +402,7 @@ private fun SizeIcon(s: MultiSize) {
 
 /** Six places for the small screen. The arrows move it straight away; OK or Back keeps it there. */
 @Composable
-private fun MoveSmallScreen(spot: Int, onMove: (Int) -> Unit, onDone: () -> Unit) {
+private fun MoveSmallScreen(spot: Int, bigger: Boolean, onMove: (Int) -> Unit, onDone: () -> Unit) {
     val fr = remember { FocusRequester() }
     var pressed by remember { mutableStateOf(false) }
     BackHandler { onDone() }
@@ -381,7 +432,7 @@ private fun MoveSmallScreen(spot: Int, onMove: (Int) -> Unit, onDone: () -> Unit
             for (line in 0..1) Row(Modifier.padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 for (i in line * 3 until line * 3 + 3) {
                     val on = i == spot
-                    val r = smallSpot(i)
+                    val r = smallSpot(i, bigger)
                     val shape = RoundedCornerShape(7.dp)
                     Box(
                         Modifier.size(76.dp, 43.dp).clip(shape)
