@@ -70,10 +70,15 @@ class TilePlayer(val url: String) {
     }
 
     /**
-     * Only after swapping the screens in "Full screen + small": the picture moved to a new surface while
-     * playing, and many Fire TV decoders freeze then, so the channel is opened again.
+     * Only for a swap in "Full screen + small": this channel is about to play on the other screen's surface.
+     * Many Fire TV decoders freeze when moved while playing, so it stops first and opens again there.
      */
-    fun onNewSurface() { if (!suspended && player.playbackState == Player.STATE_READY) { player.stop(); start() } }
+    fun moveScreen() {
+        if (suspended) return
+        main.removeCallbacksAndMessages(null)
+        player.stop()
+        main.postDelayed({ start() }, 500)
+    }
 
     fun setAudio(on: Boolean) { player.volume = if (on) 1f else 0f }
 

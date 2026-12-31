@@ -62,11 +62,19 @@ import app.adamtv.tv.data.Prefs
 import app.adamtv.tv.player.TilePlayer
 import kotlinx.coroutines.delay
 
-private class Tile(val channel: Channel, val player: TilePlayer, overlay: Boolean) {
-    /** Its video is drawn over the other one. Changing this rebuilds the video view. */
-    var overlay by mutableStateOf(overlay)
-    /** Its video view was made again while playing. */
-    var remade = false
+/** One screen. [overlay]: its video is drawn over the others; fixed when the video view is made. */
+private class Tile(channel: Channel, player: TilePlayer, val overlay: Boolean) {
+    var channel by mutableStateOf(channel); private set
+    var player by mutableStateOf(player); private set
+
+    /**
+     * The two channels trade screens. The video views stay: rebuilding both at once crashed Compose.
+     */
+    fun exchange(o: Tile) {
+        player.moveScreen(); o.player.moveScreen()
+        val c = channel; channel = o.channel; o.channel = c
+        val p = player; player = o.player; o.player = p
+    }
 }
 
 /** How two screens share the picture. */
@@ -162,19 +170,26 @@ fun MultiView(
     fun resize(i: Int, s: MultiSize) {
         if (s != MultiSize.Equal) big = i
         size = s
-        // The small screen's video has to be the upper one. Only touched when it isn't, because it
-        // makes both channels load again.
-        if (s == MultiSize.Full && tiles.size == 2 && (tiles[big].overlay || !tiles[1 - big].overlay)) {
-            tiles.forEachIndexed { k, t -> t.remade = true; t.overlay = k != big }
+        if (s != MultiSize.Full || tiles.size != 2) return
+        // The small screen's video has to be the upper one. When it isn't, the channels trade
+        // screens, which makes both load again.
+        if (tiles[0].overlay == tiles[1].overlay) {   // left over after removing screens: make one of them anew
+            val t = tiles[1 - big]
+            t.player.release()
+            tiles[1 - big] = Tile(t.channel, TilePlayer(store.api.liveUrl(t.channel)), overlay = !tiles[big].overlay)
+        }
+        if (tiles[big].overlay) {
+            tiles[0].exchange(tiles[1])
+            big = 1 - big; cursor = big; audio = 1 - audio
         }
     }
 
     /** Trades the places of the big and the small screen. The cursor stays on the big one, and so does the sound if it was there. */
     fun swap() {
-        val next = 1 - big
-        if (audio == big) audio = next
-        resize(next, size)
-        runCatching { focus[next].requestFocus() }
+        val hadSound = audio == big
+        resize(1 - big, size)
+        if (hadSound) audio = big
+        runCatching { focus[big].requestFocus() }
     }
 
     // Back leaves multiview straight to the guide, keeping the channel you were listening to.
@@ -190,7 +205,7 @@ fun MultiView(
         val h = maxHeight
         fun place(r: TileRect) = Modifier.offset(w * r.x, h * r.y).size(w * r.w, h * r.h)
         // One layout for every arrangement: a screen that moves or changes size keeps its video view.
-        for (i in 0 until n) key(tiles[i].player) {
+        for (i in 0 until n) key(tiles[i]) {
             val small = full && i != big
             TileView(
                 tiles[i], i == audio, focus[i],
@@ -283,7 +298,7 @@ private fun TileViewBody(t: Tile, hasAudio: Boolean, fr: FocusRequester, modifie
         onLongClick = onSwap ?: onMenu, radius = 6.dp,
     ) { f ->
         Box(Modifier.fillMaxSize().background(Color.Black)) {
-            key(t.overlay) { PlayerSurface(Modifier.fillMaxSize(), t.player.player, overlay = t.overlay, onSurface = if (t.remade) t.player::onNewSurface else null) }
+            PlayerSurface(Modifier.fillMaxSize(), t.player.player, overlay = t.overlay)
             val err = t.player.error.value
             when {
                 err != null -> T(err, Modifier.align(Alignment.Center).padding(16.dp), size = 13.sp, maxLines = 3)
