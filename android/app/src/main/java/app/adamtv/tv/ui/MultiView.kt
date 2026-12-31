@@ -100,8 +100,8 @@ internal fun audioAfterRemoving(removed: Int, audio: Int, left: Int): Int =
 /**
  * Up to 4 live channels at once, laid out to use as much of the screen as possible:
  * 2 side by side (or one bigger than the other), 3 or 4 in a 2×2 grid. Only one screen plays sound;
- * press OK on a screen to listen to it. Menu (or long-press OK) on a screen: size, change channel,
- * watch only that one, remove.
+ * press OK on a screen to listen to it. Menu (or long-press OK, when both are the same size) on a
+ * screen: size, change channel, watch only that one, remove. With one bigger, long-press OK swaps them.
  */
 @Composable
 fun MultiView(
@@ -166,6 +166,14 @@ fun MultiView(
         }
     }
 
+    /** Trades the places of the big and the small screen. The cursor stays on the big one, and so does the sound if it was there. */
+    fun swap() {
+        val next = 1 - big
+        if (audio == big) audio = next
+        resize(next, size)
+        runCatching { focus[next].requestFocus() }
+    }
+
     // Back leaves multiview straight to the guide, keeping the channel you were listening to.
     BackHandler(enabled = picking == null && menuFor == null && !moving) { onHome(tiles[audio.coerceIn(0, tiles.size - 1)].channel) }
 
@@ -196,6 +204,8 @@ fun MultiView(
                 hintRight = full && !small && spot == 3,
                 onClick = { audio = i },
                 onMenu = { menuFor = i },
+                // With one screen bigger, holding OK swaps them (the menu is still on ☰).
+                onSwap = if (n == 2 && size != MultiSize.Equal) ({ swap() }) else null,
             )
         }
         if (n == 3) AddTile(focus[3], place(rects[3])) { picking = 3 }
@@ -247,19 +257,19 @@ fun MultiView(
 }
 
 @Composable
-private fun TileView(t: Tile, hasAudio: Boolean, fr: FocusRequester, modifier: Modifier, small: Boolean, labelRight: Boolean, hintRight: Boolean, onClick: () -> Unit, onMenu: () -> Unit) {
+private fun TileView(t: Tile, hasAudio: Boolean, fr: FocusRequester, modifier: Modifier, small: Boolean, labelRight: Boolean, hintRight: Boolean, onClick: () -> Unit, onMenu: () -> Unit, onSwap: (() -> Unit)?) {
     // Drawn over video: white text whatever the theme.
-    androidx.compose.runtime.CompositionLocalProvider(LocalFg provides Color.White) { TileViewBody(t, hasAudio, fr, modifier, small, labelRight, hintRight, onClick, onMenu) }
+    androidx.compose.runtime.CompositionLocalProvider(LocalFg provides Color.White) { TileViewBody(t, hasAudio, fr, modifier, small, labelRight, hintRight, onClick, onMenu, onSwap) }
 }
 
 @Composable
-private fun TileViewBody(t: Tile, hasAudio: Boolean, fr: FocusRequester, modifier: Modifier, small: Boolean, labelRight: Boolean, hintRight: Boolean, onClick: () -> Unit, onMenu: () -> Unit) {
+private fun TileViewBody(t: Tile, hasAudio: Boolean, fr: FocusRequester, modifier: Modifier, small: Boolean, labelRight: Boolean, hintRight: Boolean, onClick: () -> Unit, onMenu: () -> Unit, onSwap: (() -> Unit)?) {
     val epg = remember(t.channel.id) { t.channel }
     Focusable(
         onClick, modifier.padding(2.dp).onPreviewKeyEvent { e ->
             if (e.type == KeyEventType.KeyDown && e.key == Key.Menu) { onMenu(); true } else false
         }.focusRequester(fr),
-        onLongClick = onMenu, radius = 6.dp,
+        onLongClick = onSwap ?: onMenu, radius = 6.dp,
     ) { f ->
         Box(Modifier.fillMaxSize().background(Color.Black)) {
             key(t.overlay) { PlayerSurface(Modifier.fillMaxSize(), t.player.player, overlay = t.overlay, onSurface = if (t.remade) t.player::onNewSurface else null) }
@@ -277,7 +287,7 @@ private fun TileViewBody(t: Tile, hasAudio: Boolean, fr: FocusRequester, modifie
                 if (hasAudio) { Icon(Icons.AutoMirrored.Filled.VolumeUp, tint = C.cyan, size = 14.dp); SpacerW(6.dp) }
                 T(epg.name, size = 12.sp, weight = FontWeight.SemiBold)
             }
-            if (f) T("OK: listen   ☰: options", Modifier.align(if (hintRight) Alignment.BottomEnd else Alignment.BottomStart).padding(8.dp)
+            if (f) T(if (onSwap != null) "OK: listen   Hold OK: swap   ☰: options" else "OK: listen   ☰: options", Modifier.align(if (hintRight) Alignment.BottomEnd else Alignment.BottomStart).padding(8.dp)
                 .clip(RoundedCornerShape(8.dp)).background(Color.Black.copy(alpha = 0.6f)).padding(horizontal = 8.dp, vertical = 3.dp),
                 size = 11.sp, color = C.dim)
             if (hasAudio) Box(Modifier.fillMaxSize().border(3.dp, C.cyan.copy(alpha = 0.8f)))

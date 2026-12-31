@@ -87,8 +87,8 @@ class TilePlayer(val url: String) {
     }
 
     /**
-     * The video view was made again, so the picture moved to a new surface while playing: open the channel again, because many Fire TV
-     * decoders freeze otherwise. Does nothing while it's still starting.
+     * The video view was made again, so the picture moved to a new surface while playing: open the
+     * channel again, because many Fire TV decoders freeze otherwise. Does nothing while it's starting.
      */
     fun onNewSurface() { if (!suspended && player.playbackState == Player.STATE_READY) start() }
 
