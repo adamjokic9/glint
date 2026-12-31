@@ -19,6 +19,8 @@ class TilePlayer(val url: String) {
 
     private val opener = Runnable { open() }
     private val steady = Runnable { retries = 0 }
+    /** When the server hung up lately. Kept apart from [retries]: a cut-off screen still plays its buffer, which looks steady. */
+    private val hangUps = ArrayDeque<Long>()
     /** Loading with nothing arriving and no error either: open the channel again. */
     private val stalled = Runnable {
         if (retries < 4) { retries++; start() }
@@ -38,7 +40,10 @@ class TilePlayer(val url: String) {
                 // The server hung up. Not forever: where only one stream is allowed, two screens would keep
                 // cutting each other off and neither would play properly.
                 if (state == Player.STATE_ENDED) {
-                    if (retries < 4) retry()
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    hangUps.addLast(now)
+                    while (now - hangUps.first() > HANG_UP_MS) hangUps.removeFirst()
+                    if (hangUps.size < 4 && retries < 4) retry()
                     else { main.removeCallbacks(steady); player.stop(); error.value = "Your provider keeps ending this stream. Your account may not allow this many at once." }
                 }
             }
@@ -62,7 +67,7 @@ class TilePlayer(val url: String) {
     private fun start() {
         player.stop()
         main.removeCallbacks(opener)
-        main.postDelayed(opener, CLOSE_MS)
+        main.postDelayed(opener, REOPEN_MS)
     }
 
     private fun open() {
@@ -79,7 +84,7 @@ class TilePlayer(val url: String) {
     fun suspend() { suspended = true; main.removeCallbacksAndMessages(null); player.stop() }
 
     /** Back in the app: play again. */
-    fun resume() { if (suspended) { suspended = false; retries = 0; start() } }
+    fun resume() { if (suspended) { suspended = false; retries = 0; hangUps.clear(); start() } }
 
     private fun retry() {
         retries++
@@ -101,5 +106,5 @@ class TilePlayer(val url: String) {
         main.postDelayed({ runCatching { player.release() } }, 300)
     }
 
-    private companion object { const val STALL_MS = 15_000L; const val CLOSE_MS = 400L }
+    private companion object { const val STALL_MS = 15_000L; const val CLOSE_MS = 400L; const val REOPEN_MS = 800L; const val HANG_UP_MS = 90_000L }
 }
