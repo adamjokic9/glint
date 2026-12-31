@@ -336,6 +336,8 @@ private fun TileMenu(
 ) {
     Dialog(onDismissRequest = onDismiss) {
         val first = remember { FocusRequester() }
+        // Opened by holding OK: that same press went on in the menu and picked its first line.
+        var pressed by remember { mutableStateOf(false) }
         @Composable
         fun row(label: String, modifier: Modifier = Modifier, icon: MultiSize? = null, checked: Boolean = false, act: () -> Unit) =
             Focusable({ act(); onDismiss() }, modifier.fillMaxWidth().height(40.dp), radius = 10.dp) {
@@ -350,6 +352,11 @@ private fun TileMenu(
         Column(
             Modifier.width(380.dp).clip(RoundedCornerShape(20.dp)).background(C.panel)
                 .border(1.dp, C.stroke, RoundedCornerShape(20.dp)).verticalScroll(rememberScrollState()).padding(14.dp)
+                .onPreviewKeyEvent { e ->
+                    val ok = e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter
+                    if (ok && e.type == KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0) pressed = true
+                    ok && !pressed
+                }
         ) {
             T(title, size = 18.sp, weight = FontWeight.Bold)
             SpacerH(6.dp)
