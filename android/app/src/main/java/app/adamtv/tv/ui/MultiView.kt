@@ -39,6 +39,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -123,6 +124,8 @@ fun MultiView(
     var big by remember { mutableIntStateOf(0) }   // the larger of two screens
     var moving by remember { mutableStateOf(false) }   // choosing a place for the small screen
     val focus = remember { List(4) { FocusRequester() } }
+    var cursor by remember { mutableIntStateOf(0) }   // the screen that had the cursor last
+    var inside by remember { mutableStateOf(false) }   // the cursor is on one of the screens
 
     DisposableEffect(Unit) { onDispose { tiles.forEach { it.player.release() } } }
     // Home button: stop the streams (they kept their video decoders in the background), and pick
@@ -182,7 +185,7 @@ fun MultiView(
     val spot = Prefs.multiSmallSpot
     val bigger = Prefs.multiSmallBigger
     val rects = tileRects(n, size, big, spot, bigger)
-    BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
+    BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black).onFocusChanged { inside = it.hasFocus }) {
         val w = maxWidth
         val h = maxHeight
         fun place(r: TileRect) = Modifier.offset(w * r.x, h * r.y).size(w * r.w, h * r.h)
@@ -191,7 +194,7 @@ fun MultiView(
             val small = full && i != big
             TileView(
                 tiles[i], i == audio, focus[i],
-                place(rects[i]).zIndex(if (tiles[i].overlay) 1f else 0f).onPreviewKeyEvent { e ->
+                place(rects[i]).zIndex(if (tiles[i].overlay) 1f else 0f).onFocusChanged { if (it.hasFocus) cursor = i }.onPreviewKeyEvent { e ->
                     // The small screen lies inside the big one, so the arrows can't find their way by position.
                     // (Always part of the modifier: adding it only for this size made the screen lose focus.)
                     val arrow = full && (e.key == Key.DirectionUp || e.key == Key.DirectionDown || e.key == Key.DirectionLeft || e.key == Key.DirectionRight)
@@ -211,6 +214,14 @@ fun MultiView(
         if (n == 3) AddTile(focus[3], place(rects[3])) { picking = 3 }
     }
     LaunchedEffect(n, picking, moving) { if (picking == null && !moving) { delay(80); runCatching { focus[audio.coerceIn(0, n - 1)].requestFocus() } } }
+    // Picking a size in the menu could leave the cursor in the guide hidden behind Multiview: the remote
+    // then worked that, and it opened connections of its own. Bring the cursor back whenever it gets out.
+    LaunchedEffect(inside, menuFor, picking, moving) {
+        while (!inside && menuFor == null && picking == null && !moving) {
+            delay(120)
+            runCatching { focus[cursor.coerceIn(0, tiles.size - 1)].requestFocus() }
+        }
+    }
 
     menuFor?.let { i ->
         val t = tiles.getOrNull(i)
