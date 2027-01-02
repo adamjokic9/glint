@@ -14,9 +14,12 @@ import app.adamtv.tv.data.Category
 import app.adamtv.tv.data.Channel
 import app.adamtv.tv.data.Credentials
 import app.adamtv.tv.data.DiskCache
+import app.adamtv.tv.data.Espn
+import app.adamtv.tv.data.LeagueById
 import app.adamtv.tv.data.LiveStore
 import app.adamtv.tv.data.Movie
 import app.adamtv.tv.data.Prefs
+import app.adamtv.tv.data.Sports
 import app.adamtv.tv.data.TitleMatch
 import app.adamtv.tv.data.TmdbTitle
 import app.adamtv.tv.data.Trending
@@ -342,5 +345,42 @@ class DataTest {
         assertTrue(w.mayReopenAfterJump(125_000))
         assertFalse(w.mayReopenAfterJump(140_000))
         assertTrue(w.mayReopenAfterJump(170_000))
+    }
+
+    /** ESPN's first address refuses the connection: scores come from the second, which is then asked first. */
+    @Test
+    fun scoresFallBackToEspnsSecondAddress() {
+        val blocked = MockWebServer().apply { dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest) = MockResponse().setResponseCode(403).setBody("Access Denied") } }
+        val works = MockWebServer().apply { dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest) = MockResponse().setBody("""{"events":[{"id":"7","date":"2027-01-01T19:00Z",
+                "competitions":[{"competitors":[{"homeAway":"home","team":{"id":"1","abbreviation":"PIT"}},{"homeAway":"away","team":{"id":"2","abbreviation":"MIN"}}]}]}]}""") } }
+        val hosts = Espn.hosts
+        val nhl = LeagueById.getValue("nhl")
+        try {
+            blocked.start(); works.start()
+            Espn.hosts = listOf(blocked, works).map { it.url("/").toString().removeSuffix("/") }
+            Espn.host = 0
+            repeat(2) { assertEquals("7", Espn.scoreboard(nhl, "20270101").single().id) }
+            assertEquals(1, blocked.requestCount)
+            assertEquals(2, works.requestCount)
+            // Both refuse: an error, not an empty day.
+            Espn.hosts = List(2) { blocked.url("/").toString().removeSuffix("/") }
+            assertTrue(runCatching { Espn.scoreboard(nhl, "20270101") }.isFailure)
+        } finally { Espn.hosts = hosts; Espn.host = 0; blocked.shutdown(); works.shutdown() }
+    }
+
+    @Test
+    fun failedScoresAreNotReportedAsNoGames() {
+        val two = listOf("nhl", "nba").map { LeagueById.getValue(it) }
+        try {
+            assertNull(Sports.failure(two, 0))
+            Sports.failed["0:nhl"] = true
+            assertEquals("Couldn't load NHL scores. Trying again shortly.", Sports.failure(two, 0))
+            Sports.failed["0:nba"] = true
+            assertEquals("Couldn't load NHL, NBA scores. Trying again shortly.", Sports.failure(two, 0))
+            assertNull(Sports.failure(two, 1))
+            assertEquals("HTTP 403", Sports.reason(IOException("HTTP 403")))
+        } finally { Sports.failed.clear() }
     }
 }

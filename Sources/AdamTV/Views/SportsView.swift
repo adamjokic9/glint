@@ -52,6 +52,7 @@ struct SportsView: View {
     private static let weekday: DateFormatter = { let f = DateFormatter(); f.dateFormat = "EEE"; return f }()
     private static let dayNum: DateFormatter = { let f = DateFormatter(); f.dateFormat = "d"; return f }()
 
+    private var retryNote: String { (store.failReason ?? "Check your internet connection.") + " Trying again shortly." }
     private var leagues: [League] { League.all.filter { !settings.sportsOff.contains($0.id) } }
     private var current: League? { League.byId[selected].flatMap { leagues.contains($0) ? $0 : nil } }
 
@@ -60,7 +61,7 @@ struct SportsView: View {
             let w = geo.size.width
             let bugW = min(max(300, w * 0.28), 440)
             VStack(alignment: .leading, spacing: 0) {
-                ScoreStrip(games: store.tickerGames, selected: focusId, favorite: store.isFavorite) { g in
+                ScoreStrip(games: store.tickerGames, empty: store.failure(leagues, day: 0) ?? "No games today in your leagues", selected: focusId, favorite: store.isFavorite) { g in
                     // A game from the strip: show today's games and put it in the score bug.
                     if store.dayOffset != 0 { store.dayOffset = 0 }
                     if let current, current.id != g.league { selected = Self.allId }
@@ -500,18 +501,23 @@ struct SportsView: View {
                 }
             }
         } else if selected == Self.favId {
-            message(store.favorites.isEmpty ? "No teams yet" : "None of your teams play \(dayWord(store.dayOffset))",
-                    "Pick your teams in Settings > Sports > My teams.")
+            if let f = store.failure(leagues.filter { l in store.favorites.contains { $0.hasPrefix(l.id + ":") } }) {
+                message(f, retryNote)
+            } else {
+                message(store.favorites.isEmpty ? "No teams yet" : "None of your teams play \(dayWord(store.dayOffset))",
+                        "Pick your teams in Settings > Sports > My teams.")
+            }
         } else if let current {
             if store.hasFailed(current.id) {
-                message("Couldn't load \(current.name) scores", "Check your internet connection. Trying again shortly.")
+                message("Couldn't load \(current.name) scores", retryNote)
             } else if !store.isLoaded(current.id) {
                 ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 message("No \(current.name) games \(dayWord(store.dayOffset))", nil)
             }
         } else if leagues.allSatisfy({ store.isLoaded($0.id) || store.hasFailed($0.id) }) {
-            message("No games \(dayWord(store.dayOffset)) in your leagues", nil)
+            if let f = store.failure(leagues) { message(f, retryNote) }
+            else { message("No games \(dayWord(store.dayOffset)) in your leagues", nil) }
         } else {
             ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -589,6 +595,8 @@ private func losing(_ team: SportsTeam, _ other: SportsTeam, _ g: SportsGame) ->
 /// Today's games as small score boxes. Click one to show it in the score bug.
 struct ScoreStrip: View {
     let games: [SportsGame]
+    /// Shown when there are no games.
+    let empty: String
     let selected: String?
     let favorite: (SportsGame) -> Bool
     var onSelect: (SportsGame) -> Void
@@ -598,7 +606,7 @@ struct ScoreStrip: View {
             ScrollView(.horizontal) {
                 HStack(spacing: 0) {
                     if games.isEmpty {
-                        Text("No games today in your leagues").font(.system(size: 12.5)).foregroundStyle(Theme.textDim)
+                        Text(empty).font(.system(size: 12.5)).foregroundStyle(Theme.textDim)
                             .padding(.horizontal, 16).frame(height: 58)
                     }
                     ForEach(games) { g in

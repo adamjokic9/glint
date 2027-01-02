@@ -158,6 +158,11 @@ struct StandingsGroup: Identifiable {
 }
 
 enum ESPN {
+    struct HTTPError: LocalizedError {
+        let code: Int
+        var errorDescription: String? { "The score service answered HTTP \(code)." }
+    }
+
     private static let session: URLSession = {
         let cfg = URLSessionConfiguration.ephemeral
         cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
@@ -170,20 +175,38 @@ enum ESPN {
         var c = URLComponents(string: url)!
         if !query.isEmpty { c.queryItems = query.map { URLQueryItem(name: $0.key, value: $0.value) } }
         let (data, resp) = try await session.data(from: c.url!)
-        guard (resp as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        guard code == 200 else { throw HTTPError(code: code) }
         return try await Task.detached(priority: .utility) {
             (try JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
         }.value
     }
 
-    private static func base(_ league: League) -> String { "https://site.api.espn.com/apis/site/v2/sports/\(league.path)" }
+    /// ESPN serves the same feed from two addresses, and sometimes blocks a connection on only one of them.
+    private static let hosts = ["https://site.api.espn.com", "https://site.web.api.espn.com"]
+    /// The address that answered last; it is asked first.
+    @MainActor private static var host = 0
+
+    /// Reads `path` from the address that last worked, or from the other one if that fails.
+    private static func get(_ path: String, _ query: [String: String] = [:]) async throws -> [String: Any] {
+        let first = await host
+        do { return try await json(hosts[first] + path, query) } catch {
+            try Task.checkCancellation()
+            let other = (first + 1) % hosts.count
+            let root = try await json(hosts[other] + path, query)
+            await MainActor.run { host = other }
+            return root
+        }
+    }
+
+    private static func base(_ league: League) -> String { "/apis/site/v2/sports/\(league.path)" }
 
     /// Games of one league on one day (yyyyMMdd), plus the league's logo when the feed has it.
     static func scoreboard(_ league: League, day: String) async throws -> (games: [SportsGame], logo: String?) {
         if !league.tsdb.isEmpty {
             return (try await SportsDB.day(league, day: day), await SportsDB.badge(league))
         }
-        let root = try await json(base(league) + "/scoreboard", ["dates": day, "limit": "200"])
+        let root = try await get(base(league) + "/scoreboard", ["dates": day, "limit": "200"])
         // The logo made for dark backgrounds when there is one.
         let logos = ((root["leagues"] as? [[String: Any]])?.first?["logos"] as? [[String: Any]]) ?? []
         let dark = logos.first { (($0["rel"] as? [String]) ?? []).contains("dark") }
@@ -193,7 +216,7 @@ enum ESPN {
     /// A team's coming games (next five).
     static func teamSchedule(_ league: League, team: String) async throws -> [SportsGame] {
         if !league.tsdb.isEmpty { return try await SportsDB.next(league, team: team) }
-        let root = try await json(base(league) + "/teams/\(team)/schedule")
+        let root = try await get(base(league) + "/teams/\(team)/schedule")
         let now = Date().addingTimeInterval(-3 * 3600)
         return Array(parse(root, league: league.id).filter { $0.start > now && $0.state != .final }
             .sorted { $0.start < $1.start }.prefix(5))
@@ -202,7 +225,7 @@ enum ESPN {
     /// Period scores, team stats and scoring plays for one game.
     static func summary(_ game: SportsGame) async throws -> BoxScore {
         guard let league = League.byId[game.league], league.tsdb.isEmpty else { return BoxScore() }
-        let root = try await json(base(league) + "/summary", ["event": game.id])
+        let root = try await get(base(league) + "/summary", ["event": game.id])
         var box = BoxScore()
         let n = max(game.away.lines.count, game.home.lines.count)
         let reg = league.sport == "Hockey" ? 3 : (league.sport == "Soccer" || league.id == "ncaab" ? 2 : (league.sport == "Baseball" ? 9 : 4))
@@ -333,7 +356,7 @@ enum ESPN {
     /// League table, by conference / division / group.
     static func standings(_ league: League) async throws -> [StandingsGroup] {
         if !league.tsdb.isEmpty { return [] }
-        let root = try await json("https://site.api.espn.com/apis/v2/sports/\(league.path)/standings")
+        let root = try await get("/apis/v2/sports/\(league.path)/standings")
         var groups: [StandingsGroup] = []
         func walk(_ node: [String: Any]) {
             if let st = node["standings"] as? [String: Any], let entries = st["entries"] as? [[String: Any]], !entries.isEmpty {
@@ -431,7 +454,7 @@ extension ESPN {
     /// Every team in a league, for picking My teams in Settings (ids match the score feed).
     static func teams(_ league: League) async throws -> [SportsTeam] {
         if !league.tsdb.isEmpty { return try await SportsDB.teams(league) }
-        let root = try await json("https://site.api.espn.com/apis/site/v2/sports/\(league.path)/teams", ["limit": "1000"])
+        let root = try await get(base(league) + "/teams", ["limit": "1000"])
         let lg = ((root["sports"] as? [[String: Any]])?.first?["leagues"] as? [[String: Any]])?.first
         let list = (lg?["teams"] as? [[String: Any]] ?? []).compactMap { $0["team"] as? [String: Any] }
         return list.compactMap { t in
@@ -599,6 +622,8 @@ final class SportsStore: ObservableObject {
     /// Day offset (0 today, 1 tomorrow) -> league id -> games.
     @Published private(set) var games: [Int: [String: [SportsGame]]] = [:]
     @Published private(set) var failed: Set<String> = []
+    /// Why scores last failed to load, for the screen.
+    @Published private(set) var failReason: String?
     @Published private(set) var updated: Date?
     @Published var dayOffset = 0 {
         didSet { if dayOffset != oldValue { Task { await refreshDue() } } }
@@ -688,7 +713,7 @@ final class SportsStore: ObservableObject {
     func run() async {
         while !Task.isCancelled {
             let key = Self.dayKey(0)
-            if key != today { today = key; games = [:]; due = [:]; alerted = [] }   // past midnight: start a new day
+            if key != today { today = key; games = [:]; failed = []; due = [:]; alerted = [] }   // past midnight: start a new day
             checkReminders()
             await refreshDue()
             try? await Task.sleep(for: .seconds(5))
@@ -720,15 +745,17 @@ final class SportsStore: ObservableObject {
         }
         guard !jobs.isEmpty else { return }
         let background = !visible
-        await withTaskGroup(of: (Int, String, [SportsGame]?, String?).self) { group in
+        await withTaskGroup(of: (Int, String, [SportsGame]?, String?, String?).self) { group in
             for (d, l) in jobs {
                 let key = Self.dayKey(d)
                 group.addTask {
-                    let r = try? await ESPN.scoreboard(l, day: key)
-                    return (d, l.id, r?.games, r?.logo)
+                    do {
+                        let r = try await ESPN.scoreboard(l, day: key)
+                        return (d, l.id, r.games, r.logo, nil)
+                    } catch { return (d, l.id, nil, nil, error.localizedDescription) }
                 }
             }
-            for await (d, id, result, logo) in group {
+            for await (d, id, result, logo, why) in group {
                 let k = "\(d):\(id)"
                 if let logo, leagueLogos[id] != logo {
                     leagueLogos[id] = logo
@@ -740,6 +767,7 @@ final class SportsStore: ObservableObject {
                     if d == 0 { checkAlerts(result) }
                 } else {
                     failed.insert(k)
+                    failReason = why
                 }
                 var wait = interval(result)
                 if background { wait = max(wait, 60) }
@@ -757,6 +785,16 @@ final class SportsStore: ObservableObject {
     }
 
     func hasFailed(_ league: String) -> Bool { failed.contains("\(dayOffset):\(league)") }
+
+    /// What to say instead of "no games" when scores for some of `leagues` didn't load; nil when they all did.
+    func failure(_ leagues: [League], day: Int? = nil) -> String? {
+        let d = day ?? dayOffset
+        let bad = leagues.filter { failed.contains("\(d):\($0.id)") }
+        if bad.isEmpty { return nil }
+        if bad.count == leagues.count { return "Couldn't load scores" }
+        if bad.count <= 3 { return "Couldn't load \(bad.map(\.name).joined(separator: ", ")) scores" }
+        return "Couldn't load scores for \(bad.count) of your \(leagues.count) leagues"
+    }
 
     // MARK: Alerts
 

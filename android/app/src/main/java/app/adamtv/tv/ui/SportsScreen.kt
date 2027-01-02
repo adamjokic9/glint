@@ -248,7 +248,7 @@ fun SportsScreen(
                 radius = r2, center = Offset(size.width, size.height * 0.8f))
         })
         Column(Modifier.fillMaxSize().padding(start = 4.dp, end = 16.dp, top = 12.dp, bottom = 10.dp)) {
-            ScoreStrip(Sports.ticker(), focusGame?.id)
+            ScoreStrip(Sports.ticker(), focusGame?.id, Sports.failure(leagues, 0) ?: "No games today in your leagues")
             Header(current, selected == FAV, leagues, selected, day, sections.flatMap { it.games },
                 onLeague = { selected = it; focusId = null },
                 onDay = { Sports.dayOffset.intValue = it; focusId = null; scope.launch { Sports.refreshDue() } },
@@ -276,15 +276,16 @@ fun SportsScreen(
                             }
                         }
                         selected == FAV -> Centered(if (Prefs.sportsFavorites.isEmpty()) "No teams yet. Pick your teams in Settings > Sports > My teams."
-                            else "Your teams don't play ${dayWord(day)}")
+                            else Sports.failure(leagues.filter { l -> Prefs.sportsFavorites.any { it.startsWith(l.id + ":") } })
+                                ?: "Your teams don't play ${dayWord(day)}")
                         current != null -> when {
-                            Sports.hasFailed(current.id) -> Centered("Couldn't load ${current.name} scores. Trying again shortly.")
+                            Sports.hasFailed(current.id) -> Centered(Sports.failure(listOf(current)).orEmpty())
                             !Sports.isLoaded(current.id) -> Centered("Loading scores…")
                             current.tsdb.isNotEmpty() && Prefs.sportsDbKey.isBlank() ->
                                 Centered("No ${current.name} games found ${dayWord(day)}. The free feed lists only a few games a day.")
                             else -> Centered("No ${current.name} games ${dayWord(day)}")
                         }
-                        leagues.all { Sports.isLoaded(it.id) || Sports.hasFailed(it.id) } -> Centered("No games ${dayWord(day)} in your leagues")
+                        leagues.all { Sports.isLoaded(it.id) || Sports.hasFailed(it.id) } -> Centered(Sports.failure(leagues) ?: "No games ${dayWord(day)} in your leagues")
                         else -> Centered("Loading scores…")
                     }
                 }
@@ -344,7 +345,7 @@ private fun Modifier.glass(radius: androidx.compose.ui.unit.Dp, on: Boolean = fa
 
 /** Today's games as small score boxes (display only; the list below is what you move through). */
 @Composable
-private fun ScoreStrip(games: List<SportsGame>, selected: String?) {
+private fun ScoreStrip(games: List<SportsGame>, selected: String?, empty: String) {
     val state = rememberLazyListState()
     val h24 = Fmt.is24()
     LaunchedEffect(selected) {
@@ -353,7 +354,7 @@ private fun ScoreStrip(games: List<SportsGame>, selected: String?) {
     }
     Box(Modifier.fillMaxWidth().height(46.dp).glass(14.dp)) {
         if (games.isEmpty()) {
-            T("No games today in your leagues", Modifier.align(Alignment.CenterStart).padding(start = 14.dp), size = 11.sp, color = C.dim)
+            T(empty, Modifier.align(Alignment.CenterStart).padding(start = 14.dp), size = 11.sp, color = C.dim)
         } else {
             LazyRow(Modifier.fillMaxSize().focusProperties { canFocus = false }, state = state, userScrollEnabled = false) {
                 items(games, key = { it.league + "-" + it.id }) { g ->
