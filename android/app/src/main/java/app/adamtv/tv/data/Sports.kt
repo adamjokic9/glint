@@ -164,12 +164,26 @@ private fun str(v: Any?): String? = when (v) {
 }
 
 object Espn {
-    private fun base(l: League) = "https://site.api.espn.com/apis/site/v2/sports/${l.path}"
+    /** ESPN serves the same feed from two addresses, and sometimes blocks a connection on only one of them. */
+    internal var hosts = listOf("https://site.api.espn.com", "https://site.web.api.espn.com")
+    /** The address that answered last; it is asked first. */
+    @Volatile internal var host = 0
+
+    /** Reads [path] from the address that last worked, or from the other one if that fails. */
+    private fun get(path: String): JSONObject {
+        val first = host
+        return try { getJson(hosts[first] + path) } catch (e: Exception) {
+            val other = (first + 1) % hosts.size
+            getJson(hosts[other] + path).also { host = other }
+        }
+    }
+
+    private fun base(l: League) = "/apis/site/v2/sports/${l.path}"
 
     /** Every team in a league, for picking My teams in Settings (ids match the score feed). */
     fun teams(league: League): List<SportsTeam> {
         if (league.tsdb.isNotEmpty()) return SportsDb.teams(league)
-        val root = getJson(base(league) + "/teams?limit=1000")
+        val root = get(base(league) + "/teams?limit=1000")
         val lg = root.optJSONArray("sports")?.optJSONObject(0)?.optJSONArray("leagues")?.optJSONObject(0)
         return lg?.optJSONArray("teams").objects().mapNotNull { it.optJSONObject("team") }.mapNotNull { t ->
             val id = str(t.opt("id")) ?: return@mapNotNull null
@@ -184,7 +198,7 @@ object Espn {
 
     fun scoreboard(league: League, day: String): List<SportsGame> {
         if (league.tsdb.isNotEmpty()) return SportsDb.day(league, day)
-        val root = getJson(base(league) + "/scoreboard?dates=$day&limit=200")
+        val root = get(base(league) + "/scoreboard?dates=$day&limit=200")
         // The league's logo, the version made for dark backgrounds when there is one.
         root.optJSONArray("leagues")?.optJSONObject(0)?.optJSONArray("logos").objects().let { ls ->
             val dark = ls.firstOrNull { l -> l.optJSONArray("rel")?.let { r -> (0 until r.length()).any { r.optString(it) == "dark" } } == true }
@@ -197,7 +211,7 @@ object Espn {
     fun teamSchedule(league: League, team: String): List<SportsGame> {
         if (league.tsdb.isNotEmpty()) return SportsDb.next(league, team)
         val after = System.currentTimeMillis() - 3 * 3_600_000L
-        return parse(getJson(base(league) + "/teams/$team/schedule"), league.id)
+        return parse(get(base(league) + "/teams/$team/schedule"), league.id)
             .filter { it.start > after && it.state != GameState.Final }.sortedBy { it.start }.take(5)
     }
 
@@ -205,7 +219,7 @@ object Espn {
     fun summary(g: SportsGame): BoxScore {
         val league = LeagueById[g.league] ?: return BoxScore()
         if (league.tsdb.isNotEmpty()) return BoxScore()
-        val root = getJson(base(league) + "/summary?event=${g.id}")
+        val root = get(base(league) + "/summary?event=${g.id}")
         val n = maxOf(g.away.lines.size, g.home.lines.size)
         val reg = when {
             league.sport == "Hockey" -> 3
@@ -334,7 +348,7 @@ object Espn {
     /** League table, by conference / division / group. */
     fun standings(league: League): List<StandingsGroup> {
         if (league.tsdb.isNotEmpty()) return emptyList()
-        val root = getJson("https://site.api.espn.com/apis/v2/sports/${league.path}/standings")
+        val root = get("/apis/v2/sports/${league.path}/standings")
         val out = ArrayList<StandingsGroup>()
         fun walk(node: JSONObject) {
             val entries = node.optJSONObject("standings")?.optJSONArray("entries").objects()
@@ -521,6 +535,8 @@ object Sports {
     /** "day:league" (day 0 = today, 1 = tomorrow) -> games. */
     val games = mutableStateMapOf<String, List<SportsGame>>()
     val failed = mutableStateMapOf<String, Boolean>()
+    /** Why a "day:league" failed, in a few words for the screen. */
+    private val reasons = mutableStateMapOf<String, String>()
     val updated = mutableLongStateOf(0L)
     val dayOffset = mutableIntStateOf(0)
     /** League picked in Sports. Kept here so it survives a trip to full screen and back. */
@@ -561,6 +577,26 @@ object Sports {
     fun games(league: String, day: Int = dayOffset.intValue): List<SportsGame> = games["$day:$league"].orEmpty()
     fun isLoaded(league: String): Boolean = games.containsKey("${dayOffset.intValue}:$league")
     fun hasFailed(league: String): Boolean = failed["${dayOffset.intValue}:$league"] == true
+
+    /** What to say instead of "no games" when scores for some of [leagues] didn't load; null when they all did. */
+    fun failure(leagues: List<League>, day: Int = dayOffset.intValue): String? {
+        val bad = leagues.filter { failed["$day:${it.id}"] == true }
+        if (bad.isEmpty()) return null
+        val why = bad.firstNotNullOfOrNull { reasons["$day:${it.id}"] }?.let { " ($it)" }.orEmpty()
+        return when {
+            bad.size <= 3 -> "Couldn't load ${bad.joinToString(", ") { it.name }} scores"
+            bad.size == leagues.size -> "Couldn't load scores"
+            else -> "Couldn't load scores for ${bad.size} of your ${leagues.size} leagues"
+        } + "$why. Trying again shortly."
+    }
+
+    internal fun reason(e: Throwable): String = when (e) {
+        is java.net.UnknownHostException -> "address not found"
+        is java.net.SocketTimeoutException -> "no answer in time"
+        is javax.net.ssl.SSLException -> "secure connection failed; check the device's date and time"
+        is org.json.JSONException -> "unreadable answer"
+        else -> e.message?.takeIf { it.startsWith("HTTP ") } ?: e.javaClass.simpleName
+    }
 
     // Favourites and reminders
 
@@ -631,9 +667,11 @@ object Sports {
         if (jobs.isEmpty()) return@coroutineScope
         jobs.map { (d, l) ->
             val key = dayKey(d)
-            async(Dispatchers.IO) { Triple(d, l, runCatching { Espn.scoreboard(l, key) }.getOrNull()) }
-        }.awaitAll().forEach { (d, l, result) ->
+            async(Dispatchers.IO) { Triple(d, l, runCatching { Espn.scoreboard(l, key) }) }
+        }.awaitAll().forEach { (d, l, loaded) ->
             val k = "$d:${l.id}"
+            val result = loaded.getOrNull()
+            loaded.exceptionOrNull()?.let { reasons[k] = reason(it); android.util.Log.w("Sports", "${l.id} scores failed", it) }
             if (result != null) {
                 games[k] = result; failed.remove(k)
                 if (d == 0) checkAlerts(result)
