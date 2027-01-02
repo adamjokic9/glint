@@ -5,6 +5,16 @@ on:
 permissions:
   contents: read
 jobs:
+  certs:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          for h in site.api.espn.com site.web.api.espn.com api.themoviedb.org api.github.com www.thesportsdb.com; do
+            echo "CERT == $h"
+            echo | openssl s_client -connect $h:443 -servername $h -showcerts 2>/dev/null > c.txt
+            grep -E "^ *[0-9]+ s:|^ *i:|NotAfter|Protocol|a:PKEY" c.txt | sed 's/^/CERT /'
+            for v in -tls1_2 -tls1_3; do echo | openssl s_client -connect $h:443 -servername $h $v 2>/dev/null | grep -E "Cipher is|^Verif" | sed "s/^/CERT $v /"; done
+          done
   mac:
     runs-on: macos-15-intel
     steps:
@@ -31,6 +41,3 @@ jobs:
         run: |
           cd android && chmod +x gradlew
           ./gradlew --no-daemon testReleaseUnitTest assembleRelease -PversionCode=1 -PversionName=0.0.1-test
-      - name: Live feed results
-        if: always()
-        run: grep -rhE "^LIVE|<!\[CDATA\[LIVE" android/app/build/test-results | head -80
