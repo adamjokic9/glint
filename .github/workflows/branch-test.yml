@@ -54,6 +54,7 @@ jobs:
           FF=$(ff/bin/python -c "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())")
           "$FF" -loglevel error -f lavfi -i testsrc2=size=1280x720:rate=25 -f lavfi -i sine -t 120 -c:v libx264 -preset veryfast -b:v 900k -pix_fmt yuv420p -g 25 -c:a aac -movflags +faststart clip.mp4
           python3 .github/tmp/mock.py 8099 clip.mp4 > mock.log 2>&1 &
+          curl -sS --retry 20 --retry-delay 1 --retry-all-errors 'http://127.0.0.1:8099/player_api.php?action=get_series_info'; echo
           APP=$PWD/T.app; mkdir -p $APP/Contents/MacOS shots
           cp $(swift build -c debug --show-bin-path)/AdamTV $APP/Contents/MacOS/AdamTV
           printf '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleName</key><string>ATV</string><key>CFBundleIdentifier</key><string>app.glint.test</string><key>CFBundleExecutable</key><string>AdamTV</string><key>CFBundlePackageType</key><string>APPL</string><key>NSPrincipalClass</key><string>NSApplication</string><key>NSHighResolutionCapable</key><true/><key>NSAppTransportSecurity</key><dict><key>NSAllowsArbitraryLoads</key><true/></dict></dict></plist>' > $APP/Contents/Info.plist

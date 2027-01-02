@@ -22,4 +22,4 @@ class H(BaseHTTPRequestHandler):
         s.end_headers()
         try: s.wfile.write(b)
         except Exception: pass
-ThreadingHTTPServer(("0.0.0.0",int(sys.argv[1])),H).serve_forever()
+ThreadingHTTPServer(("127.0.0.1",int(sys.argv[1])),H).serve_forever()

@@ -21,6 +21,17 @@ class NextEpisodeTest {
         if (n.text?.contains(t) == true) return true
         return (0 until n.childCount).any { find(n.getChild(it), t) }
     }
+    private fun node(n: AccessibilityNodeInfo?, t: String): AccessibilityNodeInfo? {
+        n ?: return null
+        if (n.text?.contains(t) == true) return n
+        for (i in 0 until n.childCount) node(n.getChild(i), t)?.let { return it }
+        return null
+    }
+    private fun click(t: String): Boolean {
+        var n = node(inst.uiAutomation.rootInActiveWindow, t) ?: return false
+        while (!n.isClickable) n = n.parent ?: return false
+        return n.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+    }
     private fun shows(t: String) = find(inst.uiAutomation.rootInActiveWindow, t)
     private fun until(what: String, ms: Long = 20_000, f: () -> Boolean) {
         val end = System.currentTimeMillis() + ms
@@ -46,8 +57,8 @@ class NextEpisodeTest {
         }
         ActivityScenario.launch(MainActivity::class.java).use {
             until("history shows") { shows("Test Show") }
-            Thread.sleep(800); key(KeyEvent.KEYCODE_DPAD_RIGHT); key(KeyEvent.KEYCODE_DPAD_CENTER)
-            if (main { PlayerHost.currentUrl.value } == null) { key(KeyEvent.KEYCODE_DPAD_DOWN); key(KeyEvent.KEYCODE_DPAD_CENTER) }
+            Thread.sleep(800)
+            until("click") { click("Test Show") }
             until("S1E1 plays") { playing("901") }
             assertTrue("no button in the middle", !shows(button))
             key(KeyEvent.KEYCODE_DPAD_CENTER); until("OK pauses in the middle") { main { !PlayerHost.playing.value } }
