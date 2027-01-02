@@ -38,8 +38,7 @@ struct RootView: View {
 
     var body: some View {
         Group {
-            if ProcessInfo.processInfo.environment["ADAMTV_NEXT"] != nil { NextTestView() }
-            else if let path = SelfTest.mediaPath {
+            if let path = SelfTest.mediaPath {
                 SelfTestView(path: path)
             } else if let api = session.api, !session.addingAccount {
                 MainView(api: api)
