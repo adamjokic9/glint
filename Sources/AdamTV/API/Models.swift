@@ -330,6 +330,19 @@ struct SeriesInfo: Decodable {
             seasons = out
         } else { seasons = [:] }
     }
+
+    /// Every episode in watching order.
+    var all: [Episode] {
+        var seen = Set<String>()
+        return seasons.keys.sorted().flatMap { seasons[$0] ?? [] }.filter { seen.insert($0.id).inserted }
+    }
+
+    /// The episode after this one, going on to the next season. Nil after the last one.
+    func after(_ episodeId: String) -> Episode? {
+        let list = all
+        guard let i = list.firstIndex(where: { $0.id == episodeId }), i + 1 < list.count else { return nil }
+        return list[i + 1]
+    }
 }
 
 struct Programme: Decodable, Identifiable, Hashable {

@@ -76,9 +76,9 @@ struct MainView: View {
         .background(GlowBackground().id(settings.palette))
         .overlay {
             if let r = playback.request {
-                VODPlayer(url: r.url, title: r.title, resumeKey: r.key) { playback.request = nil }
-                    .onAppear { library.record(r.item) }
-                    .id(r.id)
+                // One player for episode after episode: full screen stays as it is, and the old stream closes
+                // before the next one opens (many accounts allow one connection).
+                VODPlayer(api: api, request: r, onNext: { playback.request = $0 }) { playback.request = nil }
                     .transition(.opacity)
             }
         }

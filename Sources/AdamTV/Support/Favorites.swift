@@ -101,6 +101,17 @@ struct HistoryItem: Codable, Identifiable, Hashable {
 
     var progress: Double { duration > 0 ? min(position / duration, 1) : 0 }
     var inProgress: Bool { kind != .live && position > 10 && progress < 0.95 }
+
+    init(kind: Kind, streamId: String, ext: String, title: String, subtitle: String, image: String, seriesId: String? = nil) {
+        self.kind = kind; self.streamId = streamId; self.ext = ext
+        self.title = title; self.subtitle = subtitle; self.image = image; self.seriesId = seriesId
+    }
+
+    /// An episode of the series with this name, cover and id.
+    init(_ ep: Episode, series: String, cover: String, seriesId: String?) {
+        self.init(kind: .episode, streamId: ep.id, ext: ep.container, title: series,
+                  subtitle: "S\(ep.season) E\(ep.episodeNum) · \(ep.shortTitle)", image: cover, seriesId: seriesId)
+    }
 }
 
 extension Library {

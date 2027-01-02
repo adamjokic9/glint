@@ -17,6 +17,8 @@ final class MPVPlayer: ObservableObject {
     @Published private(set) var stallPercent = 0
     @Published private(set) var paused = false
     @Published private(set) var buffering = false
+    /// Played to the end of what the server sent.
+    @Published private(set) var ended = false
     @Published fileprivate(set) var playing = false
     @Published var error: String? { didSet { if error != nil { reconnect() } } }
     @Published var volume: Double = 100 { didSet { setDouble("volume", volume) } }
@@ -180,6 +182,7 @@ final class MPVPlayer: ObservableObject {
         error = nil
         streamed = false
         position = 0; duration = 0; loadedTo = 0
+        ended = false
         jumped = Date()
         stats = StreamStats()
         DisplayRefresh.shared.report(self, fps: 0)
@@ -403,7 +406,9 @@ final class MPVPlayer: ObservableObject {
         case "duration":
             let d = dbl ?? 0
             if d == 0 || abs(d - duration) >= 1 { duration = d }
-        case "eof-reached": if flag == true { reconnect() }
+        case "eof-reached":
+            if ended != (flag ?? false) { ended = flag ?? false }
+            if flag == true { reconnect() }
         case "pause": paused = flag ?? false
         case "demuxer-cache-time":
             // Only movies show this; live screens needn't redraw for it.

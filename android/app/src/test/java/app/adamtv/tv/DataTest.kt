@@ -14,11 +14,14 @@ import app.adamtv.tv.data.Category
 import app.adamtv.tv.data.Channel
 import app.adamtv.tv.data.Credentials
 import app.adamtv.tv.data.DiskCache
+import app.adamtv.tv.data.Episode
 import app.adamtv.tv.data.Espn
+import app.adamtv.tv.data.HistoryItem
 import app.adamtv.tv.data.LeagueById
 import app.adamtv.tv.data.LiveStore
 import app.adamtv.tv.data.Movie
 import app.adamtv.tv.data.Prefs
+import app.adamtv.tv.data.SeriesInfo
 import app.adamtv.tv.data.Sports
 import app.adamtv.tv.data.TitleMatch
 import app.adamtv.tv.data.TmdbTitle
@@ -28,6 +31,7 @@ import app.adamtv.tv.data.both
 import app.adamtv.tv.data.filterTitles
 import app.adamtv.tv.data.parseYear
 import app.adamtv.tv.data.readFlatArray
+import app.adamtv.tv.ui.nextEpisodeDue
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -382,5 +386,27 @@ class DataTest {
             assertNull(Sports.failure(two, 1))
             assertEquals("HTTP 403", Sports.reason(IOException("HTTP 403")))
         } finally { Sports.failed.clear() }
+    }
+
+    @Test fun nextEpisodeGoesOnToTheNextSeason() {
+        fun ep(id: String, season: Int, num: Int) = Episode(id, "EN - Show - S0${season}E0$num - Title $id", num, season, "mkv", "", "", 0)
+        val info = SeriesInfo(mapOf(2 to listOf(ep("c", 2, 1)), 1 to listOf(ep("a", 1, 1), ep("b", 1, 2), ep("b", 1, 2))), "", "", "")
+        assertEquals(listOf("b", "c", null, null), listOf("a", "b", "c", "gone").map { info.after(it)?.id })
+
+        val now = HistoryItem("episode", "b", "mp4", "Show · Part S1E1 · S1E2", "Title b", "cover", 5_000, 9_000, seriesId = "7")
+        val next = now.forEpisode(info.after("b")!!)
+        assertEquals("Show · Part S1E1 · S2E1", next.title)
+        assertEquals(listOf("ep.c", "mkv", "Title c", "cover", "7"), listOf(next.key, next.ext, next.subtitle, next.image, next.seriesId))
+        assertEquals(0L, next.position)
+    }
+
+    @Test fun nextEpisodeIsOfferedOnlyAtTheEnd() {
+        val min = 60_000L
+        assertEquals(false, nextEpisodeDue(0, 0, false))
+        assertEquals(false, nextEpisodeDue(20 * min, 22 * min, false))
+        assertEquals(true, nextEpisodeDue(22 * min - 30_000, 22 * min, false))
+        assertEquals(true, nextEpisodeDue(22 * min, 22 * min, true))
+        assertEquals(true, nextEpisodeDue(0, 0, true))              // length never known
+        assertEquals(false, nextEpisodeDue(5 * min, 22 * min, true)) // stream broke off
     }
 }

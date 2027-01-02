@@ -107,7 +107,14 @@ data class HistoryItem(
     val key get() = when (kind) { "live" -> "live.$streamId"; "movie" -> "movie.$streamId"; else -> "ep.$streamId" }
     val progress get() = if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
     val inProgress get() = kind != "live" && position > 10_000 && progress < 0.95f
+
+    /** The history entry for another episode of the same series. */
+    fun forEpisode(e: Episode) = copy(
+        streamId = e.id, ext = e.container, title = "${title.replace(episodeSuffix, "")} · S${e.season}E${e.episodeNum}",
+        subtitle = e.shortTitle, position = 0, duration = 0,
+    )
 }
+private val episodeSuffix = Regex(""" · S\d+E\d+$""")
 
 /** Favorites, watch history and resume positions. */
 object Library {

@@ -83,7 +83,17 @@ data class Episode(
 }
 private val episodeTag = Regex("""S\d{1,2}E\d{1,3}\s*[-–:]\s*""")
 
-data class SeriesInfo(val seasons: Map<Int, List<Episode>>, val plot: String, val genre: String, val cast: String, val backdrop: String = "")
+data class SeriesInfo(val seasons: Map<Int, List<Episode>>, val plot: String, val genre: String, val cast: String, val backdrop: String = "") {
+    /** Every episode in watching order. */
+    val all: List<Episode> get() = seasons.keys.sorted().flatMap { seasons[it].orEmpty() }.distinctBy { it.id }
+
+    /** The episode after this one, going on to the next season. Null after the last one. */
+    fun after(episodeId: String): Episode? {
+        val list = all
+        val i = list.indexOfFirst { it.id == episodeId }
+        return if (i < 0) null else list.getOrNull(i + 1)
+    }
+}
 
 data class MovieInfo(val plot: String, val genre: String, val duration: String, val cast: String, val director: String, val backdrop: String)
 
