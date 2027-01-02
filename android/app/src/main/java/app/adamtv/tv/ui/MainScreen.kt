@@ -221,8 +221,12 @@ private fun MainScreen(account: Account) {
     val play: PlayVod = { item, url, start ->
         if (!openExternal(ctx, url, item.title)) {
             Library.record(item)
-            vod = VodRequest(url, item.title, item.key, start)
+            vod = VodRequest(url, item, start)
         }
+    }
+    val playNext: (app.adamtv.tv.data.HistoryItem) -> Unit = { next ->
+        Library.record(next)
+        vod = VodRequest(api.streamUrl("series", next.streamId, next.ext), next, Library.resumePosition(next.key))
     }
 
     BackHandler(enabled = !tabsFocused && fullscreen == null && multiview == null && vod == null && !adding) {
@@ -351,7 +355,9 @@ private fun MainScreen(account: Account) {
             more = multiExtra,
         )
     }
-    vod?.let { r -> androidx.compose.runtime.key(r) { VodPlayer(r) { vod = null } } }
+    vod?.let { r ->
+        VodPlayer(r, findNext = { api.seriesInfo(r.item.seriesId).after(r.item.streamId)?.let(r.item::forEpisode) }, onNext = playNext) { vod = null }
+    }
     Updater.needsPermission.value?.let { u -> InstallPermissionDialog(u) { Updater.needsPermission.value = null } }
 
     notice?.let { n ->

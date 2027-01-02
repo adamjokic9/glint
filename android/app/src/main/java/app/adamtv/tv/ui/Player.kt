@@ -22,10 +22,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
 import androidx.compose.material.icons.filled.LiveTv
@@ -68,6 +70,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import app.adamtv.tv.data.Channel
+import app.adamtv.tv.data.HistoryItem
 import app.adamtv.tv.data.Library
 import app.adamtv.tv.data.LiveStore
 import app.adamtv.tv.data.Prefs
@@ -483,14 +486,32 @@ private fun RoundButton(label: String, icon: androidx.compose.ui.graphics.vector
     }
 }
 
-data class VodRequest(val url: String, val title: String, val resumeKey: String, val startMs: Long)
+data class VodRequest(val url: String, val item: HistoryItem, val startMs: Long) {
+    val title get() = item.title
+    val resumeKey get() = item.key
+}
 
-/** Movies and episodes. OK play/pause, ◀ ▶ seek, Back closes (position is saved). */
+/**
+ * Whether to offer the next episode: in the last 30 seconds (less in a very short clip) and once it has
+ * ended. A stream that broke off halfway also "ends", but there the episode isn't done.
+ */
+fun nextEpisodeDue(pos: Long, dur: Long, ended: Boolean): Boolean = when {
+    dur <= 0 -> ended
+    ended -> pos >= dur * 9 / 10
+    else -> pos > 0 && dur - pos <= minOf(30_000, dur / 10)
+}
+
+/**
+ * Movies and episodes. OK play/pause, ◀ ▶ seek, Back closes (position is saved). When an episode is
+ * about to end, a "Play next episode" button comes up: OK plays it, Back puts it away.
+ */
 @Composable
-fun VodPlayer(req: VodRequest, onClose: () -> Unit) {
+fun VodPlayer(req: VodRequest, findNext: suspend () -> HistoryItem?, onNext: (HistoryItem) -> Unit, onClose: () -> Unit) {
     // Drawn over video: white text whatever the theme.
     FullScreenRefresh()
-    androidx.compose.runtime.CompositionLocalProvider(LocalFg provides Color.White) { VodPlayerBody(req, onClose) }
+    androidx.compose.runtime.CompositionLocalProvider(LocalFg provides Color.White) {
+        androidx.compose.runtime.key(req) { VodPlayerBody(req, findNext, onNext, onClose) }
+    }
 }
 
 /** Tells refresh rate matching a full-screen player is showing while this is on screen. */
@@ -503,7 +524,7 @@ private fun FullScreenRefresh() {
 }
 
 @Composable
-private fun VodPlayerBody(req: VodRequest, onClose: () -> Unit) {
+private fun VodPlayerBody(req: VodRequest, findNext: suspend () -> HistoryItem?, onNext: (HistoryItem) -> Unit, onClose: () -> Unit) {
     val fr = remember { FocusRequester() }
     var showUi by remember { mutableStateOf(true) }
     var poke by remember { mutableLongStateOf(0L) }
@@ -514,8 +535,15 @@ private fun VodPlayerBody(req: VodRequest, onClose: () -> Unit) {
     val playing by PlayerHost.playing
     val p = PlayerHost.player
     val subs = remember { SubtitlePanelState() }
+    var next by remember { mutableStateOf<HistoryItem?>(null) }
+    var ended by remember { mutableStateOf(false) }
+    var nextHidden by remember { mutableStateOf(false) }   // put away with Back; comes up again at the end
+    var movedOn by remember { mutableStateOf(false) }
+    val due = nextEpisodeDue(pos, dur, ended)
+    val offer = next?.takeIf { due && (ended || !nextHidden) && PlayerHost.error.value == null }
 
     fun save() {
+        if (movedOn) return
         val d = PlayerHost.duration()
         if (d > 0) Library.saveResume(req.resumeKey, PlayerHost.position(), d)
     }
@@ -530,6 +558,13 @@ private fun VodPlayerBody(req: VodRequest, onClose: () -> Unit) {
                 p.play()
             }
         }
+    }
+    fun playNext(n: HistoryItem) {
+        // Counts as watched, even with a few seconds of credits left.
+        val d = PlayerHost.duration()
+        if (d > 0) Library.saveResume(req.resumeKey, d, d)
+        movedOn = true
+        onNext(n)
     }
 
     // Home button: the app stops playback in the background. Remember the place, and carry on from it on return.
@@ -548,21 +583,28 @@ private fun VodPlayerBody(req: VodRequest, onClose: () -> Unit) {
     }
 
     LaunchedEffect(req) { PlayerHost.play(req.url, live = false, startMs = req.startMs) }
+    if (req.item.kind == "episode" && req.item.seriesId.isNotEmpty()) LaunchedEffect(Unit) {
+        // Looked up while the episode plays, so the button is ready when it ends.
+        repeat(5) { runCatching { findNext() }.onSuccess { next = it; return@LaunchedEffect }; delay(20_000) }
+    }
+    LaunchedEffect(due) { if (!due) nextHidden = false }
     LaunchedEffect(Unit) {
         var n = 0
         while (true) {
             // Not while stopped or failed, when the player says 0: keep the last real place.
             if (PlayerHost.duration() > 0) { pos = PlayerHost.position(); dur = PlayerHost.duration(); loaded = PlayerHost.loadedTo() }
+            ended = p.playbackState == androidx.media3.common.Player.STATE_ENDED
             stall = PlayerHost.stallPercent()
             if (++n % 30 == 0) save()   // every 15 s; pausing, leaving and closing save too
             delay(500)
         }
     }
     LaunchedEffect(poke) { showUi = true; delay(4000); if (playing) showUi = false }
-    DisposableEffect(Unit) { onDispose { save(); PlayerHost.stop(); Library.playerClosed.intValue++ } }
+    DisposableEffect(Unit) { onDispose { save(); PlayerHost.stop(); if (!movedOn) Library.playerClosed.intValue++ } }
     BackHandler {
         when {
             subs.open -> subs.close()
+            offer != null && playing -> nextHidden = true
             showUi && playing -> showUi = false
             else -> { save(); onClose() }
         }
@@ -576,7 +618,14 @@ private fun VodPlayerBody(req: VodRequest, onClose: () -> Unit) {
                 when (e.key) {
                     Key.DirectionDown -> { subs.show(); true }
                     Key.DirectionCenter, Key.Enter, Key.MediaPlayPause, Key.Spacebar -> {
-                        playPause(); poke = System.nanoTime(); true
+                        val n = offer
+                        when {
+                            // A held button counts once, or it would go on to pause the episode it just started.
+                            e.nativeKeyEvent.repeatCount > 0 -> {}
+                            n != null && e.key != Key.MediaPlayPause -> { playNext(n); return@onKeyEvent true }
+                            else -> playPause()
+                        }
+                        poke = System.nanoTime(); true
                     }
                     Key.MediaPlay -> { p.play(); poke = System.nanoTime(); true }
                     Key.MediaPause -> { p.pause(); poke = System.nanoTime(); true }
@@ -589,6 +638,10 @@ private fun VodPlayerBody(req: VodRequest, onClose: () -> Unit) {
     ) {
         PlayerSurface(Modifier.fillMaxSize())
         StatusOverlay(stall)
+        // Above the controls while they show.
+        if (!subs.open) offer?.let {
+            NextEpisodeButton(it, Modifier.align(Alignment.BottomEnd).padding(end = 48.dp, bottom = if (showUi || !playing) 150.dp else 40.dp))
+        }
         if (subs.open) SubtitlePanel(subs)
         else if (showUi || !playing) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
@@ -611,7 +664,7 @@ private fun VodPlayerBody(req: VodRequest, onClose: () -> Unit) {
                     }
                     SpacerH(8.dp)
                     Row {
-                        T("OK play/pause   ◀ ${Prefs.seekBack}s   ${Prefs.seekForward}s ▶   ▼ subtitles", Modifier.weight(1f), size = 12.sp, color = C.dim)
+                        T("OK ${if (offer != null) "next episode" else "play/pause"}   ◀ ${Prefs.seekBack}s   ${Prefs.seekForward}s ▶   ▼ subtitles", Modifier.weight(1f), size = 12.sp, color = C.dim)
                         if (loaded > pos) T("${clock(loaded - pos)} loaded ahead", size = 12.sp, color = C.dim)
                     }
                 }
@@ -619,6 +672,23 @@ private fun VodPlayerBody(req: VodRequest, onClose: () -> Unit) {
         }
     }
     LaunchedEffect(Unit) { delay(50); runCatching { fr.requestFocus() } }
+}
+
+/** Looks focused all the time: OK presses it whatever else is showing. */
+@Composable
+private fun NextEpisodeButton(n: HistoryItem, modifier: Modifier) {
+    Row(
+        modifier.clip(RoundedCornerShape(14.dp)).background(C.gradient)
+            .border(2.dp, Color.White, RoundedCornerShape(14.dp)).padding(horizontal = 18.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Filled.SkipNext, tint = Color.White, size = 26.dp)
+        SpacerW(12.dp)
+        Column {
+            T("Play next episode", size = 16.sp, weight = FontWeight.Bold)
+            T("${n.title.substringAfterLast(" · ")} · ${n.subtitle}", Modifier.widthIn(max = 300.dp), size = 12.sp, color = Color.White.copy(alpha = 0.85f), maxLines = 1)
+        }
+    }
 }
 
 fun clock(ms: Long): String {

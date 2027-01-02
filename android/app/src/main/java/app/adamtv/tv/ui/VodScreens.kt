@@ -441,7 +441,7 @@ private fun SeriesDetail(api: XtreamApi, s: Series, play: PlayVod, onBack: () ->
                 i.seasons.isEmpty() -> Centered("No episodes")
                 else -> {
                     val seasons = i.seasons.keys.sorted()
-                    val all = seasons.flatMap { i.seasons[it].orEmpty() }
+                    val all = i.all
                     // Resume the last started episode, else the one after the last watched, else the first.
                     val last = Library.history.firstOrNull { it.seriesId == s.id }
                     val li = all.indexOfFirst { it.id == last?.streamId }

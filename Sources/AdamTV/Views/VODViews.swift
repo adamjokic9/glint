@@ -182,15 +182,30 @@ extension AppSettings {
     }
 }
 
-/// Full-window player for movies and episodes, with resume.
+/// Full-window player for movies and episodes, with resume. When an episode is about to end, a
+/// "Play next episode" button comes up.
 struct VODPlayer: View {
-    let url: URL
-    let title: String
-    let resumeKey: String
+    let api: XtreamAPI
+    let request: PlayRequest
+    var onNext: (PlayRequest) -> Void
     var onClose: () -> Void
     @EnvironmentObject var library: Library
     @StateObject private var player = MPVPlayer()
     @State private var startedFullScreen = false
+    /// What the player has open. Kept as state because the task below that saves every 30 s holds on to
+    /// the view as it was at the start, with the first episode's request.
+    @State private var openKey = ""
+    @State private var next: Episode?
+    /// The button was put away. It comes up again when the episode has ended.
+    @State private var nextHidden = false
+
+    /// In the last 30 seconds (less in a very short clip) and once it has ended. A stream that broke
+    /// off halfway also "ends", but there the episode isn't done.
+    private var nextDue: Bool {
+        let d = player.duration, p = player.position
+        if d <= 0 { return player.ended }
+        return player.ended ? p >= d * 0.9 : p > 0 && d - p <= min(30, d / 10)
+    }
 
     var body: some View {
         ZStack {
@@ -207,11 +222,18 @@ struct VODPlayer: View {
                 }
                 .buttonStyle(.plain)
                 .keyboardShortcut(.cancelAction)
-                Text(title).font(.headline).shadow(radius: 4)
+                Text(request.title).font(.headline).shadow(radius: 4)
             }
             .foregroundStyle(.white)
             .padding(16)
         }
+        .overlay(alignment: .bottomTrailing) {
+            if let next, nextDue, player.error == nil, player.ended || !nextHidden {
+                // Clear of the controls, which come and go underneath.
+                nextButton(next).padding(.trailing, 22).padding(.bottom, 120).transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: nextDue)
         .background {
             Group {
                 Button("") { player.togglePause() }.keyboardShortcut(.space, modifiers: [])
@@ -225,7 +247,22 @@ struct VODPlayer: View {
             // A search box behind the player kept the keyboard, so Space typed into it instead of pausing.
             AppWindow.main?.makeFirstResponder(nil)
             startedFullScreen = AppWindow.isFullScreen
-            player.load(url, start: library.resumePosition(resumeKey), movie: true)
+            start()
+        }
+        .onChange(of: request.id) { start() }
+        .onChange(of: nextDue) { if !nextDue { nextHidden = false } }
+        // Looked up while the episode plays, so the button is ready when it ends.
+        .task(id: request.id) {
+            next = nil
+            guard request.item.kind == .episode, let series = request.item.seriesId else { return }
+            for _ in 0..<5 {
+                if let info = try? await api.seriesInfo(series) {
+                    if !Task.isCancelled { next = info.after(request.item.streamId) }
+                    return
+                }
+                try? await Task.sleep(for: .seconds(20))
+                if Task.isCancelled { return }
+            }
         }
         .onDisappear { saveProgress(); player.stop() }
         // Save the spot every 30 s and when the app quits, not only when the player is closed,
@@ -239,6 +276,49 @@ struct VODPlayer: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in saveProgress() }
     }
 
+    private func start() {
+        nextHidden = false
+        openKey = request.key
+        library.record(request.item)
+        player.load(request.url, start: library.resumePosition(request.key), movie: true)
+    }
+
+    private func nextButton(_ ep: Episode) -> some View {
+        HStack(spacing: 8) {
+            Button { playNext(ep) } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "forward.end.fill").font(.system(size: 18, weight: .bold))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Play next episode").font(.system(size: 15, weight: .bold)).fixedSize()
+                        Text("S\(ep.season) E\(ep.episodeNum) · \(ep.shortTitle)").font(.system(size: 11.5)).opacity(0.85)
+                            .lineLimit(1).frame(maxWidth: 280, alignment: .leading).fixedSize(horizontal: true, vertical: false)
+                    }
+                }
+                .padding(.horizontal, 18).padding(.vertical, 11)
+                .background(Theme.gradient, in: RoundedRectangle(cornerRadius: 14))
+                .shadow(color: .black.opacity(0.4), radius: 12, y: 4)
+            }
+            .keyboardShortcut(.defaultAction)
+            if !player.ended {
+                Button { nextHidden = true } label: {
+                    Image(systemName: "xmark").font(.system(size: 11, weight: .bold)).frame(width: 26, height: 26)
+                        .background(.black.opacity(0.55), in: Circle())
+                }
+                .help("Hide")
+            }
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.white)
+    }
+
+    private func playNext(_ ep: Episode) {
+        // Counts as watched, even with a few seconds of credits left.
+        if player.duration > 0 { library.saveResume(request.key, seconds: player.duration, duration: player.duration) }
+        next = nil
+        onNext(PlayRequest(url: api.episodeURL(ep), item: HistoryItem(
+            ep, series: request.item.title, cover: request.item.image, seriesId: request.item.seriesId)))
+    }
+
     private func close() {
         saveProgress()
         player.stop()
@@ -249,8 +329,8 @@ struct VODPlayer: View {
 
     private func saveProgress() {
         // Closed before the stream started: keep the progress saved earlier instead of wiping it.
-        guard player.duration > 0, player.position > 0 else { return }
-        library.saveResume(resumeKey, seconds: player.position, duration: player.duration)
+        guard !openKey.isEmpty, player.duration > 0, player.position > 0 else { return }
+        library.saveResume(openKey, seconds: player.position, duration: player.duration)
     }
 }
 
@@ -475,7 +555,7 @@ struct SeriesDetail: View {
     /// The episode to resume (last one started and not finished), else the one after the last watched, else the first.
     private func nextEpisode() -> (Episode, Bool)? {
         guard let info else { return nil }
-        let all = info.seasons.keys.sorted().flatMap { info.seasons[$0] ?? [] }
+        let all = info.all
         guard !all.isEmpty else { return nil }
         let watched = library.history.filter { $0.kind == .episode && $0.seriesId == series.id }
         guard let last = watched.first, let i = all.firstIndex(where: { "ep." + $0.id == last.key }) else { return (all[0], false) }
@@ -528,7 +608,6 @@ struct SeriesDetail: View {
     private func play(_ ep: Episode) {
         if ExternalPlayer.openIfPreferred(api.episodeURL(ep)) { return }
         playback.request = PlayRequest(url: api.episodeURL(ep), item: HistoryItem(
-            kind: .episode, streamId: ep.id, ext: ep.container, title: series.name,
-            subtitle: "S\(ep.season) E\(ep.episodeNum) · \(ep.shortTitle)", image: series.cover, seriesId: series.id))
+            ep, series: series.name, cover: series.cover, seriesId: series.id))
     }
 }
