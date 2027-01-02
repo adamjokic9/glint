@@ -61,6 +61,6 @@ jobs:
           ADAMTV_NEXT=1 $APP/Contents/MacOS/AdamTV > t.log 2>&1 &
           PID=$!
           for i in $(seq 1 90); do kill -0 $PID 2>/dev/null || break; sleep 1; done
-          kill -9 $PID 2>/dev/null; tail -40 t.log; grep series mock.log
+          kill -9 $PID 2>/dev/null || true; tail -40 t.log; grep series mock.log || true
           cd shots && for f in *.jpg; do sips -Z 1280 "$f" >/dev/null; echo "SHOT $f"; base64 -i "$f" | fold -w 4000 | sed 's/^/B64 /'; echo; echo "END $f"; done
           grep -q "NEXT PASS" ../t.log
