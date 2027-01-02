@@ -192,6 +192,9 @@ struct VODPlayer: View {
     @EnvironmentObject var library: Library
     @StateObject private var player = MPVPlayer()
     @State private var startedFullScreen = false
+    /// What the player has open. Kept as state because the task below that saves every 30 s holds on to
+    /// the view as it was at the start, with the first episode's request.
+    @State private var openKey = ""
     @State private var next: Episode?
     /// The button was put away. It comes up again when the episode has ended.
     @State private var nextHidden = false
@@ -275,6 +278,7 @@ struct VODPlayer: View {
 
     private func start() {
         nextHidden = false
+        openKey = request.key
         library.record(request.item)
         player.load(request.url, start: library.resumePosition(request.key), movie: true)
     }
@@ -285,7 +289,7 @@ struct VODPlayer: View {
                 HStack(spacing: 12) {
                     Image(systemName: "forward.end.fill").font(.system(size: 18, weight: .bold))
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Play next episode").font(.system(size: 15, weight: .bold))
+                        Text("Play next episode").font(.system(size: 15, weight: .bold)).fixedSize()
                         Text("S\(ep.season) E\(ep.episodeNum) · \(ep.shortTitle)").font(.system(size: 11.5)).opacity(0.85)
                             .lineLimit(1).frame(maxWidth: 280, alignment: .leading).fixedSize(horizontal: true, vertical: false)
                     }
@@ -325,8 +329,8 @@ struct VODPlayer: View {
 
     private func saveProgress() {
         // Closed before the stream started: keep the progress saved earlier instead of wiping it.
-        guard player.duration > 0, player.position > 0 else { return }
-        library.saveResume(request.key, seconds: player.position, duration: player.duration)
+        guard !openKey.isEmpty, player.duration > 0, player.position > 0 else { return }
+        library.saveResume(openKey, seconds: player.position, duration: player.duration)
     }
 }
 

@@ -41,9 +41,9 @@ struct NextTestView: View {
         key("\r", 36)
         await wait(6); shot("3-next"); say("after Return")
         let ok = playback.request?.id == "ep.902" && library.history.first?.key == "ep.902" && (library.history.last?.progress ?? 0) >= 1
-        await wait(3)
+        await wait(28)   // past a 30 s save
         key("\u{1b}", 53); await wait(2); say("after Esc")   // position saved on close shows that it was playing
         let h = library.history.first
-        print(ok && playback.request == nil && (h?.position ?? 0) > 23 && (h?.position ?? 0) < 40 ? "NEXT PASS" : "NEXT FAIL"); fflush(stdout); exit(0)
+        print(ok && playback.request == nil && (h?.position ?? 0) > 23 && (h?.position ?? 0) < 110 && library.history.last?.progress == 1 ? "NEXT PASS" : "NEXT FAIL"); fflush(stdout); exit(0)
     }
 }
